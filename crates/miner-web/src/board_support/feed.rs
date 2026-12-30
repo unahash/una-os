@@ -1,0 +1,860 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use super::{revision, valid_component_id, Installed, Release};
+use crate::{
+    agent_client::new_agent,
+    source::{read_bounded, read_json},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    fs::{File, OpenOptions},
+    io,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+use una_libs::contract::{
+    boot::ExpectedBoot,
+    channel::Channel,
+    verify::{
+        is_valid_sha256_hex, parse_ed25519_key, verify_signed_envelope, SignedEnvelope,
+        VerifyingKey,
+    },
+    Compatibility, TemplateRef,
+};
+use ureq::{
+    http::Uri,
+    tls::{parse_pem, PemItem, RootCerts, TlsConfig, TlsProvider},
+    Agent,
+};
+
+const DEFAULT_KEY: &str = "/etc/una/board-support-feed-public-key.raw";
+const DEFAULT_KEY_PEM: &str = "/etc/una/z15-v2-channel-public.pem";
+const DEFAULT_CA: &str = "/etc/una/board-support-feed-ca.pem";
+const DEFAULT_DIRECTORY: &str = "/config/una/board-support";
+const LIMIT: u64 = 16 * 1024;
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+pub(super) struct Feed {
+    client: Agent,
+    origin: String,
+    key: VerifyingKey,
+    channel: Channel,
+    directory: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Candidate {
+    schema_version: u64,
+    channel: Channel,
+    sequence: u64,
+    published_unix: u64,
+    expires_unix: u64,
+    target: Compatibility,
+    release: String,
+    sha256: String,
+    template: TemplateRef,
+    image_bytes: u64,
+    image_sha256: String,
+}
+
+pub(super) struct Offer {
+    pub candidate: Candidate,
+    envelope: SignedEnvelope,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Staged {
+    previous_boot_id: String,
+    envelope: SignedEnvelope,
+}
+
+fn env_path_or(name: &str, default: &str) -> PathBuf {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(default))
+}
+
+impl Feed {
+    pub(super) fn from_env() -> io::Result<Self> {
+        let origin = env::var("UNA_BOARD_SUPPORT_FEED_ORIGIN").map_err(io::Error::other)?;
+        let channel = env::var("UNA_BOARD_SUPPORT_CHANNEL").map_err(io::Error::other)?;
+        let channel = Channel::parse(&channel)
+            .ok_or_else(|| io::Error::other("invalid board support channel"))?;
+        let key_path = env_path_or("UNA_BOARD_SUPPORT_FEED_KEY", DEFAULT_KEY);
+        let key_pem_path = env_path_or("UNA_BOARD_SUPPORT_FEED_KEY_PEM", DEFAULT_KEY_PEM);
+        let ca_path = env_path_or("UNA_BOARD_SUPPORT_FEED_CA", DEFAULT_CA);
+        let directory = env_path_or("UNA_BOARD_SUPPORT_DIR", DEFAULT_DIRECTORY);
+        let key = load_verifying_key(&key_path, &key_pem_path)?;
+        let ca = if origin.starts_with("https://") {
+            match File::open(&ca_path) {
+                Ok(file) => Some(read_bounded(file, 64 * 1024)?),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        Self::new(&origin, channel, key, directory, ca.as_deref())
+    }
+
+    fn new(
+        origin: &str,
+        channel: Channel,
+        key: VerifyingKey,
+        directory: PathBuf,
+        ca: Option<&[u8]>,
+    ) -> io::Result<Self> {
+        let uri: Uri = origin.parse().map_err(io::Error::other)?;
+        let private_address = uri
+            .host()
+            .and_then(|host| {
+                host.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<IpAddr>()
+                    .ok()
+            })
+            .is_some_and(|address| match address {
+                IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+                IpAddr::V6(v6) => v6.is_unique_local() || v6.is_loopback(),
+            });
+        let official_public_host = uri.host().is_some_and(is_official_public_host);
+        let allowed_scheme_and_host = match uri.scheme_str() {
+            Some("http") => private_address,
+            Some("https") => private_address || official_public_host,
+            _ => false,
+        };
+        if !allowed_scheme_and_host
+            || uri.path() != "/"
+            || uri.query().is_some()
+            || origin.contains(['@', '#'])
+        {
+            return Err(io::Error::other(
+                "board support feed must be a private HTTP/HTTPS origin or official UNA HTTPS origin",
+            ));
+        }
+        let timeout = Duration::from_secs(10);
+        let client = if uri.scheme_str() == Some("https") {
+            match ca {
+                Some(pem) => agent_with_ca(pem, timeout)?,
+                None if official_public_host => agent_with_webpki(timeout),
+                None => {
+                    return Err(io::Error::other(
+                        "board support HTTPS requires its configured CA",
+                    ));
+                }
+            }
+        } else {
+            new_agent(timeout)
+        };
+        Ok(Self {
+            client,
+            origin: origin.trim_end_matches('/').to_owned(),
+            key,
+            channel,
+            directory,
+        })
+    }
+
+    fn uri(&self, component: &str) -> io::Result<String> {
+        if !valid_component_id(component) {
+            return Err(io::Error::other("invalid board support component"));
+        }
+        Ok(format!(
+            "{}/v1/board-support/{component}/{}.json",
+            self.origin,
+            self.channel.as_str()
+        ))
+    }
+
+    pub(super) fn latest(&self, installed: &Installed) -> io::Result<Option<Offer>> {
+        let uri = self.uri(&installed.template.id)?;
+        let mut response = self
+            .client
+            .get(&uri)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+            .call()
+            .map_err(io::Error::other)?;
+        match response.status().as_u16() {
+            404 => return Ok(None),
+            200 => (),
+            _ => return Err(io::Error::other("board support feed unavailable")),
+        }
+        let bytes = read_bounded(response.body_mut().as_reader(), LIMIT)?;
+        let envelope: SignedEnvelope = serde_json::from_slice(&bytes)?;
+        let candidate = self.verify(&envelope, installed, Some(unix_time()?))?;
+        self.accept_sequence(&envelope, &candidate, installed)?;
+        Ok(candidate.newer_than(installed).then_some(Offer {
+            candidate,
+            envelope,
+        }))
+    }
+
+    fn verify(
+        &self,
+        envelope: &SignedEnvelope,
+        installed: &Installed,
+        now: Option<u64>,
+    ) -> io::Result<Candidate> {
+        let candidate: Candidate =
+            verify_signed_envelope(&self.key, envelope).map_err(io::Error::other)?;
+        if candidate.schema_version != 1
+            || candidate.channel != self.channel
+            || candidate.sequence == 0
+            || candidate.published_unix == 0
+            || candidate.published_unix >= candidate.expires_unix
+            || now
+                .is_some_and(|now| candidate.published_unix > now || now >= candidate.expires_unix)
+            || candidate.target != installed.target
+            || !valid_component_id(&installed.template.id)
+            || candidate.template.id != installed.template.id
+            || revision(&candidate.template.revision).is_none()
+            || revision(&candidate.release).is_none()
+            || !is_valid_sha256_hex(&candidate.sha256)
+            || !candidate
+                .template
+                .digest
+                .strip_prefix("sha256:")
+                .is_some_and(is_valid_sha256_hex)
+            || !(66..=MAX_IMAGE_BYTES).contains(&candidate.image_bytes)
+            || !is_valid_sha256_hex(&candidate.image_sha256)
+        {
+            return Err(io::Error::other("invalid board support release metadata"));
+        }
+        Ok(candidate)
+    }
+
+    fn accept_sequence(
+        &self,
+        envelope: &SignedEnvelope,
+        candidate: &Candidate,
+        installed: &Installed,
+    ) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let checkpoint = self.checkpoint();
+        if let Some(previous) = maybe_read::<SignedEnvelope>(&checkpoint, LIMIT)? {
+            let floor = self.verify(&previous, installed, None)?.sequence;
+            if candidate.sequence < floor
+                || candidate.sequence == floor && envelope.signed != previous.signed
+            {
+                return Err(io::Error::other(
+                    "board support feed sequence rolled back or changed",
+                ));
+            }
+            if candidate.sequence == floor {
+                return Ok(());
+            }
+        }
+        atomic_json(&checkpoint, envelope)
+    }
+
+    pub(super) fn store_staged(&self, installed: &Installed, offer: &Offer) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let current: SignedEnvelope = read_json(&self.checkpoint(), LIMIT, None)?;
+        if current.signed != offer.envelope.signed || unix_time()? >= offer.candidate.expires_unix {
+            return Err(io::Error::other(
+                "board support feed changed before staging",
+            ));
+        }
+        atomic_json(
+            &self.directory.join("staged-update.json"),
+            &Staged {
+                previous_boot_id: installed.boot_id.clone(),
+                envelope: offer.envelope.clone(),
+            },
+        )
+    }
+
+    pub(super) fn staged(
+        &self,
+        installed: &Installed,
+        pending_release: &str,
+    ) -> io::Result<Option<Offer>> {
+        let Some(staged) =
+            maybe_read::<Staged>(&self.directory.join("staged-update.json"), LIMIT + 512)?
+        else {
+            return Ok(None);
+        };
+        if staged.previous_boot_id != installed.boot_id {
+            return Ok(None);
+        }
+        // Installing a new release requires fresh metadata. A verified native pending
+        // image can still be rebooted if the serving catalog changes in the meantime.
+        let candidate = self.verify(&staged.envelope, installed, None)?;
+        Ok(
+            (candidate.release == pending_release && candidate.newer_than(installed)).then_some(
+                Offer {
+                    candidate,
+                    envelope: staged.envelope,
+                },
+            ),
+        )
+    }
+
+    pub(super) fn record_expected_boot(
+        &self,
+        boot_id: &str,
+        candidate: &Candidate,
+    ) -> io::Result<()> {
+        atomic_json(
+            &self.directory.join("expected-boot.json"),
+            &ExpectedBoot {
+                template: candidate.template.clone(),
+                image_bytes: candidate.image_bytes,
+                image_sha256: candidate.image_sha256.clone(),
+                previous_boot_id: Some(boot_id.to_owned()),
+            },
+        )
+    }
+
+    fn lock(&self) -> io::Result<File> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .read(true)
+            .open(
+                self.directory
+                    .join(format!("feed-{}.lock", self.channel.as_str())),
+            )?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn checkpoint(&self) -> PathBuf {
+        self.directory
+            .join(format!("feed-{}.json", self.channel.as_str()))
+    }
+}
+
+fn is_official_public_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("updates.unahash.com")
+        || host.eq_ignore_ascii_case("releases.unahash.com")
+}
+
+fn load_verifying_key(primary_path: &Path, pem_fallback_path: &Path) -> io::Result<VerifyingKey> {
+    match File::open(primary_path) {
+        Ok(file) => {
+            let bytes = read_bounded(file, 4096)?;
+            if !bytes.is_empty() && !bytes.iter().all(u8::is_ascii_whitespace) {
+                return parse_ed25519_key(&bytes).map_err(io::Error::other);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let fallback_bytes = read_bounded(File::open(pem_fallback_path)?, 4096)?;
+    parse_ed25519_key(&fallback_bytes).map_err(io::Error::other)
+}
+
+fn agent_with_webpki(timeout: Duration) -> Agent {
+    let _ = rustls_rustcrypto::provider().install_default();
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls_rustcrypto::provider()))
+        .root_certs(RootCerts::WebPki)
+        .build();
+    Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .tls_config(tls)
+        .build()
+        .new_agent()
+}
+
+fn agent_with_ca(pem: &[u8], timeout: Duration) -> io::Result<Agent> {
+    let roots: Vec<_> = parse_pem(pem)
+        .map(|item| match item.map_err(io::Error::other)? {
+            PemItem::Certificate(certificate) => Ok(certificate),
+            _ => Err(io::Error::other(
+                "board support CA file must contain certificates",
+            )),
+        })
+        .collect::<io::Result<_>>()?;
+    if roots.is_empty() {
+        return Err(io::Error::other("board support CA file is empty"));
+    }
+    let _ = rustls_rustcrypto::provider().install_default();
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls_rustcrypto::provider()))
+        .root_certs(RootCerts::from(roots))
+        .build();
+    Ok(Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .tls_config(tls)
+        .build()
+        .new_agent())
+}
+
+impl Candidate {
+    fn newer_than(&self, installed: &Installed) -> bool {
+        revision(&self.template.revision) > revision(&installed.template.revision)
+    }
+
+    pub(super) fn native_release(&self) -> Release {
+        Release {
+            channel: self.channel,
+            release: self.release.clone(),
+            sha256: self.sha256.clone(),
+        }
+    }
+
+    pub(super) fn template(&self) -> &TemplateRef {
+        &self.template
+    }
+}
+
+fn maybe_read<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> io::Result<Option<T>> {
+    match read_json(path, limit, None) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn atomic_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::other("invalid board support directory"))?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    File::open(directory)?.sync_all()
+}
+
+fn unix_time() -> io::Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board_support::verify_installation;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::{json, Value};
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+    };
+    use una_libs::contract::{
+        boot::BootProof, manifest_digest, verify::ED25519_SPKI_PREFIX, InstallationRecord,
+    };
+
+    const BOOT: &str = "98aa5e1c-e6bd-4f39-859d-4d82c46b2aac";
+    const TEST_COMPONENT: &str = "z15e-zynq7000";
+
+    fn envelope(key: &SigningKey, body: &Value) -> SignedEnvelope {
+        let signed = body.to_string();
+        let mut signature = String::new();
+        for byte in key.sign(signed.as_bytes()).to_bytes() {
+            use std::fmt::Write;
+            write!(signature, "{byte:02x}").unwrap();
+        }
+        SignedEnvelope { signed, signature }
+    }
+
+    fn encode_spki_pem(key: &VerifyingKey) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut der = Vec::with_capacity(44);
+        der.extend_from_slice(&ED25519_SPKI_PREFIX);
+        der.extend_from_slice(key.as_bytes());
+        let mut b64 = String::new();
+        for chunk in der.chunks(3) {
+            let b0 = chunk[0];
+            let b1 = *chunk.get(1).unwrap_or(&0);
+            let b2 = *chunk.get(2).unwrap_or(&0);
+            b64.push(TABLE[(b0 >> 2) as usize] as char);
+            b64.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            b64.push(if chunk.len() > 1 {
+                TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+            } else {
+                '='
+            });
+            b64.push(if chunk.len() > 2 {
+                TABLE[(b2 & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        format!("-----BEGIN PUBLIC KEY-----\n{b64}\n-----END PUBLIC KEY-----\n")
+    }
+
+    #[test]
+    fn a_private_https_feed_requires_a_configured_certificate_authority_and_rejects_doc_ips() {
+        let key = SigningKey::from_bytes(&[35; 32]).verifying_key();
+        let directory = tempfile::tempdir().unwrap();
+        assert!(Feed::new(
+            "https://10.0.0.1:443",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+        assert!(Feed::new(
+            "https://10.0.0.1:443",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            Some(b"not a PEM certificate"),
+        )
+        .is_err());
+        // RFC 5737 documentation IPv4 addresses are NOT treated as private addresses
+        assert!(Feed::new(
+            "http://192.0.2.1:80",
+            Channel::Stable,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+        assert!(Feed::new(
+            "http://198.51.100.1:80",
+            Channel::Stable,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_private_https_agent_builds_with_the_pure_rust_crypto_provider() {
+        const CA: &str = "-----BEGIN CERTIFICATE-----
+MIIBezCCASGgAwIBAgIUJk+1+IzZhdvDrVC44RgSFmytW/IwCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHdGVzdC1jYTAgFw0yNjEyMjIxOTA1NDdaGA8yMTI2MTEyODE5
+MDU0N1owEjEQMA4GA1UEAwwHdGVzdC1jYTBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABI/2njwp/AAYsdoYwzOd3um53wF4s4s4I/f0BBIZuBOTYnysJGTJxdPzRZQx
+qvFbWjN8X1tKWaTlZdwN7xaMWbKjUzBRMB0GA1UdDgQWBBTnuOPSGSBm87CESea2
+nOjJpFOkwTAfBgNVHSMEGDAWgBTnuOPSGSBm87CESea2nOjJpFOkwTAPBgNVHRMB
+Af8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIA748w04RI2sRNx+DXm8lfIQan2L
+mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
+-----END CERTIFICATE-----
+";
+        let agent = agent_with_ca(CA.as_bytes(), Duration::from_millis(200)).unwrap();
+        let error = agent.get("https://192.0.2.1:8443/").call().unwrap_err();
+        assert!(
+            !error.to_string().to_lowercase().contains("provider"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_running_revision_discovers_a_later_signed_release_without_a_new_image() {
+        let target = json!({
+            "deviceId":"bitmain-z15e","boardId":"lab-zynq",
+            "boardRevision":"lab","linuxAbi":"lab-armv7"
+        });
+        let manifest = serde_json::to_vec(&json!({
+            "schemaVersion":1,"id":TEST_COMPONENT,"revision":"1","compatibility":target,
+            "kernel":{"path":"kernel.uimg","digest":format!("sha256:{}", "a".repeat(64))},
+            "nand":{"capacityBytes":1024,"eraseBlockBytes":128,
+                "partitions":[{"name":"system","offsetBytes":0,"sizeBytes":1024}]}
+        }))
+        .unwrap();
+        let template = TemplateRef {
+            id: TEST_COMPONENT.into(),
+            revision: "1".into(),
+            digest: manifest_digest(&manifest),
+        };
+        let installed = verify_installation(
+            InstallationRecord {
+                schema_version: 1,
+                template: template.clone(),
+            },
+            &manifest,
+            BootProof {
+                boot_id: BOOT.into(),
+                template,
+            },
+            BOOT.as_bytes(),
+        )
+        .unwrap();
+
+        let payload = Arc::new(Mutex::new(None::<SignedEnvelope>));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let current_payload = Arc::clone(&payload);
+        let server = thread::spawn(move || {
+            for connection in listener.incoming().take(10) {
+                let mut stream = connection.unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(
+                    line,
+                    "GET /v1/board-support/z15e-zynq7000/rc.json HTTP/1.1\r\n"
+                );
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                }
+                let body = current_payload
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|e| serde_json::to_string(e).unwrap());
+                let (status, body) =
+                    body.map_or(("404 Not Found", String::new()), |body| ("200 OK", body));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+
+        let key = SigningKey::from_bytes(&[35; 32]);
+        let directory = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            &format!("http://{address}"),
+            Channel::Rc,
+            key.verifying_key(),
+            directory.path().into(),
+            None,
+        )
+        .unwrap();
+        assert!(feed.latest(&installed).unwrap().is_none());
+
+        let now = unix_time().unwrap();
+        let next_digest = format!("sha256:{}", "b".repeat(64));
+        let body = json!({
+            "schemaVersion":1,"channel":"rc","sequence":2,"publishedUnix":now-10,"expiresUnix":now+120,
+            "release":"11","sha256":"c".repeat(64),"target":target,
+            "template":{"id":TEST_COMPONENT,"revision":"2","digest":next_digest},
+            "imageBytes":110,"imageSha256":"d".repeat(64)
+        });
+        let signed = envelope(&key, &body);
+        *payload.lock().unwrap() = Some(signed.clone());
+        let offer = feed.latest(&installed).unwrap().unwrap();
+        assert_eq!(offer.candidate.template().revision, "2");
+        assert_eq!(offer.candidate.native_release().release, "11");
+        assert!(feed.latest(&installed).unwrap().is_some());
+
+        let incompatible = [
+            ("sequence", json!(1)),
+            ("release", json!("12")),
+            ("expiresUnix", json!(now - 1)),
+            ("channel", json!("nightly")),
+            (
+                "template",
+                json!({"id":"other-zynq7000","revision":"2","digest":next_digest}),
+            ),
+            (
+                "target",
+                json!({"deviceId":"other","boardId":"lab-zynq","boardRevision":"lab","linuxAbi":"lab-armv7"}),
+            ),
+        ];
+        for (field, value) in incompatible {
+            let mut rejected = body.clone();
+            rejected[field] = value;
+            *payload.lock().unwrap() = Some(envelope(&key, &rejected));
+            assert!(feed.latest(&installed).is_err(), "{field}");
+        }
+        let other = SigningKey::from_bytes(&[36; 32]);
+        *payload.lock().unwrap() = Some(envelope(&other, &body));
+        assert!(feed.latest(&installed).is_err());
+        server.join().unwrap();
+
+        feed.store_staged(&installed, &offer).unwrap();
+        assert!(feed.staged(&installed, "12").unwrap().is_none());
+        assert!(feed.staged(&installed, "11").unwrap().is_some());
+        feed.record_expected_boot(BOOT, &offer.candidate).unwrap();
+        let expected: Value =
+            read_json(&directory.path().join("expected-boot.json"), 4096, None).unwrap();
+        assert_eq!(
+            expected,
+            json!({
+                "template":body["template"],"imageBytes":110,"imageSha256":"d".repeat(64),
+                "previousBootId":BOOT
+            })
+        );
+    }
+
+    #[test]
+    fn feed_uses_installed_component_id_for_non_z15e_boards() {
+        let target = json!({
+            "deviceId":"bitmain-s19","boardId":"lab-zynq",
+            "boardRevision":"lab","linuxAbi":"lab-armv7"
+        });
+        let manifest = serde_json::to_vec(&json!({
+            "schemaVersion":1,"id":"s19-zynq7000","revision":"1","compatibility":target,
+            "kernel":{"path":"kernel.uimg","digest":format!("sha256:{}", "a".repeat(64))},
+            "nand":{"capacityBytes":1024,"eraseBlockBytes":128,
+                "partitions":[{"name":"system","offsetBytes":0,"sizeBytes":1024}]}
+        }))
+        .unwrap();
+        let template = TemplateRef {
+            id: "s19-zynq7000".into(),
+            revision: "1".into(),
+            digest: manifest_digest(&manifest),
+        };
+        let installed = verify_installation(
+            InstallationRecord {
+                schema_version: 1,
+                template: template.clone(),
+            },
+            &manifest,
+            BootProof {
+                boot_id: BOOT.into(),
+                template,
+            },
+            BOOT.as_bytes(),
+        )
+        .unwrap();
+
+        let key = SigningKey::from_bytes(&[35; 32]);
+        let now = unix_time().unwrap();
+        let next_digest = format!("sha256:{}", "b".repeat(64));
+        let body = json!({
+            "schemaVersion":1,"channel":"rc","sequence":2,"publishedUnix":now-10,"expiresUnix":now+120,
+            "release":"11","sha256":"c".repeat(64),"target":target,
+            "template":{"id":"s19-zynq7000","revision":"2","digest":next_digest},
+            "imageBytes":110,"imageSha256":"d".repeat(64)
+        });
+        let signed = serde_json::to_string(&envelope(&key, &body)).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(
+                line,
+                "GET /v1/board-support/s19-zynq7000/rc.json HTTP/1.1\r\n"
+            );
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{signed}",
+                signed.len()
+            )
+            .unwrap();
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            &format!("http://{address}"),
+            Channel::Rc,
+            key.verifying_key(),
+            directory.path().into(),
+            None,
+        )
+        .unwrap();
+        let offer = feed.latest(&installed).unwrap().unwrap();
+        assert_eq!(offer.candidate.template().id, "s19-zynq7000");
+        assert_eq!(offer.candidate.template().revision, "2");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn official_public_https_feed_succeeds_with_webpki_and_rejects_http_or_untrusted_hosts() {
+        let key = SigningKey::from_bytes(&[42; 32]).verifying_key();
+        let directory = tempfile::tempdir().unwrap();
+
+        assert!(Feed::new(
+            "https://updates.unahash.com",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_ok());
+        assert!(Feed::new(
+            "https://releases.unahash.com",
+            Channel::Stable,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_ok());
+
+        assert!(Feed::new(
+            "http://updates.unahash.com",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+
+        assert!(Feed::new(
+            "https://evil.example",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+
+        assert!(Feed::new(
+            "https://10.0.0.1:8443",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn missing_or_empty_primary_key_falls_back_to_pem_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let primary = dir.path().join("feed.raw");
+        let pem_path = dir.path().join("feed.pem");
+        let key = SigningKey::from_bytes(&[77; 32]).verifying_key();
+        fs::write(&pem_path, encode_spki_pem(&key)).unwrap();
+
+        // Missing primary key falls back to PEM
+        let loaded = load_verifying_key(&primary, &pem_path).unwrap();
+        assert_eq!(loaded.as_bytes(), key.as_bytes());
+
+        // Empty (0-byte) primary key also cleanly falls back to PEM
+        fs::write(&primary, b"").unwrap();
+        let loaded = load_verifying_key(&primary, &pem_path).unwrap();
+        assert_eq!(loaded.as_bytes(), key.as_bytes());
+
+        // Whitespace-only primary key also falls back to PEM
+        fs::write(&primary, b"   \n").unwrap();
+        let loaded = load_verifying_key(&primary, &pem_path).unwrap();
+        assert_eq!(loaded.as_bytes(), key.as_bytes());
+
+        // Valid raw 32-byte primary key takes precedence over PEM
+        let other = SigningKey::from_bytes(&[88; 32]).verifying_key();
+        fs::write(&primary, other.as_bytes()).unwrap();
+        let loaded = load_verifying_key(&primary, &pem_path).unwrap();
+        assert_eq!(loaded.as_bytes(), other.as_bytes());
+    }
+}

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/miner-ui",
+    "crates/miner-web",
+    "crates/una-runtime",
+    "ci/contract",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+license = "AGPL-3.0-only"
+repository = "https://github.com/unahash/una-os"
+
+[workspace.dependencies]
+una-libs = { git = "https://github.com/unahash/una-libs.git", rev = "3251c168f8b12223be61ebcf516db2b14b4505cd", features = ["strict-overview", "ed25519"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+tempfile = "3"
+time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-rustcrypto = "0.1.0-pre.0"

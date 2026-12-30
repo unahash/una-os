@@ -1,0 +1,14 @@
+{
+  "origin": {
+    "package": "https://updates.unahash.com/v1/artifacts/f6263a15c7c214abf4cf20315e5395659c03d358d924c4767764cba56914f174.tar",
+    "payload": "payload/web",
+    "payload_sha256": "62e1284e2f14a874d7867e386bedb37123b335941cbea5356044ab8e2fb5b060",
+    "embedded_app_js_sha256": "7ba5d0ba84841de5a8e837a287f1105f2c288437e0acacd63a29f7f85cbf6b7c"
+  },
+  "scope": "Mining overview only. The original uses a mining state and fixed hashrate units; v2 has no mining state, treats a supplied valid reading as authoritative, and preserves the reported unit. The original app reads rate_ksol_s and selects finite chip temperatures from snapshot.temperatures[].remote_celsius, or boards[].chip_temp_c for stock without hardware. Missing numeric readings render as an em dash. The original stale screen can retain last values; v2 preview rejects stale observations instead.",
+  "mining": {
+    "status": {"state": "mining", "engine": "rust", "rate_ksol_s": 120.5, "snapshot": {"temperatures": [{"remote_celsius": 61}, {"remote_celsius": 67}]}},
+    "expected": {"hashrate": {"value": 120.5, "unit": "кSol/s", "label": "Хешрейт"}, "max-chip-temperature": {"value": 67, "unit": "°C", "label": "Температура чипов"}}
+  },
+  "missing_display": "—"
+}

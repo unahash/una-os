@@ -1,0 +1,24 @@
+[package]
+name = "una-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "UNA OS on-device runtime supervisor"
+
+[dependencies]
+anyhow = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+una-libs = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+nix = { version = "0.32", features = ["ioctl"] }
+
+[[bin]]
+name = "una-runtime"
+path = "src/main.rs"

@@ -1,0 +1,107 @@
+#locale-select {
+  max-inline-size: 10rem;
+  min-block-size: 40px;
+  padding: 5px 8px;
+  font: inherit;
+}
+
+[dir="rtl"] :is(#overview-boards-link, #overview-pool .text-button) svg {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .una-sidebar .una-nav-links {
+  margin-inline: 14px 0;
+}
+
+[dir="rtl"] .header-device-details {
+  inset-inline: 0 auto;
+}
+
+[dir="rtl"] #board-table th,
+[dir="rtl"] #board-table td {
+  text-align: start;
+}
+
+#summary-widgets:not(:empty), #summary-empty-note {
+  margin-bottom: 16px;
+}
+#summary-widgets .section-title {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 6px;
+}
+#summary-widgets .source-name {
+  white-space: normal;
+}
+#view-overview .metric-value {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+#view-overview .metric-note [id$="-unit"],
+#view-overview .mini-badge [id$="-unit"] {
+  margin-inline-start: 0.25em;
+}
+#view-overview .overview-boards,
+#hashboard-cards {
+  margin-bottom: 16px;
+}
+.chart-panel .segmented button,
+.history-window select {
+  min-block-size: 32px;
+}
+.chart-legend {
+  flex-wrap: wrap;
+}
+.chart-legend .legend-dot {
+  flex: none;
+}
+#view-tuning .profile-list-row {
+  min-block-size: auto;
+}
+.profile-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 4px 8px;
+  margin-block: 10px 0;
+}
+.profile-readings dt {
+  color: var(--subtle);
+}
+.profile-readings dd {
+  margin: 0;
+  text-align: end;
+}
+#view-pools .pool-session-heading {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.board-quick-chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--subtle);
+}
+.board-quick-chip strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  #locale-select {
+    min-block-size: 44px;
+  }
+  .una-shortcut[data-goto="overview"] { grid-column: 1; }
+  .una-shortcut[data-goto="profiles"] { grid-column: 2; }
+  .una-toggle { grid-column: 3; }
+  .una-shortcut[data-goto="hardware"] { grid-column: 4; }
+  .una-shortcut[data-goto="system"] { grid-column: 5; }
+  .una-shortcut > span {
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .chart-panel .segmented button,
+  .history-window select {
+    min-block-size: 44px;
+  }
+}

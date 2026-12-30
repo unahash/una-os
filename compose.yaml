@@ -1,0 +1,60 @@
+# Preview deployment using an isolated internal network between `ui` and `backend`.
+# Note: `miner-web` (`una-backend`) binds 127.0.0.1:8080 by default on bare metal.
+# When deployed behind a TLS-terminating reverse proxy or tunnel, set an explicit
+# `Exact` origin (e.g., UNA_BOARD_SUPPORT_ORIGIN=https://miner.example.com) rather
+# than `same-host`, and keep `backend` strictly on an internal network with no
+# published host ports.
+services:
+  ui:
+    build:
+      context: .
+      target: ui
+    restart: unless-stopped
+    environment:
+      LISTEN_ADDR: "0.0.0.0:8080"
+      BACKEND_URL: http://backend:8080
+    networks: [edge, private]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+  backend:
+    build:
+      context: .
+      target: backend
+    restart: unless-stopped
+    environment:
+      LISTEN_ADDR: "0.0.0.0:8080"
+      UNA_MODE: preview
+      UNA_FIRMWARE_PREVIEW_URL: ${UNA_FIRMWARE_PREVIEW_URL:-}
+      UNA_PREVIEW_REVISION: ${SOURCE_COMMIT:-}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN for the preview tunnel}
+    networks: [edge]
+    depends_on:
+      ui:
+        condition: service_healthy
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.16.250.16/28
+  private:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.16.250.32/28
