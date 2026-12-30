@@ -17,6 +17,8 @@ use std::{env, io, net::TcpStream, sync::Mutex, time::Duration};
 use ureq::http::HeaderValue;
 
 pub const PATH: &str = "/api/v1/pools";
+pub const PRESETS_PATH: &str = "/api/v1/pools/presets";
+pub const PRESETS_ACTIVATE_PATH: &str = "/api/v1/pools/presets/activate";
 const MAX_REVISION: u64 = (1 << 53) - 1;
 const ALLOWED_METHODS: &str = "GET, HEAD, POST";
 
@@ -47,6 +49,55 @@ struct PoolEntryInput {
     password: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoolPresetRequest {
+    expected_revision: u64,
+    #[serde(default)]
+    delete_id: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    pools: Option<Vec<PoolEntryInput>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoolPresetActivateRequest {
+    expected_revision: u64,
+    id: String,
+}
+
+fn is_valid_preset_id(id: &str) -> bool {
+    (3..=48).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+fn validate_pool_entries(pools: &[PoolEntryInput]) -> Result<(), AgentError> {
+    if pools.is_empty() || pools.len() > 3 {
+        return Err(AgentError::Invalid);
+    }
+    for entry in pools {
+        if entry.url.trim().is_empty()
+            || entry.url.len() > 256
+            || entry.worker.trim().is_empty()
+            || entry.worker.len() > 256
+        {
+            return Err(AgentError::Invalid);
+        }
+        if let Some(pw) = &entry.password {
+            if pw.len() > 256 {
+                return Err(AgentError::Invalid);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn write_error(
     error: AgentError,
     stream: &mut TcpStream,
@@ -61,6 +112,7 @@ fn write_error(
             "Authentication is required to configure pools.",
         ),
         AgentError::Forbidden => (403, "forbidden", "Request origin is not allowed."),
+        AgentError::NotFound => (404, "not_found", "Pool preset was not found."),
         AgentError::Conflict => (
             409,
             "operating_conflict",
@@ -86,7 +138,7 @@ fn write_error(
 }
 
 pub fn owns(path: &str) -> bool {
-    path == PATH
+    matches!(path, PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH)
 }
 
 impl PoolsProxy {
@@ -113,7 +165,7 @@ impl PoolsProxy {
             Some((name, raw)) => AllowedOrigin::parse(&raw, name)?,
             None => AllowedOrigin::same_host_from_env()?,
         };
-        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE") {
+        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE").filter(|v| !v.is_empty()) {
             Some(path) => Some(load_auth_file(&path)?),
             None => None,
         };
@@ -143,14 +195,25 @@ impl PoolsProxy {
 
     pub fn handle(&self, stream: &mut TcpStream, request: &Request) -> io::Result<()> {
         let head = request.method == "HEAD";
-        let (is_post, challenge_on_auth) = match (request.method.as_str(), request.query.as_str()) {
-            ("GET" | "HEAD", "") => (false, false),
-            ("GET" | "HEAD", "authenticate=1") => (false, true),
-            ("POST", "") => (true, true),
-            ("GET" | "HEAD" | "POST", _) => {
+        let (route, challenge_on_auth) = match (
+            request.method.as_str(),
+            request.path.as_str(),
+            request.query.as_str(),
+        ) {
+            ("GET" | "HEAD", PATH, "") => (Route::GetPools, false),
+            ("GET" | "HEAD", PATH, "authenticate=1") => (Route::GetPools, true),
+            ("POST", PATH, "") => (Route::PostPools, true),
+            ("POST", PRESETS_PATH, "") => (Route::PostPresets, true),
+            ("POST", PRESETS_ACTIVATE_PATH, "") => (Route::PostActivatePreset, true),
+            ("GET" | "HEAD" | "POST", _, _) if !request.query.is_empty() => {
                 return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
-            _ => {
+            (_, path, "") if matches!(path, PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH) => {
+                let allow = if path == PATH {
+                    ALLOWED_METHODS
+                } else {
+                    "POST"
+                };
                 return error_response_with(
                     stream,
                     405,
@@ -158,25 +221,38 @@ impl PoolsProxy {
                     "Method not allowed.",
                     head,
                     ResponseOptions {
-                        allow: Some(ALLOWED_METHODS),
+                        allow: Some(allow),
                         ..ResponseOptions::default()
                     },
                 );
+            }
+            _ => {
+                return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
         };
         let Some(upstream) = &self.upstream else {
             return write_error(AgentError::Unavailable, stream, head, false);
         };
-        let result = if is_post {
-            upstream.post_pools(request).map(|body| (200, body))
-        } else {
-            upstream.get_pools(request).map(|body| (200, body))
+        let result = match route {
+            Route::GetPools => upstream.get_pools(request).map(|body| (200, body)),
+            Route::PostPools => upstream.post_pools(request).map(|body| (200, body)),
+            Route::PostPresets => upstream.post_presets(request).map(|body| (200, body)),
+            Route::PostActivatePreset => upstream
+                .post_activate_preset(request)
+                .map(|body| (200, body)),
         };
         match result {
             Ok((status, body)) => json_response(stream, status, &body, head, None),
             Err(error) => write_error(error, stream, head, challenge_on_auth),
         }
     }
+}
+
+enum Route {
+    GetPools,
+    PostPools,
+    PostPresets,
+    PostActivatePreset,
 }
 
 impl Upstream {
@@ -203,26 +279,10 @@ impl Upstream {
         let auth = self.resolve_auth(request)?;
         let parsed: PoolsUpdateRequest =
             serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
-        if parsed.expected_revision > MAX_REVISION
-            || parsed.pools.is_empty()
-            || parsed.pools.len() > 3
-        {
+        if parsed.expected_revision > MAX_REVISION {
             return Err(AgentError::Invalid);
         }
-        for entry in &parsed.pools {
-            if entry.url.trim().is_empty()
-                || entry.url.len() > 256
-                || entry.worker.trim().is_empty()
-                || entry.worker.len() > 256
-            {
-                return Err(AgentError::Invalid);
-            }
-            if let Some(pw) = &entry.password {
-                if pw.len() > 256 {
-                    return Err(AgentError::Invalid);
-                }
-            }
-        }
+        validate_pool_entries(&parsed.pools)?;
 
         let _guard = self
             .write_lock
@@ -232,6 +292,83 @@ impl Upstream {
         let payload: Value =
             serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
         self.agent.post_json("/api/pools", &auth, &csrf, &payload)
+    }
+
+    fn post_presets(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !is_json_content_type(request) {
+            return Err(AgentError::Invalid);
+        }
+
+        let auth = self.resolve_auth(request)?;
+        let parsed: PoolPresetRequest =
+            serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        if parsed.expected_revision > MAX_REVISION {
+            return Err(AgentError::Invalid);
+        }
+        if let Some(delete_id) = &parsed.delete_id {
+            if parsed.id.is_some()
+                || parsed.name.is_some()
+                || parsed.pools.is_some()
+                || !is_valid_preset_id(delete_id)
+            {
+                return Err(AgentError::Invalid);
+            }
+        } else {
+            let Some(name) = &parsed.name else {
+                return Err(AgentError::Invalid);
+            };
+            if name.trim().is_empty() || name.len() > 128 {
+                return Err(AgentError::Invalid);
+            }
+            if let Some(id) = &parsed.id {
+                if !is_valid_preset_id(id) {
+                    return Err(AgentError::Invalid);
+                }
+            }
+            let Some(pools) = &parsed.pools else {
+                return Err(AgentError::Invalid);
+            };
+            validate_pool_entries(pools)?;
+        }
+
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let csrf = self.agent.fetch_csrf_token(&auth)?;
+        let payload: Value =
+            serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        self.agent
+            .post_json("/api/pools/presets", &auth, &csrf, &payload)
+    }
+
+    fn post_activate_preset(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !is_json_content_type(request) {
+            return Err(AgentError::Invalid);
+        }
+
+        let auth = self.resolve_auth(request)?;
+        let parsed: PoolPresetActivateRequest =
+            serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        if parsed.expected_revision > MAX_REVISION || !is_valid_preset_id(&parsed.id) {
+            return Err(AgentError::Invalid);
+        }
+
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let csrf = self.agent.fetch_csrf_token(&auth)?;
+        let payload: Value =
+            serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        self.agent
+            .post_json("/api/pools/presets/activate", &auth, &csrf, &payload)
     }
 }
 
@@ -543,6 +680,202 @@ mod tests {
         let saved: Value = serde_json::from_str(&resp_body).unwrap();
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["pools"][0]["worker"], "t1Lan.1");
+
+        mock_agent.join().unwrap();
+    }
+
+    #[test]
+    fn proxies_pool_presets_crud_and_activate_and_preserves_preset_fields() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+
+        let mock_agent = thread::spawn(move || {
+            for _ in 0..9 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                assert_eq!(req.header("authorization"), Some("Basic YWRtaW46c2VjcmV0"));
+                let (status, payload) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/pools") => (
+                        200,
+                        json!({
+                            "revision": 2,
+                            "pools": [
+                                { "url": "stratum+tcp://zec-ru.kryptex.network:7042", "worker": "t1Addr.1", "password_set": true }
+                            ],
+                            "active_preset_id": "kryptex-ru",
+                            "presets": [
+                                {
+                                    "id": "kryptex-ru",
+                                    "name": "Kryptex ZEC RU",
+                                    "pools": [
+                                        { "url": "stratum+tcp://zec-ru.kryptex.network:7042", "worker": "t1Addr.1", "password_set": true }
+                                    ]
+                                }
+                            ]
+                        }),
+                    ),
+                    ("GET", "/api/status") => (200, json!({ "request_token": "csrf-preset-1" })),
+                    ("POST", "/api/pools/presets") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-preset-1"));
+                        let body: Value = serde_json::from_slice(&req.body).unwrap();
+                        if body.get("delete_id").and_then(Value::as_str) == Some("missing-id") {
+                            (404, json!({ "error": "not_found" }))
+                        } else if body.get("delete_id").is_some() {
+                            (
+                                200,
+                                json!({
+                                    "revision": 4,
+                                    "pools": [],
+                                    "active_preset_id": null,
+                                    "presets": []
+                                }),
+                            )
+                        } else {
+                            (
+                                200,
+                                json!({
+                                    "revision": 3,
+                                    "pools": [],
+                                    "active_preset_id": "kryptex-ru",
+                                    "presets": [
+                                        {
+                                            "id": "una-pool",
+                                            "name": body["name"],
+                                            "pools": [
+                                                { "url": body["pools"][0]["url"], "worker": body["pools"][0]["worker"], "password_set": true }
+                                            ]
+                                        }
+                                    ]
+                                }),
+                            )
+                        }
+                    }
+                    ("POST", "/api/pools/presets/activate") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-preset-1"));
+                        let body: Value = serde_json::from_slice(&req.body).unwrap();
+                        (
+                            200,
+                            json!({
+                                "revision": 5,
+                                "pools": [
+                                    { "url": "stratum+tcp://zec-ru.unapools.com:3333", "worker": "t1Addr.1", "password_set": true }
+                                ],
+                                "active_preset_id": body["id"],
+                                "presets": []
+                            }),
+                        )
+                    }
+                    _ => (404, json!({ "error": "not_found" })),
+                };
+                json_response(&mut stream, status, &payload, false, None).unwrap();
+            }
+        });
+
+        let proxy = PoolsProxy::with_upstream(
+            format!("http://{mock_addr}"),
+            "127.0.0.1".into(),
+            AllowedOrigin::Exact("http://localhost:8080".into()),
+            None,
+        );
+        let auth = "Basic YWRtaW46c2VjcmV0";
+
+        // GET preserves presets and active_preset_id
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/pools HTTP/1.1\r\nHost: localhost\r\nAuthorization: {auth}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let snap: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(snap["active_preset_id"], "kryptex-ru");
+        assert_eq!(snap["presets"][0]["name"], "Kryptex ZEC RU");
+
+        // Create preset
+        let create = json!({
+            "expected_revision": 2,
+            "id": null,
+            "name": "UNA Pool",
+            "pools": [{ "url": "stratum+tcp://zec-ru.unapools.com:3333", "worker": "t1Addr.1", "password": "x" }]
+        })
+        .to_string();
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{create}",
+                create.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(created["revision"], 3);
+        assert_eq!(created["presets"][0]["id"], "una-pool");
+
+        // Activate preset
+        let activate = json!({ "expected_revision": 3, "id": "una-pool" }).to_string();
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets/activate HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{activate}",
+                activate.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let activated: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(activated["active_preset_id"], "una-pool");
+
+        // Delete missing preset returns 404
+        let del_missing = json!({ "expected_revision": 5, "delete_id": "missing-id" }).to_string();
+        let (st, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{del_missing}",
+                del_missing.len()
+            ),
+        );
+        assert_eq!(st, 404);
+
+        // Delete existing preset returns 200
+        let del_ok = json!({ "expected_revision": 5, "delete_id": "una-pool" }).to_string();
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{del_ok}",
+                del_ok.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let deleted: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(deleted["active_preset_id"], Value::Null);
+
+        // Bad origin rejected with 403
+        let (st, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets/activate HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{activate}",
+                activate.len()
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // Invalid preset ID rejected with 400
+        let bad_id = json!({ "expected_revision": 5, "id": "BAD/ID!" }).to_string();
+        let (st, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/presets/activate HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{bad_id}",
+                bad_id.len()
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // GET on preset mutation endpoint returns 405 with Allow: POST
+        let (st, hdrs, _) = send_http_raw(
+            &proxy,
+            "GET /api/v1/pools/presets HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert_eq!(st, 405);
+        assert!(hdrs.contains("Allow: POST"));
 
         mock_agent.join().unwrap();
     }

@@ -26,6 +26,7 @@ pub enum AgentError {
     Invalid,
     Authenticate,
     Forbidden,
+    NotFound,
     Conflict,
     Unavailable,
 }
@@ -310,6 +311,7 @@ fn decode_agent_json(
         400 => return Err(AgentError::Invalid),
         401 => return Err(AgentError::Authenticate),
         403 => return Err(AgentError::Forbidden),
+        404 => return Err(AgentError::NotFound),
         409 | 422 => return Err(AgentError::Conflict),
         _ => return Err(AgentError::Unavailable),
     }

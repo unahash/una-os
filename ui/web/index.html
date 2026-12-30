@@ -15,6 +15,7 @@
   <script src="/boards.js" defer></script>
   <script src="/history.js" defer></script>
   <script src="/operating.js" defer></script>
+  <script src="/scanner.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -60,9 +61,10 @@
       </div>
     </div>
     <div class="una-nav-group" data-nav-group="hardware">
-      <button type="button" class="una-group-toggle{% if hardware %} active{% endif %}" id="hardware-nav-toggle" aria-expanded="{{ hardware }}" aria-controls="una-nav-hardware"><svg aria-hidden="true"><use href="#sliders"/></svg>{{ catalog.get("hardware") }}<svg class="una-chevron" aria-hidden="true"><use href="#chevron"/></svg></button>
-      <div class="una-nav-links" id="una-nav-hardware"{% if !hardware %} hidden{% endif %}>
+      <button type="button" class="una-group-toggle{% if hardware_group %} active{% endif %}" id="hardware-nav-toggle" aria-expanded="{{ hardware_group }}" aria-controls="una-nav-hardware"><svg aria-hidden="true"><use href="#sliders"/></svg>{{ catalog.get("hardware") }}<svg class="una-chevron" aria-hidden="true"><use href="#chevron"/></svg></button>
+      <div class="una-nav-links" id="una-nav-hardware"{% if !hardware_group %} hidden{% endif %}>
         <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
+        <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
       </div>
     </div>
     <div class="una-nav-group" data-nav-group="system">
@@ -95,7 +97,7 @@
         <a class="una-shortcut{% if summary %} active{% endif %}" data-shortcut href="{{ summary_link }}" data-goto="overview"{% if summary %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#grid"/></svg><span>{{ catalog.get("overview") }}</span></a>
         <a class="una-shortcut{% if profiles %} active{% endif %}" id="profiles-shortcut" data-shortcut href="{{ profiles_link }}" data-goto="profiles"{% if profiles %} aria-current="page"{% else %} hidden{% endif %}><svg aria-hidden="true"><use href="#profiles-icon"/></svg><span>{{ catalog.get("profiles") }}</span></a>
         <button type="button" class="una-toggle{% if components %} active{% endif %}" id="una-toggle" aria-label="{{ catalog.get("unaNavigation") }}" aria-expanded="false" aria-controls="una-menu"><svg viewBox="0 0 70 35" aria-hidden="true"><use href="#una-wordmark"/></svg></button>
-        <a class="una-shortcut{% if hardware %} active{% endif %}" data-shortcut href="{{ hardware_link }}" data-goto="hardware"{% if hardware %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#sliders"/></svg><span>{{ catalog.get("hardware") }}</span></a>
+        <a class="una-shortcut{% if hardware_group %} active{% endif %}" data-shortcut href="{{ hardware_link }}" data-goto="hardware"{% if hardware %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#sliders"/></svg><span>{{ catalog.get("hardware") }}</span></a>
         <a class="una-shortcut{% if system %} active{% endif %}" data-shortcut href="{{ system_link }}" data-goto="system"{% if system %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#terminal"/></svg><span>{{ catalog.get("system") }}</span></a>
       </div>
       <div class="una-menu" id="una-menu" hidden>
@@ -103,10 +105,13 @@
           <a href="{{ components_link }}" data-goto="components" data-nav-route="components"{% if components %} aria-current="page"{% endif %}>{{ catalog.get("componentCatalog") }}</a>
           <a href="{{ hashboards_link }}" data-goto="boards" data-nav-route="boards"{% if hashboards %} aria-current="page"{% endif %}>{{ catalog.get("hashboards") }}</a>
           <a href="{{ pools_link }}" id="pools-shortcut" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
+          <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
         </div>
       </div>
     </nav>
     <div class="top-actions">
+      <button type="button" class="secondary-button header-auth-btn" id="header-sign-in" hidden>{{ catalog.get("headerSignIn") }}</button>
+      <a class="tag header-user-pill" id="header-user-pill" href="{{ system_link }}" data-goto="system" hidden><i class="small-dot mint" aria-hidden="true"></i><span id="header-user-name"></span></a>
       <select class="locale-select secondary-button" id="locale-select" name="lang" aria-label="{{ catalog.get("language") }}" title="{{ catalog.get("language") }}">
         {% for option in languages %}
         <option value="{{ option.tag }}" lang="{{ option.tag }}" dir="{{ option.direction }}"{% if option.tag == language.tag %} selected{% endif %}>{{ option.name() }}</option>
@@ -126,6 +131,27 @@
       <a href="{{ hashboards_link }}" id="tab-boards" role="tab" data-view="boards" aria-controls="view-boards" aria-selected="{{ hashboards }}" tabindex="{% if hashboards %}0{% else %}-1{% endif %}">{{ catalog.get("hashboards") }}</a>
     </div>
     <section class="view{% if summary %} active{% endif %}" id="view-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" aria-busy="true">
+      <article class="panel quick-controls-strip" id="overview-quick-controls" aria-label="{{ catalog.get("quickControlsTitle") }}" hidden>
+        <div class="quick-controls-items">
+          <div class="quick-control-item">
+            <span class="muted">{{ catalog.get("quickStateLabel") }}</span>
+            <strong id="quick-mining-state">—</strong>
+          </div>
+          <div class="quick-control-item">
+            <span class="muted">{{ catalog.get("quickProfileLabel") }}</span>
+            <a class="quick-control-link" href="{{ profiles_link }}" data-goto="profiles"><strong id="quick-profile-name">—</strong></a>
+          </div>
+          <div class="quick-control-item">
+            <span class="muted">{{ catalog.get("quickPoolLabel") }}</span>
+            <a class="quick-control-link" href="{{ pools_link }}" data-goto="pools"><strong id="quick-pool-summary">—</strong></a>
+          </div>
+        </div>
+        <div class="quick-controls-actions">
+          <button type="button" class="secondary-button" id="overview-mining-toggle" hidden></button>
+          <button type="button" class="secondary-button" id="overview-sign-in" hidden>{{ catalog.get("headerSignIn") }}</button>
+          <span class="muted quick-control-msg" id="overview-quick-message" role="status" aria-live="polite"></span>
+        </div>
+      </article>
       <div class="metrics overview-metrics">
         <article class="metric"><div class="metric-label">{{ catalog.get("hashrate") }}</div><div class="metric-value"><span id="rate">—</span><small id="rate-unit" hidden></small></div><div class="metric-note" id="rate-method"></div></article>
         <article class="metric"><div class="metric-label">{{ catalog.get("hashboards") }}</div><div class="metric-value" id="overview-board-count">—</div><div class="metric-note" id="overview-chip-count"></div></article>
@@ -267,15 +293,40 @@
           <table><thead><tr><th scope="col">{{ catalog.get("poolConnection") }}</th><th scope="col">{{ catalog.get("poolsMethod") }}</th><th scope="col">{{ catalog.get("poolsEndpoint") }}</th><th scope="col">{{ catalog.get("poolsWorker") }}</th></tr></thead><tbody id="pools-table"></tbody></table>
         </div>
       </article>
+      <article class="panel settings-card" id="pools-presets-card" aria-labelledby="pools-presets-title" hidden>
+        <div class="panel-heading">
+          <h2 id="pools-presets-title">{{ catalog.get("poolBookTitle") }}</h2>
+          <p id="pools-presets-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="settings-body">
+          <p class="muted" id="pools-presets-empty" hidden>{{ catalog.get("poolBookEmpty") }}</p>
+          <ul class="preset-list" id="pools-presets-list"></ul>
+        </div>
+      </article>
       <article class="panel settings-card" id="pools-config-card" aria-labelledby="pools-config-title" hidden>
         <div class="panel-heading"><h2 id="pools-config-title">{{ catalog.get("poolsConfigTitle") }}</h2></div>
         <div class="settings-body">
+          <div class="pool-template-bar">
+            <label for="pool-template-select">{{ catalog.get("poolTemplateLabel") }}</label>
+            <div class="pool-template-controls">
+              <select id="pool-template-select">
+                <option value="custom">{{ catalog.get("poolTemplateCustom") }}</option>
+                <option value="una">UNA Pool (RU / EU / US)</option>
+                <option value="kryptex">Kryptex ZEC (RU / EU / Global)</option>
+                <option value="viabtc">ViaBTC ZEC</option>
+                <option value="f2pool">F2Pool ZEC</option>
+                <option value="2miners">2Miners ZEC</option>
+              </select>
+              <button type="button" class="secondary-button" id="pool-template-apply">{{ catalog.get("poolTemplateApply") }}</button>
+            </div>
+            <p class="muted" id="pool-template-message" role="status" aria-live="polite"></p>
+          </div>
           <form id="pools-config-form" novalidate>
             <div class="pool-settings-grid">
               <fieldset class="pool-editor">
                 <legend>{{ catalog.get("poolPrimary") }}</legend>
                 <div class="settings-fields">
-                  <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-0" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://zec.2miners.com:1010"></label>
+                  <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-0" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://zec-ru.unapools.com:3333"></label>
                   <label>{{ catalog.get("poolWorkerLabel") }}<input id="pool-worker-0" type="text" autocomplete="off" spellcheck="false" placeholder="t1Wallet.rig1"></label>
                   <label>{{ catalog.get("poolPasswordLabel") }}<input id="pool-password-0" type="password" autocomplete="off" placeholder="x"></label>
                 </div>
@@ -296,6 +347,15 @@
                   <label>{{ catalog.get("poolPasswordLabel") }}<input id="pool-password-2" type="password" autocomplete="off" placeholder="x"></label>
                 </div>
               </fieldset>
+            </div>
+            <div class="pool-preset-save-row">
+              <label for="pool-preset-name">{{ catalog.get("poolPresetNameLabel") }}
+                <input id="pool-preset-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("poolPresetNamePlaceholder") }}">
+              </label>
+              <div class="pool-preset-save-actions">
+                <button type="button" class="secondary-button" id="pools-save-preset-button">{{ catalog.get("poolPresetSave") }}</button>
+                <button type="button" class="text-button" id="pools-reset-preset-button" hidden>{{ catalog.get("poolPresetNew") }}</button>
+              </div>
             </div>
             <div class="form-actions">
               <button type="button" class="secondary-button" id="pools-save-button">{{ catalog.get("poolsSave") }}</button>
@@ -320,8 +380,188 @@
         <div class="settings-body workspace-actions">
           <p class="board-connect-note" id="hardware-empty" hidden>{{ catalog.get("noReadings") }}</p>
           <a class="secondary-button" href="{{ hashboards_link }}" data-goto="boards" id="hardware-board-link" hidden>{{ catalog.get("hashboards") }}</a>
+          <a class="secondary-button" href="{{ scanner_link }}" data-goto="scanner">{{ catalog.get("scannerOpenLink") }}</a>
         </div>
       </article>
+    </section>
+    <section class="view settings-panel scanner-view{% if scanner %} active{% endif %}" id="view-scanner" aria-labelledby="page-title" aria-busy="true">
+      <article class="panel settings-card" id="scanner-auth-card" aria-labelledby="scanner-auth-title" hidden>
+        <div class="panel-heading"><h2 id="scanner-auth-title">{{ catalog.get("scannerTitle") }}</h2></div>
+        <div class="settings-body">
+          <p class="muted">{{ catalog.get("scannerSignInHint") }}</p>
+          <div class="form-actions">
+            <button type="button" class="secondary-button" id="scanner-sign-in-button">{{ catalog.get("scannerSignIn") }}</button>
+            <p id="scanner-auth-message" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </article>
+      <div id="scanner-workspace" hidden>
+        <article class="panel settings-card" id="scanner-config-card" aria-labelledby="scanner-config-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="scanner-config-title">{{ catalog.get("scannerConfigTitle") }}</h2>
+              <p id="scanner-capabilities-note"></p>
+            </div>
+            <span class="tag" id="scanner-state-pill">{{ catalog.get("scannerStateIdle") }}</span>
+          </div>
+          <div class="settings-body">
+            <form id="scanner-config-form" novalidate>
+              <div class="settings-fields">
+                <label>{{ catalog.get("scannerFreqMin") }}
+                  <input id="scanner-freq-min" type="number" min="100" max="2000" step="5" value="600">
+                </label>
+                <label>{{ catalog.get("scannerFreqMax") }}
+                  <input id="scanner-freq-max" type="number" min="100" max="2000" step="5" value="800">
+                </label>
+                <label>{{ catalog.get("scannerFreqStep") }}
+                  <input id="scanner-freq-step" type="number" min="5" max="200" step="5" value="25">
+                  <span class="pill-group" data-pill-target="scanner-freq-step">
+                    <button type="button" class="pill-btn" data-pill-value="25">25</button>
+                    <button type="button" class="pill-btn" data-pill-value="50">50</button>
+                  </span>
+                </label>
+                <label>{{ catalog.get("scannerStepDuration") }}
+                  <input id="scanner-step-duration" type="number" min="10" max="3600" step="10" value="60">
+                  <span class="pill-group" data-pill-target="scanner-step-duration">
+                    <button type="button" class="pill-btn" data-pill-value="30">30s</button>
+                    <button type="button" class="pill-btn" data-pill-value="60">60s</button>
+                    <button type="button" class="pill-btn" data-pill-value="120">120s</button>
+                    <button type="button" class="pill-btn" data-pill-value="300">300s</button>
+                  </span>
+                </label>
+                <label>{{ catalog.get("scannerMaxTemp") }}
+                  <input id="scanner-max-temp" type="number" min="55" max="85" step="1" value="80">
+                </label>
+                <div class="scanner-fan-field">
+                  <span class="field-label">{{ catalog.get("scannerFanOverride") }}</span>
+                  <div class="scanner-fan-controls">
+                    <label class="checkbox-inline"><input id="scanner-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                    <input id="scanner-fan-percent" type="number" min="50" max="100" step="5" value="80" disabled>
+                  </div>
+                </div>
+              </div>
+              <div class="scanner-boards-row">
+                <span class="field-label">{{ catalog.get("scannerBoards") }}</span>
+                <div class="scanner-boards-checks" id="scanner-boards-checks"></div>
+              </div>
+              <div class="scanner-voltage-block" id="scanner-voltage-block" hidden>
+                <h3>{{ catalog.get("scannerVoltageTitle") }}</h3>
+                <div class="settings-fields">
+                  <label>{{ catalog.get("scannerVoltageMin") }}
+                    <input id="scanner-volt-min" type="number" min="400" max="1500" step="10">
+                  </label>
+                  <label>{{ catalog.get("scannerVoltageMax") }}
+                    <input id="scanner-volt-max" type="number" min="400" max="1500" step="10">
+                  </label>
+                  <label>{{ catalog.get("scannerVoltageStep") }}
+                    <input id="scanner-volt-step" type="number" min="5" max="100" step="5" value="10">
+                  </label>
+                </div>
+              </div>
+              <p class="muted scanner-voltage-note" id="scanner-voltage-fixed-note" hidden>{{ catalog.get("scannerVoltageFixedNote") }}</p>
+              <p class="muted" id="scanner-estimate"></p>
+              <div class="form-actions">
+                <button type="submit" class="secondary-button" id="scanner-start-btn">{{ catalog.get("scannerStart") }}</button>
+                <button type="button" class="secondary-button danger-button" id="scanner-stop-btn" hidden>{{ catalog.get("scannerStop") }}</button>
+                <p id="scanner-action-message" role="status" aria-live="polite"></p>
+              </div>
+            </form>
+          </div>
+        </article>
+        <article class="panel settings-card" id="scanner-live-card" aria-labelledby="scanner-live-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="scanner-live-title">{{ catalog.get("scannerLiveTitle") }}</h2>
+              <p id="scanner-progress-meta"></p>
+            </div>
+            <div class="scanner-live-actions">
+              <button type="button" class="secondary-button" id="scanner-live-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
+            </div>
+          </div>
+          <div class="settings-body">
+            <div class="scanner-progress-wrap" id="scanner-progress-wrap" hidden>
+              <div class="scanner-progress-track"><div class="scanner-progress-fill" id="scanner-progress-fill"></div></div>
+              <div class="scanner-progress-stats">
+                <span id="scanner-progress-step"></span>
+                <span id="scanner-progress-current"></span>
+                <span id="scanner-progress-elapsed"></span>
+                <span id="scanner-progress-remaining"></span>
+              </div>
+            </div>
+            <p class="notice" id="scanner-error-banner" hidden></p>
+            <p id="scanner-apply-message" role="status" aria-live="polite"></p>
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-live-title">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColHashrate") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColTemp") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColShares") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColHwErrors") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                  </tr>
+                </thead>
+                <tbody id="scanner-live-steps"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="panel settings-card" id="scanner-reports-card" aria-labelledby="scanner-reports-title">
+          <div class="panel-heading"><h2 id="scanner-reports-title">{{ catalog.get("scannerReportsTitle") }}</h2></div>
+          <div class="settings-body">
+            <p class="muted" id="scanner-reports-empty" hidden>{{ catalog.get("scannerReportsEmpty") }}</p>
+            <div class="table-scroll" id="scanner-reports-table-wrap" tabindex="0" role="region" aria-labelledby="scanner-reports-title" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("scannerReportDate") }}</th>
+                    <th scope="col">{{ catalog.get("scannerReportRange") }}</th>
+                    <th scope="col">{{ catalog.get("scannerReportBest") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody id="scanner-reports-list"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="panel settings-card" id="scanner-report-detail-card" aria-labelledby="scanner-report-detail-title" hidden>
+          <div class="panel-heading">
+            <div>
+              <h2 id="scanner-report-detail-title">{{ catalog.get("scannerReportDetailTitle") }}</h2>
+              <p id="scanner-report-detail-meta"></p>
+            </div>
+            <div class="scanner-detail-actions">
+              <button type="button" class="secondary-button" id="scanner-report-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
+              <button type="button" class="secondary-button" id="scanner-export-json">{{ catalog.get("scannerExportJson") }}</button>
+              <button type="button" class="secondary-button" id="scanner-export-csv">{{ catalog.get("scannerExportCsv") }}</button>
+              <button type="button" class="text-button" id="scanner-close-detail">{{ catalog.get("scannerCloseDetail") }}</button>
+            </div>
+          </div>
+          <div class="settings-body">
+            <p id="scanner-detail-message" role="status" aria-live="polite"></p>
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-report-detail-title">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColHashrate") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColTemp") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColShares") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColHwErrors") }}</th>
+                    <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                  </tr>
+                </thead>
+                <tbody id="scanner-report-detail-steps"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </div>
     </section>
     <section class="view settings-panel{% if system %} active{% endif %}" id="view-system" aria-labelledby="page-title" aria-busy="true">
       <div class="settings-columns">
@@ -361,14 +601,32 @@
             </form>
           </div>
         </article>
+        <article class="panel settings-card" id="system-reboot-card" aria-labelledby="system-reboot-title" hidden>
+          <div class="panel-heading"><h2 id="system-reboot-title">{{ catalog.get("systemRebootTitle") }}</h2></div>
+          <div class="settings-body">
+            <p class="muted">{{ catalog.get("systemRebootHint") }}</p>
+            <div class="form-actions">
+              <button type="button" class="secondary-button danger-button" id="system-reboot-button">{{ catalog.get("systemRebootButton") }}</button>
+              <p id="system-reboot-message" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
     <section class="view settings-panel{% if components %} active{% endif %}" id="view-components" aria-labelledby="page-title" aria-busy="true">
       <div class="market-content">
-        <div class="notice" id="catalog-password-notice" hidden>
-          <span>{{ catalog.get("catalogDefaultPasswordNotice") }}</span>
-          <a class="text-button" href="{{ system_link }}" data-goto="system">{{ catalog.get("catalogChangePasswordLink") }}</a>
-        </div>
+        <article class="panel settings-card catalog-password-card" id="catalog-password-notice" hidden>
+          <div class="panel-heading">
+            <h2>{{ catalog.get("catalogPasswordTitle") }}</h2>
+            <span class="tag">{{ catalog.get("authDefaultPasswordBadge") }}</span>
+          </div>
+          <div class="settings-body">
+            <p class="muted">{{ catalog.get("catalogDefaultPasswordNotice") }}</p>
+            <div class="form-actions">
+              <a class="secondary-button" id="catalog-change-password-link" href="{{ system_link }}" data-goto="system">{{ catalog.get("catalogChangePasswordLink") }}</a>
+            </div>
+          </div>
+        </article>
         <div class="market-grid" id="board-support-catalog" hidden>
           <article class="market-card" data-component="z15e-zynq7000">
             <h3>{{ catalog.get("zynqBoardSupport") }}</h3>

@@ -8,7 +8,7 @@ const mobileMenu = $('una-menu');
 const mobileNavigation = matchMedia('(max-width: 760px)');
 const scenario = new URLSearchParams(location.search).get('scenario');
 const viewNames = { overview: 'summary', boards: 'hashboards', profiles: 'profiles', pools: 'pools',
-  hardware: 'hardware', system: 'system', components: 'components' };
+  hardware: 'hardware', scanner: 'scanner', system: 'system', components: 'components' };
 const overviewMetrics = new Map([
   ['hashrate', 'rate'],
   ['max-chip-temperature', 'temperature'],
@@ -48,7 +48,7 @@ const statusLabels = {
 };
 let restoredView;
 let deviceReadings = new Map();
-const installedViews = { profiles: false, pools: false, hardware: false, system: false, components: false };
+const installedViews = { profiles: false, pools: false, hardware: false, scanner: false, system: false, components: false };
 const views = {
   summary: {
     section: $('view-overview'),
@@ -80,6 +80,11 @@ const views = {
     section: $('view-hardware'),
     title: t('hardware'),
     description: t('hardwareDescription')
+  },
+  scanner: {
+    section: $('view-scanner'),
+    title: t('scannerTitle'),
+    description: t('scannerDescription')
   },
   system: {
     section: $('view-system'),
@@ -291,7 +296,8 @@ async function changeBoardSupport() {
   if (boardSupportBusy || boardSupportOffline || boardSupportReboot || !action) return;
   if (action === 'authenticate') {
     boardSupportResult = '';
-    await loadBoardSupport(true);
+    await loadAuthStatus(true);
+    await loadBoardSupport(false);
     return;
   }
   if (!update || !window.confirm(t(action === 'apply' ? 'updateConfirmInstall' : 'updateConfirmReboot',
@@ -464,10 +470,19 @@ function refresh() {
   if (document.hidden) return;
   load('summary');
   load('hashboards');
-  if (main.dataset.view === 'profiles' || main.dataset.demoOperating || (!operatingAvailable && !operatingAuthRequired)) {
+  if (main.dataset.view === 'profiles' || main.dataset.view === 'summary' || main.dataset.demoOperating
+      || (!operatingAvailable && !operatingAuthRequired)) {
     void loadOperating();
   }
-  if (main.dataset.view === 'pools' || (!poolConfigAvailable && !poolConfigAuthRequired)) void loadPoolConfig();
+  if (main.dataset.view === 'pools' || main.dataset.view === 'summary'
+      || (!poolConfigAvailable && !poolConfigAuthRequired)) {
+    void loadPoolConfig();
+  }
+  if (main.dataset.view === 'scanner') {
+    void loadScannerStatus().then(() => {
+      if (scannerAvailable) void loadScannerReports();
+    });
+  }
   if (main.dataset.view === 'components' || main.dataset.view === 'system' || authState === 'unknown') {
     void loadAuthStatus();
   }
@@ -498,12 +513,13 @@ function restoreView() {
     } else if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles' }[name] ?? name;
+  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
   for (const [groupName, navigation] of Object.entries(navigationGroups)) {
     navigation.toggle.classList.toggle('active', groupName === group);
   }
   if (group !== 'overview') showNavigation(navigationGroups[group], true);
+  if (name !== 'scanner' && typeof scheduleScannerFastPoll === 'function') scheduleScannerFastPoll(false);
   mobileToggle.classList.toggle('active', name === 'components');
   renderOperatingNavigation();
   text('page-title', activeView.title);
@@ -592,11 +608,14 @@ $('locale-select').addEventListener('change', event => {
   location.assign(url.href);
 });
 const authApiPath = '/api/v1/auth';
+const systemRebootPath = '/api/v1/system/reboot';
 let authState = 'unknown';
 let authStatus;
 let authLoading = false;
 let authSaving = false;
 let authPasswordUpdated = false;
+let systemRebooting = false;
+let systemRebootPoll = null;
 
 function renderAuth() {
   const card = $('auth-card');
@@ -607,34 +626,69 @@ function renderAuth() {
   const form = $('auth-password-form');
   const saveButton = $('auth-password-save');
   const catalogNotice = $('catalog-password-notice');
+  const headerSignIn = $('header-sign-in');
+  const headerUserPill = $('header-user-pill');
+  const rebootCard = $('system-reboot-card');
+  const rebootBtn = $('system-reboot-button');
   const isDefault = authState === 'authenticated' && authStatus?.initialPassword === true;
+  const isAdmin = authState === 'authenticated' && authStatus?.role === 'admin';
   if (card) card.hidden = authState === 'unknown' || authState === 'unavailable';
   if (signInBox) signInBox.hidden = authState !== 'unauthenticated';
   if (accountBox) accountBox.hidden = authState !== 'authenticated';
   if (badge) badge.hidden = !isDefault;
   if (warning) warning.hidden = !isDefault;
   if (catalogNotice) catalogNotice.hidden = !isDefault;
+  if (headerSignIn) headerSignIn.hidden = authState !== 'unauthenticated';
+  if (headerUserPill) {
+    headerUserPill.hidden = authState !== 'authenticated' || !authStatus?.username;
+    if (authStatus?.username) {
+      text('header-user-name', authStatus.username);
+      headerUserPill.title = t('headerSignedInTitle', { username: authStatus.username });
+    }
+  }
+  if (rebootCard) rebootCard.hidden = !isAdmin;
+  if (rebootBtn) rebootBtn.disabled = systemRebooting;
   if (authState === 'authenticated' && authStatus) {
     text('auth-username', `${authStatus.username} (${authStatus.role})`);
     if (form) form.hidden = authStatus.role !== 'admin';
   }
   if (saveButton) saveButton.disabled = authSaving;
+  if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
 }
 
-async function loadAuthStatus(authenticate = false) {
+function refreshAfterSignIn() {
+  if (typeof loadOperating === 'function') void loadOperating(false);
+  if (typeof loadPoolConfig === 'function') void loadPoolConfig(false);
+  if (typeof loadScannerStatus === 'function') {
+    void loadScannerStatus(false).then(() => {
+      if (typeof loadScannerReports === 'function' && scannerAvailable) void loadScannerReports();
+    });
+  }
+  void loadBoardSupport(false);
+}
+
+async function triggerSignIn(messageTargetId = 'auth-signin-message') {
+  if (messageTargetId && $(messageTargetId)) text(messageTargetId, '');
+  await loadAuthStatus(true, messageTargetId);
+}
+
+async function loadAuthStatus(authenticate = false, messageTargetId = 'auth-signin-message') {
   if (authLoading || authSaving) return;
   authLoading = true;
   try {
     const suffix = authenticate ? '/status?authenticate=1' : '/status';
     const response = await fetch(authApiPath + suffix, {
       cache: 'no-store',
+      credentials: 'same-origin',
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       headers: { Accept: 'application/json' }
     });
     if (response.status === 401) {
       authState = 'unauthenticated';
       authStatus = undefined;
-      if (authenticate) text('auth-signin-message', t('updateSignInFailed'));
+      if (authenticate && messageTargetId && $(messageTargetId)) {
+        text(messageTargetId, t('updateSignInFailed'));
+      }
       return;
     }
     if (response.status === 404 || response.status === 503 || !response.ok) {
@@ -643,19 +697,84 @@ async function loadAuthStatus(authenticate = false) {
     }
     const data = await response.json();
     if (!data || data.authenticated !== true || typeof data.username !== 'string') return;
+    const wasUnauth = authState !== 'authenticated';
     authState = 'authenticated';
     authStatus = data;
     authPasswordUpdated = false;
-    text('auth-signin-message', '');
-    if (authenticate) {
-      if (typeof loadOperating === 'function') void loadOperating(false);
-      if (typeof loadPoolConfig === 'function') void loadPoolConfig(false);
-      void loadBoardSupport(false);
+    for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message']) {
+      if ($(id)) text(id, '');
+    }
+    if (authenticate || wasUnauth) {
+      refreshAfterSignIn();
     }
   } catch {
     if (!authPasswordUpdated) authState = 'unavailable';
   } finally {
     authLoading = false;
+    renderAuth();
+  }
+}
+
+async function triggerSystemReboot() {
+  if (systemRebooting || authState !== 'authenticated') return;
+  if (!window.confirm(t('systemRebootConfirm'))) return;
+  systemRebooting = true;
+  renderAuth();
+  text('system-reboot-message', t('systemRebooting'));
+  try {
+    const response = await fetch(systemRebootPath, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: '{}'
+    });
+    if (!response.ok) {
+      systemRebooting = false;
+      text('system-reboot-message', response.status === 401 || response.status === 403
+        ? t('updateSignInFailed') : t('systemRebootFailed'));
+      renderAuth();
+      return;
+    }
+    text('system-reboot-message', t('systemRebooting'));
+    if (systemRebootPoll) window.clearInterval(systemRebootPoll);
+    const startedAt = Date.now();
+    let sawOffline = false;
+    systemRebootPoll = window.setInterval(async () => {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > 180000) {
+        window.clearInterval(systemRebootPoll);
+        systemRebootPoll = null;
+        systemRebooting = false;
+        renderAuth();
+        return;
+      }
+      if (elapsed < 5000) return;
+      try {
+        const probe = await fetch(main.dataset.summaryApi, {
+          cache: 'no-store',
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined
+        });
+        if (probe.ok && (sawOffline || elapsed >= 25000)) {
+          window.clearInterval(systemRebootPoll);
+          systemRebootPoll = null;
+          systemRebooting = false;
+          text('system-reboot-message', t('systemRebootBackOnline'));
+          renderAuth();
+          void loadAuthStatus(false);
+          refresh();
+        }
+      } catch {
+        sawOffline = true;
+      }
+    }, 3000);
+  } catch {
+    systemRebooting = false;
+    text('system-reboot-message', t('systemRebootFailed'));
     renderAuth();
   }
 }
@@ -721,12 +840,34 @@ function bindAuth() {
   const signIn = $('auth-sign-in-button');
   if (signIn) {
     signIn.addEventListener('click', () => {
-      text('auth-signin-message', '');
-      void loadAuthStatus(true);
+      void triggerSignIn('auth-signin-message');
+    });
+  }
+  const headerSignIn = $('header-sign-in');
+  if (headerSignIn) {
+    headerSignIn.addEventListener('click', () => {
+      void triggerSignIn();
+    });
+  }
+  const overviewSignIn = $('overview-sign-in');
+  if (overviewSignIn) {
+    overviewSignIn.addEventListener('click', () => {
+      void triggerSignIn('overview-quick-message');
     });
   }
   const form = $('auth-password-form');
   if (form) form.addEventListener('submit', event => void savePassword(event));
+  const rebootBtn = $('system-reboot-button');
+  if (rebootBtn) rebootBtn.addEventListener('click', () => void triggerSystemReboot());
+  const changePwLink = $('catalog-change-password-link');
+  if (changePwLink) {
+    changePwLink.addEventListener('click', () => {
+      window.setTimeout(() => {
+        const input = $('auth-new-password');
+        if (input && !input.closest('[hidden]')) input.focus();
+      }, 60);
+    });
+  }
 }
 
 $('refresh').addEventListener('click', refresh);
@@ -737,5 +878,6 @@ window.addEventListener('hashchange', restoreView);
 bindOperating();
 bindPoolConfig();
 bindAuth();
+if (typeof bindScanner === 'function') bindScanner();
 restoreView();
 window.setInterval(refresh, 5000);

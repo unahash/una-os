@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Production authentication status and password rotation proxy
-//! (`/api/v1/auth/status`, `/api/v1/auth/password`) forwarding to the
-//! connected board-support agent.
+//! Production authentication status, password rotation, and system reboot proxy
+//! (`/api/v1/auth/status`, `/api/v1/auth/password`, `/api/v1/system/reboot`)
+//! forwarding to the connected board-support agent.
 
 use crate::{
     agent_client::{
@@ -19,6 +19,7 @@ use ureq::http::HeaderValue;
 
 pub const STATUS: &str = "/api/v1/auth/status";
 pub const PASSWORD: &str = "/api/v1/auth/password";
+pub const REBOOT: &str = "/api/v1/system/reboot";
 
 pub struct AuthProxy {
     upstream: Option<Upstream>,
@@ -51,6 +52,7 @@ fn write_error(
             "Authentication is required to manage device access.",
         ),
         AgentError::Forbidden => (403, "forbidden", "Action is not allowed."),
+        AgentError::NotFound => (404, "not_found", "Requested resource was not found."),
         AgentError::Conflict => (
             409,
             "operating_conflict",
@@ -76,7 +78,7 @@ fn write_error(
 }
 
 pub fn owns(path: &str) -> bool {
-    matches!(path, STATUS | PASSWORD)
+    matches!(path, STATUS | PASSWORD | REBOOT)
 }
 
 impl AuthProxy {
@@ -97,7 +99,7 @@ impl AuthProxy {
             Some(raw) => AllowedOrigin::parse(&raw, "UNA_BOARD_SUPPORT_ORIGIN")?,
             None => AllowedOrigin::same_host_from_env()?,
         };
-        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE") {
+        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE").filter(|v| !v.is_empty()) {
             Some(path) => Some(load_auth_file(&path)?),
             None => None,
         };
@@ -127,18 +129,19 @@ impl AuthProxy {
 
     pub fn handle(&self, stream: &mut TcpStream, request: &Request) -> io::Result<()> {
         let head = request.method == "HEAD";
-        let (is_password, challenge_on_auth) = match (
+        let (action, challenge_on_auth) = match (
             request.method.as_str(),
             request.path.as_str(),
             request.query.as_str(),
         ) {
-            ("GET" | "HEAD", STATUS, "") => (false, false),
-            ("GET" | "HEAD", STATUS, "authenticate=1") => (false, true),
-            ("POST", PASSWORD, "") => (true, true),
+            ("GET" | "HEAD", STATUS, "") => (AuthAction::Status, false),
+            ("GET" | "HEAD", STATUS, "authenticate=1") => (AuthAction::Status, true),
+            ("POST", PASSWORD, "") => (AuthAction::Password, true),
+            ("POST", REBOOT, "") => (AuthAction::Reboot, true),
             ("GET" | "HEAD" | "POST", _, _) if !request.query.is_empty() => {
                 return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
-            (_, path, "") if matches!(path, STATUS | PASSWORD) => {
+            (_, path, "") if matches!(path, STATUS | PASSWORD | REBOOT) => {
                 let allow = if path == STATUS { "GET, HEAD" } else { "POST" };
                 return error_response_with(
                     stream,
@@ -159,16 +162,22 @@ impl AuthProxy {
         let Some(upstream) = &self.upstream else {
             return write_error(AgentError::Unavailable, stream, head, false);
         };
-        let result = if is_password {
-            upstream.rotate_password(request)
-        } else {
-            upstream.status(request)
+        let result = match action {
+            AuthAction::Status => upstream.status(request),
+            AuthAction::Password => upstream.rotate_password(request),
+            AuthAction::Reboot => upstream.reboot(request),
         };
         match result {
             Ok(body) => json_response(stream, 200, &body, head, None),
             Err(error) => write_error(error, stream, head, challenge_on_auth),
         }
     }
+}
+
+enum AuthAction {
+    Status,
+    Password,
+    Reboot,
 }
 
 fn validate_password(password: &str) -> bool {
@@ -260,6 +269,37 @@ impl Upstream {
             "initialPassword": false
         }))
     }
+
+    fn reboot(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !request.body.is_empty() {
+            if !is_json_content_type(request) {
+                return Err(AgentError::Invalid);
+            }
+            let parsed: Value =
+                serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+            if parsed.as_object().is_none_or(|map| !map.is_empty()) {
+                return Err(AgentError::Invalid);
+            }
+        }
+        let auth = self.resolve_auth(request)?;
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let status = self.agent.get_json("/api/status", &auth)?;
+        if status["identity"]["role"].as_str() != Some("admin") {
+            return Err(AgentError::Forbidden);
+        }
+        let csrf = status["request_token"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::Unavailable)?;
+        self.agent
+            .post_json("/api/system/reboot", &auth, csrf, &json!({}))
+    }
 }
 
 #[cfg(test)]
@@ -338,6 +378,13 @@ mod tests {
                         let payload: Value = serde_json::from_slice(&req.body).unwrap();
                         *cap.lock().unwrap() = Some(payload);
                         (200, json!({"ok": true}))
+                    }
+                    ("POST", "/api/system/reboot") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-auth-456"));
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        assert_eq!(payload, json!({}));
+                        *cap.lock().unwrap() = Some(json!({"rebooted": true}));
+                        (200, json!({"ok": true, "status": "rebooting"}))
                     }
                     _ => (404, json!({"error": "not_found"})),
                 };
@@ -456,5 +503,101 @@ mod tests {
         );
         assert_eq!(st, 403);
         assert!(captured.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn reboot_enforces_auth_origin_admin_and_forwards_csrf() {
+        let (origin, captured) = spawn_mock_agent("admin", false);
+        let proxy = AuthProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        // Unauthenticated reboot returns 401 with Basic Auth challenge
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains(&format!(
+            "WWW-Authenticate: Basic realm=\"{BASIC_AUTH_REALM}\""
+        )));
+
+        // Bad origin returns 403
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: 2\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // Empty body accepted gracefully
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v, json!({"ok": true, "status": "rebooting"}));
+        assert_eq!(*captured.lock().unwrap(), Some(json!({"rebooted": true})));
+
+        // JSON {} body also succeeds
+        *captured.lock().unwrap() = None;
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: 2\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(st, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"ok": true, "status": "rebooting"})
+        );
+
+        // Non-empty JSON payload rejected with 400
+        let bad_body = r#"{"force":true}"#;
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{bad_body}",
+                bad_body.len()
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // GET returns 405 with Allow: POST
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 405);
+        assert!(hdrs.contains("Allow: POST"));
+
+        // Viewer role is rejected with 403
+        let (viewer_origin, viewer_cap) = spawn_mock_agent("viewer", false);
+        let viewer_proxy = AuthProxy::with_upstream(
+            viewer_origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+        let (st, _, _) = send_http(
+            &viewer_proxy,
+            &format!(
+                "POST /api/v1/system/reboot HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: 2\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(st, 403);
+        assert!(viewer_cap.lock().unwrap().is_none());
     }
 }

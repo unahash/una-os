@@ -7,8 +7,8 @@
 
 use crate::{
     agent_client::{
-        demo_guest_host_from_env, is_json_content_type, load_auth_file, parse_basic_auth,
-        parse_loopback_origin, AgentError, AllowedOrigin, BoardAgentClient,
+        demo_guest_host_from_env, is_json_content_type, parse_basic_auth, parse_loopback_origin,
+        AgentError, AllowedOrigin, BoardAgentClient,
     },
     error_response, error_response_with,
     http::{Request, ResponseOptions},
@@ -121,6 +121,11 @@ fn write_error(
             "Authentication is required to manage operating profiles.",
         ),
         AgentError::Forbidden => (403, "forbidden", "Request origin is not allowed."),
+        AgentError::NotFound => (
+            404,
+            "not_found",
+            "Requested operating resource was not found.",
+        ),
         AgentError::Conflict => (
             409,
             "operating_conflict",
@@ -167,15 +172,13 @@ impl OperatingProxy {
             Some(raw) => AllowedOrigin::parse(&raw, "UNA_BOARD_SUPPORT_ORIGIN")?,
             None => AllowedOrigin::same_host_from_env()?,
         };
-        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE") {
-            Some(path) => Some(load_auth_file(&path)?),
-            None => None,
-        };
+        // Production operating proxy always requires caller Basic Auth (never falls back to
+        // lab UNA_DEMO_GUEST_AUTH_FILE).
         Ok(Self::with_upstream(
             agent_origin,
             guest_host,
             browser_origin,
-            default_auth,
+            None,
         ))
     }
 
@@ -772,5 +775,57 @@ mod tests {
             serde_json::from_str::<Value>(&body).unwrap()["state"],
             "pending"
         );
+    }
+
+    #[test]
+    fn unauthenticated_get_returns_401_without_calling_agent_when_default_auth_is_none() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let upstream_hits = Arc::new(AtomicU64::new(0));
+        let hits_srv = Arc::clone(&upstream_hits);
+        let _server = thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut stream = stream;
+                let _ = read_request(&mut stream);
+                // Even if an upstream mistakenly responded 200 without auth,
+                // OperatingProxy must reject before contacting upstream.
+                let _ = json_response(&mut stream, 200, &settings_json("Eco", 1), false, None);
+            }
+        });
+
+        let proxy = OperatingProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        let (st, hdrs, body) = send_http(
+            &proxy,
+            "GET /api/v1/operating HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(!hdrs.to_ascii_lowercase().contains("www-authenticate:"));
+        let err: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(err["error"]["code"], "authentication_required");
+
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/operating?authenticate=1 HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains(&format!(
+            "WWW-Authenticate: Basic realm=\"{BASIC_AUTH_REALM}\", charset=\"UTF-8\""
+        )));
+
+        let (st, _, _) = send_http(
+            &proxy,
+            "GET /api/v1/operating HTTP/1.1\r\nHost: 192.168.1.10\r\nAuthorization: Bearer nope\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
     }
 }

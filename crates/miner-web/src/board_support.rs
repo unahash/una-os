@@ -142,6 +142,7 @@ fn write_error(error: AgentError, stream: &mut TcpStream, head: bool) -> io::Res
             "forbidden",
             "The guest update requires an administrator on this origin.",
         ),
+        AgentError::NotFound => (404, "not_found", "Requested update resource was not found."),
         AgentError::Conflict => (
             409,
             "update_conflict",

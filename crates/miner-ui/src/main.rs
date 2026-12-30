@@ -367,4 +367,58 @@ mod tests {
         let _ = ui_task.await;
         let _ = backend_task.await;
     }
+
+    #[tokio::test]
+    async fn scanner_view_and_script_asset_are_served_with_strict_csp() {
+        assert!(assets::is_view(assets::SCANNER));
+        assert!(is_allowed_api_path("/api/v1/scanner/status", false));
+        assert!(is_allowed_api_path("/api/v1/pools/presets", false));
+        assert!(is_allowed_api_path("/api/v1/system/reboot", false));
+
+        let ui_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ui_addr = ui_listener.local_addr().unwrap();
+        let app = Arc::new(App {
+            backend: proxy::Backend::new("http://127.0.0.1:1").unwrap(),
+            demo_operating: false,
+        });
+        let app_srv = Arc::clone(&app);
+
+        let ui_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (socket, _) = ui_listener.accept().await.unwrap();
+                let app = Arc::clone(&app_srv);
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let app = Arc::clone(&app);
+                    async move { Ok::<_, Infallible>(app.handle(req).await) }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            }
+        });
+
+        let send = |raw: &'static str| async move {
+            let mut client = tokio::net::TcpStream::connect(ui_addr).await.unwrap();
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).await.unwrap();
+            resp
+        };
+
+        let html_resp =
+            send("GET /overview/scanner HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(html_resp.starts_with("HTTP/1.1 200"));
+        assert!(html_resp.contains("data-view=\"scanner\""));
+        assert!(html_resp.contains("<script src=\"/scanner.js\" defer></script>"));
+        assert!(html_resp.contains("script-src 'self'"));
+
+        let js_resp =
+            send("GET /scanner.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await;
+        assert!(js_resp.starts_with("HTTP/1.1 200"));
+        assert!(js_resp.contains("text/javascript; charset=utf-8"));
+        assert!(js_resp.contains("/api/v1/scanner"));
+
+        let _ = ui_task.await;
+    }
 }

@@ -10,6 +10,7 @@ mod operating;
 mod pools;
 mod preview;
 mod providers;
+mod scanner;
 mod source;
 
 use http::{json_response, json_response_with, read_request, response, ResponseOptions};
@@ -59,6 +60,7 @@ fn main() -> io::Result<()> {
     let pools_proxy = Arc::new(pools::PoolsProxy::from_env()?);
     let operating_proxy = Arc::new(operating::OperatingProxy::from_env()?);
     let auth_proxy = Arc::new(auth::AuthProxy::from_env()?);
+    let scanner_proxy = Arc::new(scanner::ScannerProxy::from_env()?);
     let mode = env::var("UNA_MODE").unwrap_or_default();
     let source = Arc::new(match mode.as_str() {
         "" | "production" => OverviewSource::Providers {
@@ -92,6 +94,7 @@ fn main() -> io::Result<()> {
         let pools_proxy = Arc::clone(&pools_proxy);
         let operating_proxy = Arc::clone(&operating_proxy);
         let auth_proxy = Arc::clone(&auth_proxy);
+        let scanner_proxy = Arc::clone(&scanner_proxy);
         let receiver = Arc::clone(&receiver);
         thread::spawn(move || loop {
             let stream = match receiver.lock() {
@@ -107,6 +110,7 @@ fn main() -> io::Result<()> {
                 &pools_proxy,
                 &operating_proxy,
                 &auth_proxy,
+                &scanner_proxy,
             );
         });
     }
@@ -128,6 +132,7 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle(
     stream: &mut TcpStream,
     source: &OverviewSource,
@@ -136,6 +141,7 @@ fn handle(
     pools_proxy: &pools::PoolsProxy,
     operating_proxy: &operating::OperatingProxy,
     auth_proxy: &auth::AuthProxy,
+    scanner_proxy: &scanner::ScannerProxy,
 ) -> io::Result<()> {
     let request = match read_request(stream) {
         Ok(Some(request)) => request,
@@ -163,6 +169,9 @@ fn handle(
     }
     if auth::owns(&request.path) {
         return auth_proxy.handle(stream, &request);
+    }
+    if scanner::owns(&request.path) {
+        return scanner_proxy.handle(stream, &request);
     }
     if let Some(operating) = demo_operating.filter(|_| demo_operating::owns(&request.path)) {
         return operating.handle(stream, &request);
