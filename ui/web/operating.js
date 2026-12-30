@@ -42,12 +42,16 @@ function profileDetailRows(readings, prefix, used) {
 
 function renderOperatingProfiles(widgets, used, unavailable) {
   const readings = widgetReadings(widgets, 'operating-profile');
-  if (main.dataset.demoOperating) {
+  if (main.dataset.demoOperating || demoOperatingSnapshot) {
     for (const metric of readings.values()) used.add(metric);
     renderDemoOperating();
     return true;
   }
-  return renderProfileReadings(readings, used, unavailable);
+  const hasReadings = renderProfileReadings(readings, used, unavailable || operatingAuthRequired);
+  const authCard = $('op-auth-card');
+  if (authCard) authCard.hidden = !operatingAuthRequired;
+  if (operatingAuthRequired) $('profiles-empty').hidden = true;
+  return hasReadings || operatingAuthRequired;
 }
 
 function renderProfileReadings(readings, used, unavailable, controls = false) {
@@ -83,11 +87,22 @@ function renderProfileReadings(readings, used, unavailable, controls = false) {
   }
   $('op-profile-workspace').hidden = !profiles.length;
   $('op-profile-list').replaceChildren(...profiles);
+  const select = $('op-next-profile');
+  if (select) select.hidden = !controls;
+  const active = $('op-active');
+  if (active) active.hidden = controls;
+  if (!controls) {
+    const apply = $('op-apply-profile');
+    if (apply) apply.hidden = true;
+    if ($('op-profile-change-status')) text('op-profile-change-status', '');
+  }
   return controls || available;
 }
 
-const demoOperatingPath = '/api/demo/operating';
+const operatingApiPath = () => main.dataset.demoOperating ? '/api/demo/operating' : '/api/v1/operating';
 let demoOperatingSnapshot;
+let operatingAuthRequired = false;
+let operatingAvailable = false;
 let demoReading = false;
 let demoSending = false;
 let demoChange = 0;
@@ -99,6 +114,8 @@ function demoAction() {
 }
 
 function renderDemoOperating() {
+  const authCard = $('op-auth-card');
+  if (authCard) authCard.hidden = !operatingAuthRequired;
   const readings = new Map();
   const snapshot = demoOperatingSnapshot;
   const select = $('op-next-profile');
@@ -116,7 +133,7 @@ function renderDemoOperating() {
       readings.set(`operating-profile-current-${name}`, { value, unit });
     }
     const ids = JSON.stringify(snapshot.profiles);
-    if (select.dataset.profiles !== ids) {
+    if (select && select.dataset.profiles !== ids) {
       const options = snapshot.profiles.map(profile => {
         const option = element('option', '', profile.name);
         option.value = profile.id;
@@ -129,40 +146,56 @@ function renderDemoOperating() {
       select.dataset.profiles = ids;
     }
   }
-  select.value = snapshot?.selected ?? '';
-  select.disabled = demoSending || Boolean(demoApply) || !snapshot?.canSelect || !snapshot.profiles.length;
+  const controlsActive = Boolean(main.dataset.demoOperating || snapshot);
+  if (select) {
+    select.hidden = !controlsActive;
+    select.value = snapshot?.selected ?? '';
+    select.disabled = demoSending || Boolean(demoApply) || !snapshot?.canSelect || !snapshot.profiles.length;
+  }
   const button = $('op-apply-profile');
   const action = demoAction();
-  button.hidden = !action;
-  button.disabled = demoSending || Boolean(demoApply);
-  if (action) text('op-apply-profile', t(action === 'start' ? 'profileStart' : 'profileStop'));
+  if (button) {
+    button.hidden = !action;
+    button.disabled = demoSending || Boolean(demoApply);
+    if (action) text('op-apply-profile', t(action === 'start' ? 'profileStart' : 'profileStop'));
+  }
   const state = snapshot?.selected ? snapshot.applied === snapshot.selected ? 'profileApplied' : 'profilePending' : '';
   const message = state ? t(state) : '';
-  if ($('op-profile-change-status').textContent !== message) text('op-profile-change-status', message);
-  renderProfileReadings(readings, new Set(), !snapshot, true);
+  if ($('op-profile-change-status') && $('op-profile-change-status').textContent !== message) text('op-profile-change-status', message);
+  renderProfileReadings(readings, new Set(), !snapshot, controlsActive);
+  if (operatingAuthRequired && !snapshot) {
+    $('profile-status').hidden = true;
+    $('profiles-empty').hidden = true;
+  }
 }
 
-async function demoOperatingRequest(path, body) {
+async function operatingRequest(path, body) {
   const options = { cache: 'no-store', signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json' } };
   if (body) {
     options.method = 'POST';
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(demoOperatingPath + path, options);
-  if (response.status === 409) throw new Error(t('profileConflict'));
-  if (!response.ok) throw new Error(t('errorUnavailable'));
+  const response = await fetch(operatingApiPath() + path, options);
+  if (response.status === 401) throw Object.assign(new Error(t('updateSignInFailed')), { status: 401 });
+  if (response.status === 404 || response.status === 503) throw Object.assign(new Error(t('errorUnavailable')), { status: response.status });
+  if (response.status === 409) throw Object.assign(new Error(t('profileConflict')), { status: 409 });
+  if (!response.ok) throw Object.assign(new Error(t('errorUnavailable')), { status: response.status });
   return response.json();
 }
 
-async function loadDemoOperating() {
+async function loadOperating(authenticate = false) {
   if (demoReading || demoSending) return;
   demoReading = true;
   const change = demoChange;
   try {
-    const snapshot = await demoOperatingRequest('');
+    const snapshot = await operatingRequest(authenticate ? '?authenticate=1' : '');
     if (change !== demoChange) return;
+    operatingAuthRequired = false;
+    operatingAvailable = true;
     demoOperatingSnapshot = snapshot;
+    text('op-auth-message', '');
+    text('op-profile-message', '');
     if (demoApply) {
       const confirmed = demoApply.action === 'start'
         ? snapshot.applied === demoApply.profile : snapshot.canStart;
@@ -171,17 +204,37 @@ async function loadDemoOperating() {
         text('op-profile-message', confirmed ? '' : t('profileUnconfirmed'));
       }
     }
-  } catch {
+    if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
+    if (authenticate) {
+      if (typeof loadPoolConfig === 'function') void loadPoolConfig(false);
+      if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
+    }
+  } catch (error) {
     if (change !== demoChange) return;
-    demoOperatingSnapshot = undefined;
-    text('op-profile-message', t('errorUnavailable'));
+    if (error?.status === 401 && !main.dataset.demoOperating) {
+      operatingAuthRequired = true;
+      operatingAvailable = false;
+      demoOperatingSnapshot = undefined;
+      text('op-profile-message', '');
+      if (authenticate) text('op-auth-message', t('updateSignInFailed'));
+      if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
+    } else if ((error?.status === 404 || error?.status === 503) && !main.dataset.demoOperating) {
+      operatingAuthRequired = false;
+      operatingAvailable = false;
+      demoOperatingSnapshot = undefined;
+    } else {
+      demoOperatingSnapshot = undefined;
+      text('op-profile-message', t('errorUnavailable'));
+    }
   } finally {
     demoReading = false;
-    if (change === demoChange) renderDemoOperating();
+    if (change === demoChange) {
+      if (main.dataset.demoOperating || demoOperatingSnapshot || operatingAuthRequired) renderDemoOperating();
+    }
   }
 }
 
-async function sendDemoOperating(profile, action) {
+async function sendOperating(profile, action) {
   const snapshot = demoOperatingSnapshot;
   if (!snapshot || !profile || demoSending || demoApply) return;
   if (action ? action !== demoAction() : !snapshot.canSelect || profile === snapshot.selected) return;
@@ -194,30 +247,48 @@ async function sendDemoOperating(profile, action) {
     if (action) {
       body.action = action;
       body.id = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
-      await demoOperatingRequest('/apply', body);
+      await operatingRequest('/apply', body);
       demoApply = { action, profile, deadline: Date.now() + 30000 };
       text('op-profile-message', t('profileAwaitingDevice'));
     } else {
-      demoOperatingSnapshot = await demoOperatingRequest('/select', body);
+      demoOperatingSnapshot = await operatingRequest('/select', body);
     }
   } catch (error) {
-    demoOperatingSnapshot = undefined;
+    if (error?.status === 401) {
+      operatingAuthRequired = true;
+      demoOperatingSnapshot = undefined;
+    } else {
+      demoOperatingSnapshot = undefined;
+    }
     text('op-profile-message', error.name === 'Error' ? error.message : t('errorUnavailable'));
   } finally {
     demoSending = false;
     renderDemoOperating();
-    void loadDemoOperating();
+    void loadOperating();
   }
 }
 
-function bindDemoOperating() {
-  $('op-next-profile').addEventListener('change', event => {
-    void sendDemoOperating(event.currentTarget.value);
-  });
-  $('op-apply-profile').addEventListener('click', () => {
-    const action = demoAction();
-    if (action) void sendDemoOperating(demoOperatingSnapshot.selected, action);
-  });
+function bindOperating() {
+  const select = $('op-next-profile');
+  if (select) {
+    select.addEventListener('change', event => {
+      void sendOperating(event.currentTarget.value);
+    });
+  }
+  const apply = $('op-apply-profile');
+  if (apply) {
+    apply.addEventListener('click', () => {
+      const action = demoAction();
+      if (action && demoOperatingSnapshot?.selected) void sendOperating(demoOperatingSnapshot.selected, action);
+    });
+  }
+  const signIn = $('op-sign-in-button');
+  if (signIn) {
+    signIn.addEventListener('click', () => {
+      text('op-auth-message', '');
+      void loadOperating(true);
+    });
+  }
 }
 
 function readPoolRoute(readings, prefix, used) {
@@ -250,7 +321,7 @@ function renderPools(widgets, used, unavailable) {
   $('overview-pool').hidden = !available;
   $('pools-session').hidden = !liveVisible;
   $('pools-state').hidden = !status;
-  $('pools-empty').hidden = available || poolConfigAvailable || unavailable;
+  $('pools-empty').hidden = available || poolConfigAvailable || poolConfigAuthRequired || unavailable;
   text('pool-endpoint', current.endpoint || '—');
   text('pools-state', status);
 
@@ -283,10 +354,19 @@ let poolConfigSaving = false;
 let poolConfigDirty = false;
 
 function renderPoolConfig() {
+  const authCard = $('pools-auth-card');
+  if (authCard) authCard.hidden = !poolConfigAuthRequired;
   const card = $('pools-config-card');
   if (!card) return;
   card.hidden = !poolConfigAvailable;
-  if (poolConfigAvailable) $('pools-empty').hidden = true;
+  if (poolConfigAvailable || poolConfigAuthRequired) $('pools-empty').hidden = true;
+  const signIn = $('pools-sign-in-button');
+  if (signIn) {
+    signIn.addEventListener('click', () => {
+      text('pools-auth-message', '');
+      void loadPoolConfig(true);
+    });
+  }
   const button = $('pools-save-button');
   if (button) button.disabled = poolConfigSaving || !poolConfigAvailable;
   if (!poolConfigAvailable || !poolConfigSnapshot || poolConfigDirty) return;
@@ -317,6 +397,10 @@ async function loadPoolConfig(authenticate = false) {
     });
     if (response.status === 401) {
       poolConfigAuthRequired = true;
+      poolConfigAvailable = false;
+      if (authenticate) text('pools-auth-message', t('updateSignInFailed'));
+      renderPoolConfig();
+      if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
       return;
     }
     if (!response.ok) return;
@@ -325,8 +409,13 @@ async function loadPoolConfig(authenticate = false) {
     poolConfigAuthRequired = false;
     poolConfigAvailable = true;
     poolConfigSnapshot = data;
+    text('pools-auth-message', '');
     renderPoolConfig();
     if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
+    if (authenticate) {
+      if (typeof loadOperating === 'function') void loadOperating(false);
+      if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
+    }
   } catch {
     // Pool config endpoint is absent in read-only or preview deployments.
   } finally {
@@ -420,6 +509,13 @@ function bindPoolConfig() {
     form.addEventListener('submit', event => {
       event.preventDefault();
       void savePoolConfig();
+    });
+  }
+  const signIn = $('pools-sign-in-button');
+  if (signIn) {
+    signIn.addEventListener('click', () => {
+      text('pools-auth-message', '');
+      void loadPoolConfig(true);
     });
   }
   const button = $('pools-save-button');

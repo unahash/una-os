@@ -450,7 +450,9 @@ fn build_prod_backend_cmd(has_board_agent: bool, feed_origin: &str) -> Command {
             .env("UNA_BOARD_SUPPORT_ORIGIN", "same-host")
             .env("UNA_BOARD_SUPPORT_FEED_ORIGIN", feed_origin)
             .env("UNA_BOARD_SUPPORT_CHANNEL", Channel::Stable.as_str())
-            .env("UNA_POOLS_AGENT_ADDR", NATIVE_PANEL_ADDR);
+            .env("UNA_POOLS_AGENT_ADDR", NATIVE_PANEL_ADDR)
+            .env("UNA_OPERATING_AGENT_ADDR", NATIVE_PANEL_ADDR)
+            .env("UNA_AUTH_AGENT_ADDR", NATIVE_PANEL_ADDR);
     }
     command
 }
@@ -675,6 +677,14 @@ mod tests {
         );
         assert_eq!(
             backend_env["UNA_POOLS_AGENT_ADDR"].as_deref(),
+            Some(NATIVE_PANEL_ADDR)
+        );
+        assert_eq!(
+            backend_env["UNA_OPERATING_AGENT_ADDR"].as_deref(),
+            Some(NATIVE_PANEL_ADDR)
+        );
+        assert_eq!(
+            backend_env["UNA_AUTH_AGENT_ADDR"].as_deref(),
             Some(NATIVE_PANEL_ADDR)
         );
         // Production mode MUST NEVER enable demo auth bypass or wildcard demo profiles.

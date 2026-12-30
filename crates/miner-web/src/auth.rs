@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Production authentication status and password rotation proxy
+//! (`/api/v1/auth/status`, `/api/v1/auth/password`) forwarding to the
+//! connected board-support agent.
+
+use crate::{
+    agent_client::{
+        demo_guest_host_from_env, is_json_content_type, load_auth_file, parse_basic_auth,
+        parse_loopback_origin, AgentError, AllowedOrigin, BoardAgentClient,
+    },
+    error_response, error_response_with,
+    http::{Request, ResponseOptions},
+    json_response,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{env, io, net::TcpStream, sync::Mutex, time::Duration};
+use ureq::http::HeaderValue;
+
+pub const STATUS: &str = "/api/v1/auth/status";
+pub const PASSWORD: &str = "/api/v1/auth/password";
+
+pub struct AuthProxy {
+    upstream: Option<Upstream>,
+}
+
+struct Upstream {
+    agent: BoardAgentClient,
+    browser_origin: AllowedOrigin,
+    default_auth: Option<HeaderValue>,
+    write_lock: Mutex<()>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordRequest {
+    password: String,
+}
+
+fn write_error(
+    error: AgentError,
+    stream: &mut TcpStream,
+    head: bool,
+    challenge_on_auth: bool,
+) -> io::Result<()> {
+    let (status, code, text) = match error {
+        AgentError::Invalid => (400, "invalid_request", "Invalid password request."),
+        AgentError::Authenticate => (
+            401,
+            "authentication_required",
+            "Authentication is required to manage device access.",
+        ),
+        AgentError::Forbidden => (403, "forbidden", "Action is not allowed."),
+        AgentError::Conflict => (
+            409,
+            "operating_conflict",
+            "Another device update is in progress.",
+        ),
+        AgentError::Unavailable => (
+            503,
+            "data_unavailable",
+            "Authentication service is unavailable.",
+        ),
+    };
+    error_response_with(
+        stream,
+        status,
+        code,
+        text,
+        head,
+        ResponseOptions {
+            www_authenticate: Some(status == 401 && challenge_on_auth),
+            ..ResponseOptions::default()
+        },
+    )
+}
+
+pub fn owns(path: &str) -> bool {
+    matches!(path, STATUS | PASSWORD)
+}
+
+impl AuthProxy {
+    pub fn from_env() -> io::Result<Self> {
+        let addr_raw = env::var_os("UNA_AUTH_AGENT_ADDR")
+            .or_else(|| env::var_os("UNA_POOLS_AGENT_ADDR"))
+            .or_else(|| env::var_os("UNA_BOARD_SUPPORT_UPDATER_ADDR"));
+        let Some(addr_raw) = addr_raw else {
+            return Ok(Self { upstream: None });
+        };
+
+        let agent_origin = parse_loopback_origin("auth agent address", &addr_raw)?;
+        let guest_host = demo_guest_host_from_env()?;
+        let browser_origin = match env::var("UNA_BOARD_SUPPORT_ORIGIN")
+            .ok()
+            .filter(|v| !v.is_empty())
+        {
+            Some(raw) => AllowedOrigin::parse(&raw, "UNA_BOARD_SUPPORT_ORIGIN")?,
+            None => AllowedOrigin::same_host_from_env()?,
+        };
+        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE") {
+            Some(path) => Some(load_auth_file(&path)?),
+            None => None,
+        };
+        Ok(Self::with_upstream(
+            agent_origin,
+            guest_host,
+            browser_origin,
+            default_auth,
+        ))
+    }
+
+    fn with_upstream(
+        agent_origin: String,
+        guest_host: String,
+        browser_origin: AllowedOrigin,
+        default_auth: Option<HeaderValue>,
+    ) -> Self {
+        Self {
+            upstream: Some(Upstream {
+                agent: BoardAgentClient::new(agent_origin, guest_host, Duration::from_secs(5)),
+                browser_origin,
+                default_auth,
+                write_lock: Mutex::new(()),
+            }),
+        }
+    }
+
+    pub fn handle(&self, stream: &mut TcpStream, request: &Request) -> io::Result<()> {
+        let head = request.method == "HEAD";
+        let (is_password, challenge_on_auth) = match (
+            request.method.as_str(),
+            request.path.as_str(),
+            request.query.as_str(),
+        ) {
+            ("GET" | "HEAD", STATUS, "") => (false, false),
+            ("GET" | "HEAD", STATUS, "authenticate=1") => (false, true),
+            ("POST", PASSWORD, "") => (true, true),
+            ("GET" | "HEAD" | "POST", _, _) if !request.query.is_empty() => {
+                return error_response(stream, 404, "not_found", "Page not found.", head, None);
+            }
+            (_, path, "") if matches!(path, STATUS | PASSWORD) => {
+                let allow = if path == STATUS { "GET, HEAD" } else { "POST" };
+                return error_response_with(
+                    stream,
+                    405,
+                    "method_not_allowed",
+                    "Method not allowed.",
+                    head,
+                    ResponseOptions {
+                        allow: Some(allow),
+                        ..ResponseOptions::default()
+                    },
+                );
+            }
+            _ => {
+                return error_response(stream, 404, "not_found", "Page not found.", head, None);
+            }
+        };
+        let Some(upstream) = &self.upstream else {
+            return write_error(AgentError::Unavailable, stream, head, false);
+        };
+        let result = if is_password {
+            upstream.rotate_password(request)
+        } else {
+            upstream.status(request)
+        };
+        match result {
+            Ok(body) => json_response(stream, 200, &body, head, None),
+            Err(error) => write_error(error, stream, head, challenge_on_auth),
+        }
+    }
+}
+
+fn validate_password(password: &str) -> bool {
+    let char_count = password.chars().count();
+    !password.trim().is_empty()
+        && (8..=128).contains(&char_count)
+        && password.len() <= 128
+        && password != "admin"
+}
+
+impl Upstream {
+    fn resolve_auth(&self, request: &Request) -> Result<HeaderValue, AgentError> {
+        if let Some(raw) = request.header("authorization") {
+            return parse_basic_auth(raw).ok_or(AgentError::Authenticate);
+        }
+        self.default_auth.clone().ok_or(AgentError::Authenticate)
+    }
+
+    fn status(&self, request: &Request) -> Result<Value, AgentError> {
+        let auth = self.resolve_auth(request)?;
+        let status = self.agent.get_json("/api/status", &auth)?;
+        let username = status["identity"]["username"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::Unavailable)?;
+        let role = status["identity"]["role"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::Unavailable)?;
+        let initial_password = status["initial_password"]
+            .as_bool()
+            .ok_or(AgentError::Unavailable)?;
+        let can_update = role == "admin"
+            && !initial_password
+            && status["settings_writes"]["blocked"] == false
+            && status["device"]["ui_runtime_mode"] == "installed";
+        Ok(json!({
+            "authenticated": true,
+            "username": username,
+            "role": role,
+            "initialPassword": initial_password,
+            "canUpdate": can_update
+        }))
+    }
+
+    fn rotate_password(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !is_json_content_type(request) {
+            return Err(AgentError::Invalid);
+        }
+        let auth = self.resolve_auth(request)?;
+        let parsed: PasswordRequest =
+            serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        if !validate_password(&parsed.password) {
+            return Err(AgentError::Invalid);
+        }
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let status = self.agent.get_json("/api/status", &auth)?;
+        let role = status["identity"]["role"].as_str();
+        if role != Some("admin") {
+            return Err(AgentError::Forbidden);
+        }
+        let username = status["identity"]["username"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::Unavailable)?;
+        let csrf = status["request_token"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::Unavailable)?;
+        let _ = self.agent.post_json(
+            "/api/users",
+            &auth,
+            csrf,
+            &json!({
+                "username": username,
+                "role": "admin",
+                "password": parsed.password
+            }),
+        )?;
+        Ok(json!({
+            "ok": true,
+            "username": username,
+            "initialPassword": false
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{read_request, BASIC_AUTH_REALM};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    const AUTH: &str = "Basic YWRtaW46YWRtaW4="; // admin:admin
+
+    fn send_http(proxy: &AuthProxy, raw_request: &str) -> (u16, String, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let raw = raw_request.to_owned();
+        let client_thread = thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream.write_all(raw.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+        let (mut server_stream, _) = listener.accept().unwrap();
+        let req = read_request(&mut server_stream).unwrap().unwrap();
+        proxy.handle(&mut server_stream, &req).unwrap();
+        drop(server_stream);
+        let resp = client_thread.join().unwrap();
+        let (headers, body) = resp.split_once("\r\n\r\n").unwrap();
+        let status = headers
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        (status, headers.to_owned(), body.to_owned())
+    }
+
+    fn spawn_mock_agent(
+        role: &'static str,
+        initial_password: bool,
+    ) -> (String, Arc<Mutex<Option<Value>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(None));
+        let cap = Arc::clone(&captured);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let Ok(Some(req)) = read_request(&mut stream) else {
+                    continue;
+                };
+                if req.header("authorization") != Some(AUTH) {
+                    let _ = error_response(&mut stream, 401, "auth", "Denied", false, None);
+                    continue;
+                }
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => (
+                        200,
+                        json!({
+                            "identity": {"username": "admin", "role": role},
+                            "initial_password": initial_password,
+                            "request_token": "csrf-auth-456",
+                            "settings_writes": {"blocked": false},
+                            "device": {"ui_runtime_mode": "installed"}
+                        }),
+                    ),
+                    ("POST", "/api/users") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-auth-456"));
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        *cap.lock().unwrap() = Some(payload);
+                        (200, json!({"ok": true}))
+                    }
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+        (format!("http://{addr}"), captured)
+    }
+
+    #[test]
+    fn status_challenge_and_flags() {
+        let (origin, _) = spawn_mock_agent("admin", true);
+        let proxy = AuthProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/auth/status HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(!hdrs.to_ascii_lowercase().contains("www-authenticate:"));
+
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/auth/status?authenticate=1 HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains(&format!(
+            "WWW-Authenticate: Basic realm=\"{BASIC_AUTH_REALM}\""
+        )));
+
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!("GET /api/v1/auth/status HTTP/1.1\r\nHost: 192.168.1.10\r\nAuthorization: {AUTH}\r\n\r\n"),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["authenticated"], true);
+        assert_eq!(v["username"], "admin");
+        assert_eq!(v["role"], "admin");
+        assert_eq!(v["initialPassword"], true);
+        assert_eq!(v["canUpdate"], false);
+    }
+
+    #[test]
+    fn password_rotation_validates_and_forwards_with_csrf() {
+        let (origin, captured) = spawn_mock_agent("admin", true);
+        let proxy = AuthProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        for bad in ["short", "admin", "        ", &"x".repeat(129)] {
+            let body = json!({"password": bad}).to_string();
+            let (st, _, _) = send_http(
+                &proxy,
+                &format!(
+                    "POST /api/v1/auth/password HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            );
+            assert_eq!(st, 400, "expected 400 for bad password len={}", bad.len());
+        }
+
+        let body = json!({"password": "strong-new-password"}).to_string();
+        let (st, _, resp_body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/auth/password HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&resp_body).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["username"], "admin");
+        assert_eq!(v["initialPassword"], false);
+        assert_eq!(
+            *captured.lock().unwrap(),
+            Some(json!({
+                "username": "admin",
+                "role": "admin",
+                "password": "strong-new-password"
+            }))
+        );
+    }
+
+    #[test]
+    fn password_rotation_rejects_non_admin() {
+        let (origin, captured) = spawn_mock_agent("viewer", false);
+        let proxy = AuthProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+        let body = json!({"password": "strong-new-password"}).to_string();
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/auth/password HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert_eq!(st, 403);
+        assert!(captured.lock().unwrap().is_none());
+    }
+}

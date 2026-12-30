@@ -2,9 +2,11 @@
 #![forbid(unsafe_code)]
 
 mod agent_client;
+mod auth;
 mod board_support;
 mod demo_operating;
 mod http;
+mod operating;
 mod pools;
 mod preview;
 mod providers;
@@ -55,6 +57,8 @@ fn main() -> io::Result<()> {
     let demo_operating = demo_operating::DemoOperating::from_env()?.map(Arc::new);
     let board_support = Arc::new(board_support::BoardSupport::from_env()?);
     let pools_proxy = Arc::new(pools::PoolsProxy::from_env()?);
+    let operating_proxy = Arc::new(operating::OperatingProxy::from_env()?);
+    let auth_proxy = Arc::new(auth::AuthProxy::from_env()?);
     let mode = env::var("UNA_MODE").unwrap_or_default();
     let source = Arc::new(match mode.as_str() {
         "" | "production" => OverviewSource::Providers {
@@ -86,6 +90,8 @@ fn main() -> io::Result<()> {
         let demo_operating = demo_operating.clone();
         let board_support = Arc::clone(&board_support);
         let pools_proxy = Arc::clone(&pools_proxy);
+        let operating_proxy = Arc::clone(&operating_proxy);
+        let auth_proxy = Arc::clone(&auth_proxy);
         let receiver = Arc::clone(&receiver);
         thread::spawn(move || loop {
             let stream = match receiver.lock() {
@@ -99,6 +105,8 @@ fn main() -> io::Result<()> {
                 demo_operating.as_deref(),
                 &board_support,
                 &pools_proxy,
+                &operating_proxy,
+                &auth_proxy,
             );
         });
     }
@@ -126,6 +134,8 @@ fn handle(
     demo_operating: Option<&demo_operating::DemoOperating>,
     board_support: &board_support::BoardSupport,
     pools_proxy: &pools::PoolsProxy,
+    operating_proxy: &operating::OperatingProxy,
+    auth_proxy: &auth::AuthProxy,
 ) -> io::Result<()> {
     let request = match read_request(stream) {
         Ok(Some(request)) => request,
@@ -147,6 +157,12 @@ fn handle(
     }
     if pools::owns(&request.path) {
         return pools_proxy.handle(stream, &request);
+    }
+    if operating::owns(&request.path) {
+        return operating_proxy.handle(stream, &request);
+    }
+    if auth::owns(&request.path) {
+        return auth_proxy.handle(stream, &request);
     }
     if let Some(operating) = demo_operating.filter(|_| demo_operating::owns(&request.path)) {
         return operating.handle(stream, &request);

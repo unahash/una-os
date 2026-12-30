@@ -464,8 +464,13 @@ function refresh() {
   if (document.hidden) return;
   load('summary');
   load('hashboards');
-  if (main.dataset.demoOperating && main.dataset.view === 'profiles') void loadDemoOperating();
+  if (main.dataset.view === 'profiles' || main.dataset.demoOperating || (!operatingAvailable && !operatingAuthRequired)) {
+    void loadOperating();
+  }
   if (main.dataset.view === 'pools' || (!poolConfigAvailable && !poolConfigAuthRequired)) void loadPoolConfig();
+  if (main.dataset.view === 'components' || main.dataset.view === 'system' || authState === 'unknown') {
+    void loadAuthStatus();
+  }
   if (main.dataset.view === 'components') void loadBoardSupport();
 }
 
@@ -509,8 +514,8 @@ function restoreView() {
 }
 
 function renderOperatingNavigation() {
-  const profiles = Boolean(main.dataset.demoOperating) || installedViews.profiles || main.dataset.view === 'profiles';
-  const pools = poolConfigAvailable || installedViews.pools || main.dataset.view === 'pools';
+  const profiles = Boolean(main.dataset.demoOperating) || operatingAvailable || operatingAuthRequired || installedViews.profiles || main.dataset.view === 'profiles';
+  const pools = poolConfigAvailable || poolConfigAuthRequired || installedViews.pools || main.dataset.view === 'pools';
   $('operating-navigation').hidden = !profiles && !pools;
   $('profiles-nav-link').hidden = !profiles;
   $('profiles-shortcut').hidden = !profiles;
@@ -586,12 +591,151 @@ $('locale-select').addEventListener('change', event => {
   url.searchParams.set('lang', event.target.value);
   location.assign(url.href);
 });
+const authApiPath = '/api/v1/auth';
+let authState = 'unknown';
+let authStatus;
+let authLoading = false;
+let authSaving = false;
+let authPasswordUpdated = false;
+
+function renderAuth() {
+  const card = $('auth-card');
+  const signInBox = $('auth-signin-box');
+  const accountBox = $('auth-account-box');
+  const badge = $('auth-initial-badge');
+  const warning = $('auth-default-warning');
+  const form = $('auth-password-form');
+  const saveButton = $('auth-password-save');
+  const catalogNotice = $('catalog-password-notice');
+  const isDefault = authState === 'authenticated' && authStatus?.initialPassword === true;
+  if (card) card.hidden = authState === 'unknown' || authState === 'unavailable';
+  if (signInBox) signInBox.hidden = authState !== 'unauthenticated';
+  if (accountBox) accountBox.hidden = authState !== 'authenticated';
+  if (badge) badge.hidden = !isDefault;
+  if (warning) warning.hidden = !isDefault;
+  if (catalogNotice) catalogNotice.hidden = !isDefault;
+  if (authState === 'authenticated' && authStatus) {
+    text('auth-username', `${authStatus.username} (${authStatus.role})`);
+    if (form) form.hidden = authStatus.role !== 'admin';
+  }
+  if (saveButton) saveButton.disabled = authSaving;
+}
+
+async function loadAuthStatus(authenticate = false) {
+  if (authLoading || authSaving) return;
+  authLoading = true;
+  try {
+    const suffix = authenticate ? '/status?authenticate=1' : '/status';
+    const response = await fetch(authApiPath + suffix, {
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      headers: { Accept: 'application/json' }
+    });
+    if (response.status === 401) {
+      authState = 'unauthenticated';
+      authStatus = undefined;
+      if (authenticate) text('auth-signin-message', t('updateSignInFailed'));
+      return;
+    }
+    if (response.status === 404 || response.status === 503 || !response.ok) {
+      if (!authPasswordUpdated) authState = 'unavailable';
+      return;
+    }
+    const data = await response.json();
+    if (!data || data.authenticated !== true || typeof data.username !== 'string') return;
+    authState = 'authenticated';
+    authStatus = data;
+    authPasswordUpdated = false;
+    text('auth-signin-message', '');
+    if (authenticate) {
+      if (typeof loadOperating === 'function') void loadOperating(false);
+      if (typeof loadPoolConfig === 'function') void loadPoolConfig(false);
+      void loadBoardSupport(false);
+    }
+  } catch {
+    if (!authPasswordUpdated) authState = 'unavailable';
+  } finally {
+    authLoading = false;
+    renderAuth();
+  }
+}
+
+async function savePassword(event) {
+  event.preventDefault();
+  if (authSaving || authState !== 'authenticated') return;
+  const password = $('auth-new-password')?.value ?? '';
+  const confirm = $('auth-confirm-password')?.value ?? '';
+  if (password.trim().length === 0 || password.length < 8 || password.length > 128) {
+    text('auth-password-message', t('authPasswordTooShort'));
+    return;
+  }
+  if (password === 'admin') {
+    text('auth-password-message', t('authPasswordDefaultRejected'));
+    return;
+  }
+  if (password !== confirm) {
+    text('auth-password-message', t('authPasswordMismatch'));
+    return;
+  }
+  authSaving = true;
+  renderAuth();
+  text('auth-password-message', '');
+  try {
+    const response = await fetch(authApiPath + '/password', {
+      method: 'POST',
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ password })
+    });
+    if (response.status === 400) {
+      text('auth-password-message', t('authPasswordTooShort'));
+      return;
+    }
+    if (response.status === 401 || response.status === 403) {
+      text('auth-password-message', t('updateSignInFailed'));
+      return;
+    }
+    if (!response.ok) {
+      text('auth-password-message', t('errorUnavailable'));
+      return;
+    }
+    if ($('auth-new-password')) $('auth-new-password').value = '';
+    if ($('auth-confirm-password')) $('auth-confirm-password').value = '';
+    authPasswordUpdated = true;
+    if (authStatus) authStatus = { ...authStatus, initialPassword: false };
+    text('auth-password-message', t('authPasswordUpdated'));
+    renderAuth();
+  } catch {
+    text('auth-password-message', t('errorUnavailable'));
+  } finally {
+    authSaving = false;
+    renderAuth();
+  }
+}
+
+function bindAuth() {
+  const signIn = $('auth-sign-in-button');
+  if (signIn) {
+    signIn.addEventListener('click', () => {
+      text('auth-signin-message', '');
+      void loadAuthStatus(true);
+    });
+  }
+  const form = $('auth-password-form');
+  if (form) form.addEventListener('submit', event => void savePassword(event));
+}
+
 $('refresh').addEventListener('click', refresh);
 $('board-support-action').addEventListener('click', changeBoardSupport);
 document.addEventListener('visibilitychange', refresh);
 window.addEventListener('popstate', restoreView);
 window.addEventListener('hashchange', restoreView);
-if (main.dataset.demoOperating) bindDemoOperating();
+bindOperating();
 bindPoolConfig();
+bindAuth();
 restoreView();
 window.setInterval(refresh, 5000);
