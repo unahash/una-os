@@ -333,7 +333,7 @@ impl Feed {
 }
 
 fn is_official_public_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("updates.unahash.com")
+    host.eq_ignore_ascii_case("hub.unahash.com")
         || host.eq_ignore_ascii_case("releases.unahash.com")
 }
 
@@ -785,7 +785,7 @@ mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
         let directory = tempfile::tempdir().unwrap();
 
         assert!(Feed::new(
-            "https://updates.unahash.com",
+            "https://hub.unahash.com",
             Channel::Rc,
             key,
             directory.path().into(),
@@ -802,7 +802,16 @@ mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
         .is_ok());
 
         assert!(Feed::new(
-            "http://updates.unahash.com",
+            "http://hub.unahash.com",
+            Channel::Rc,
+            key,
+            directory.path().into(),
+            None,
+        )
+        .is_err());
+
+        assert!(Feed::new(
+            "https://updates.unahash.com",
             Channel::Rc,
             key,
             directory.path().into(),
