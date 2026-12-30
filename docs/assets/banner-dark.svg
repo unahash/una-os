@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="240" viewBox="0 0 1200 240" role="img" aria-label="UNA OS — Open-Source Web UI, Telemetry Backend &amp; On-Device Runtime">
+  <title>UNA OS — Open-Source Web UI, Telemetry Backend &amp; On-Device Runtime</title>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1d2a36" stroke-width="1" opacity="0.65"/>
+    </pattern>
+    <radialGradient id="glow-brand" cx="88%" cy="14%" r="45%">
+      <stop offset="0%" stop-color="#be3f1c" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#be3f1c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-mint" cx="12%" cy="92%" r="42%">
+      <stop offset="0%" stop-color="#64dcb0" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#64dcb0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#be3f1c"/>
+      <stop offset="35%" stop-color="#ff916f"/>
+      <stop offset="70%" stop-color="#64dcb0" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#64dcb0" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="frame-clip">
+      <rect x="0.75" y="0.75" width="1198.5" height="238.5" rx="16"/>
+    </clipPath>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7b93a8"/>
+    </marker>
+    <marker id="arr-brand" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#ff916f"/>
+    </marker>
+    <marker id="arr-mint" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64dcb0"/>
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#b9a4e1"/>
+    </marker>
+    
+  </defs>
+  <g clip-path="url(#frame-clip)">
+    <rect width="1200" height="240" fill="#0f161e"/>
+    <rect width="1200" height="240" fill="url(#grid)"/>
+    <rect width="1200" height="240" fill="url(#glow-brand)"/>
+    <rect width="1200" height="240" fill="url(#glow-mint)"/>
+    <rect x="0" y="0" width="1200" height="3" fill="url(#top-accent)"/>
+    
+    <g transform="translate(48 52) scale(1.2308)">
+      <rect width="52" height="52" rx="9" fill="#be3f1c"/>
+      <g transform="translate(3.5 13)" fill="none" stroke="#fff5e9" stroke-width="7.2" stroke-linecap="butt">
+        <path d="M3 2v12c0 6 3.6 10 9.7 10s9.7-4 9.7-10V2"/>
+        <path d="M3 2v12c0 6 3.6 10 9.7 10s9.7-4 9.7-10V2" transform="rotate(180 22.4 13)"/>
+      </g>
+    </g>
+    <text x="132" y="72" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="12" font-weight="600" letter-spacing="0.6" fill="#ff916f">unahash/una-os</text>
+    <text x="130" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="40" font-weight="800" letter-spacing="-0.4" fill="#eef3f8">UNA OS</text>
+    <text x="48" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="400" fill="#9eb0c0">Open-Source Web UI, Telemetry Backend &amp; On-Device Runtime</text>
+    <rect x="48" y="174" width="134" height="28" rx="14.0" fill="#2b1814" stroke="#6e3222" stroke-width="1"/><circle cx="64.5" cy="188.0" r="3.2" fill="#ff916f"/><text x="74" y="192.0" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="11.5" font-weight="600" fill="#ff916f">AGPL-3.0-only</text>
+    <rect x="192" y="174" width="120" height="28" rx="14.0" fill="#1a2634" stroke="#314354" stroke-width="1"/><circle cx="208.5" cy="188.0" r="3.2" fill="#6d8293"/><text x="218" y="192.0" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="11.5" font-weight="600" fill="#9eb0c0">Rust 1.100+</text>
+    <rect x="322" y="174" width="207" height="28" rx="14.0" fill="#18322a" stroke="#2f5a4c" stroke-width="1"/><circle cx="338.5" cy="188.0" r="3.2" fill="#64dcb0"/><text x="348" y="192.0" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="11.5" font-weight="600" fill="#9fe2ca">#![forbid(unsafe_code)]</text>
+    <rect x="539" y="174" width="178" height="28" rx="14.0" fill="#252036" stroke="#473c61" stroke-width="1"/><circle cx="555.5" cy="188.0" r="3.2" fill="#b9a4e1"/><text x="565" y="192.0" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="11.5" font-weight="600" fill="#cbb9ec">9 Locales incl. RTL</text>
+    
+    <g transform="translate(835 28)">
+      <rect width="320" height="184" rx="12" fill="#16202b" stroke="#3a4e61" stroke-width="1.2"/>
+      <!-- top window bar -->
+      <path d="M 1 12 Q 1 1 12 1 L 308 1 Q 319 1 319 12 L 319 30 L 1 30 Z" fill="#111922"/>
+      <line x1="1" y1="30" x2="319" y2="30" stroke="#2a3947" stroke-width="1"/>
+      <circle cx="16" cy="15.5" r="3.5" fill="#be3f1c" opacity="0.85"/>
+      <circle cx="28" cy="15.5" r="3.5" fill="#64dcb0" opacity="0.85"/>
+      <circle cx="40" cy="15.5" r="3.5" fill="#b9a4e1" opacity="0.85"/>
+      <text x="58" y="19" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#6d8293">una-ui :8080 /overview/summary</text>
+
+      <!-- Hashboard bars -->
+      <text x="16" y="51" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="9.5" font-weight="700" fill="#6d8293">HASHBOARDS (3/3)</text>
+      <rect x="228" y="39" width="76" height="16" rx="8" fill="#18322a" stroke="#2f5a4c" stroke-width="1"/>
+      <text x="266" y="50.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="9" font-weight="700" fill="#9fe2ca">OTA VERIFIED</text>
+
+      <!-- 3 board tracks -->
+      <g transform="translate(16 62)">
+        <text x="0" y="10" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" fill="#9eb0c0">HB0</text>
+        <rect x="30" y="1" width="176" height="10" rx="5" fill="#111922" stroke="#2a3947" stroke-width="0.8"/>
+        <rect x="30" y="1" width="154" height="10" rx="5" fill="#64dcb0" opacity="0.85"/>
+        <text x="288" y="10" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#eef3f8">62°C · OK</text>
+
+        <text x="0" y="29" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" fill="#9eb0c0">HB1</text>
+        <rect x="30" y="20" width="176" height="10" rx="5" fill="#111922" stroke="#2a3947" stroke-width="0.8"/>
+        <rect x="30" y="20" width="162" height="10" rx="5" fill="#64dcb0" opacity="0.85"/>
+        <text x="288" y="29" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#eef3f8">64°C · OK</text>
+
+        <text x="0" y="48" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" fill="#9eb0c0">HB2</text>
+        <rect x="30" y="39" width="176" height="10" rx="5" fill="#111922" stroke="#2a3947" stroke-width="0.8"/>
+        <rect x="30" y="39" width="148" height="10" rx="5" fill="#be3f1c" opacity="0.85"/>
+        <text x="288" y="48" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#eef3f8">61°C · OK</text>
+      </g>
+
+      <!-- Telemetry sparkline -->
+      <rect x="16" y="124" width="288" height="46" rx="8" fill="#111922" stroke="#2a3947" stroke-width="1"/>
+      <text x="26" y="137" font-family="'JetBrains Mono', 'SFMono-Regular', 'Noto Sans Mono', 'DejaVu Sans Mono', Consolas, monospace" font-size="9" font-weight="600" fill="#6d8293">127.0.0.1 LOOPBACK · CSRF + Ed25519</text>
+      <path d="M 24 162 L 52 158 L 80 160 L 108 152 L 136 154 L 164 148 L 192 151 L 220 146 L 248 148 L 276 144 L 296 146" fill="none" stroke="#64dcb0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="296" cy="146" r="3.5" fill="#64dcb0"/>
+    </g>
+    
+  </g>
+  <rect x="0.75" y="0.75" width="1198.5" height="238.5" rx="16" fill="none" stroke="#2a3947" stroke-width="1.5"/>
+</svg>

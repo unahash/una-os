@@ -1,28 +1,32 @@
-# UNA OS
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg" />
+    <img alt="UNA OS — Open-Source Web UI, Telemetry Backend &amp; On-Device Runtime" src="docs/assets/banner-dark.svg" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/unahash/una-os/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/unahash/una-os/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-be3f1c?style=flat-square" /></a>
+  <a href="rust-toolchain.toml"><img alt="Rust 1.100+" src="https://img.shields.io/badge/rust-1.100%2B-16202b?style=flat-square" /></a>
+  <a href="https://unahash.com"><img alt="Website" src="https://img.shields.io/badge/web-unahash.com-18322a?style=flat-square" /></a>
+  <a href="https://docs.unahash.com"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.unahash.com-252036?style=flat-square" /></a>
+</p>
 
 Open-source operating system web interface, telemetry backend, and on-device service supervisor for UNA-powered ASIC miners.
-
-[![CI](https://github.com/unahash/una-os/actions/workflows/ci.yml/badge.svg)](https://github.com/unahash/una-os/actions/workflows/ci.yml)
-[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
-[![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](rust-toolchain.toml)
-[![Website](https://img.shields.io/badge/website-unahash.com-111827.svg)](https://unahash.com)
-[![Docs](https://img.shields.io/badge/docs-docs.unahash.com-0f766e.svg)](https://docs.unahash.com)
 
 ---
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Browser["Browser (9 locales, RTL ar)"]
-    UI["una-ui (:8080, allowlisted /api/v1/*)"]
-    Backend["una-backend (127.0.0.1:8080, providers / pools / Ed25519 OTA)"]
-    Runtime["una-runtime & Board Agent (loopback)"]
-
-    Browser <-->|"HTTP / same-origin"| UI
-    UI <-->|"Allowlisted API proxy"| Backend
-    Backend <-->|"Basic Auth + CSRF"| Runtime
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-light.svg" />
+    <img alt="UNA OS Process Isolation and Loopback Trust Boundary" src="docs/assets/arch-dark.svg" width="100%" />
+  </picture>
+</p>
 
 ## Workspace Layout
 
@@ -85,6 +89,6 @@ UNA OS is licensed under the GNU Affero General Public License v3.0 only (`AGPL-
 | [`unahash/una-os`](https://github.com/unahash/una-os) | Mining OS Web UI, Telemetry Backend & On-Device Runtime | `AGPL-3.0-only` |
 | [`unahash/una-flash`](https://github.com/unahash/una-flash) | Cross-Platform Installer & Ed25519 Release Verifier | `AGPL-3.0-only` |
 | [`unahash/una-libs`](https://github.com/unahash/una-libs) | Shared Rust Contracts, SV2 Wire (`ext 0x5343`), Equihash, Stratum & MTD | `MPL-2.0` |
-| [`unahash/una-axe`](https://github.com/unahash/una-axe) | Bitaxe / NerdQAxe++ ESP32-S3 Firmware & `una-control` Companion | `GPL-3.0-or-later` |
+| [`unahash/una-axe`](https://github.com/unahash/una-axe) | Bitaxe / NerdQAxe++ ESP32-S3 Firmware | `GPL-3.0-or-later` |
 
 [Website](https://unahash.com) · [Documentation](https://docs.unahash.com) · [Releases](https://releases.unahash.com) · [Hub](https://hub.unahash.com)
