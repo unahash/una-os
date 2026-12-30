@@ -1,0 +1,9 @@
+[advisories]
+ignore = [
+    # Transitive unmaintained crate pulled by rustls-rustcrypto 0.1.0-pre.0 (pure-Rust TLS, no ring/cc).
+    "RUSTSEC-2024-0436",
+    # Transitive unmaintained crate pulled by CI/test-only una-ci-contract -> scraper 0.22.0 -> selectors 0.26.0.
+    "RUSTSEC-2025-0057",
+    # Transitive unmaintained crate pulled by askama_derive 0.16.1 (compile-time templates).
+    "RUSTSEC-2026-0374",
+]
