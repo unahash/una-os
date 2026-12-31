@@ -98,6 +98,8 @@ struct Apply {
     profile: String,
     id: String,
     action: Action,
+    #[serde(default)]
+    cooldown_secs: Option<u32>,
 }
 
 fn hex_id(value: &str, len: usize) -> bool {
@@ -439,6 +441,9 @@ impl Upstream {
         }
         let result = match change.action {
             Action::Start if snapshot.can_start => {
+                if change.cooldown_secs.is_some() {
+                    return Err(AgentError::Invalid);
+                }
                 let launcher = &status["launcher"];
                 let previous = launcher["previous_run_id"]
                     .as_str()
@@ -456,11 +461,18 @@ impl Upstream {
                     .pointer("/snapshot/runtime/control/run_id")
                     .and_then(Value::as_str)
                     .ok_or(AgentError::Unavailable)?;
+                let mut command = json!({"action": "stop"});
+                if let Some(cooldown_secs) = change.cooldown_secs {
+                    if cooldown_secs == 0 || cooldown_secs > 3600 {
+                        return Err(AgentError::Invalid);
+                    }
+                    command["cooldown_secs"] = json!(cooldown_secs);
+                }
                 self.post_with_token(
                     "/api/control",
                     &auth,
                     &status,
-                    &json!({"id": change.id, "run_id": run_id, "command": {"action": "stop"}}),
+                    &json!({"id": change.id, "run_id": run_id, "command": command}),
                 )?
             }
             _ => return Err(AgentError::Conflict),
@@ -775,6 +787,85 @@ mod tests {
             serde_json::from_str::<Value>(&body).unwrap()["state"],
             "pending"
         );
+    }
+
+    #[test]
+    fn stop_with_cooldown_forwards_cooldown_secs_and_rejects_invalid_values() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let received_cooldown = Arc::new(Mutex::new(None::<u64>));
+        let recorded = Arc::clone(&received_cooldown);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let Ok(Some(req)) = read_request(&mut stream) else {
+                    continue;
+                };
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/operating") => (200, settings_json("Eco", 3)),
+                    ("GET", "/api/status") => (200, status_json("mining", false)),
+                    ("POST", "/api/control") => {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        assert_eq!(payload["command"]["action"], "stop");
+                        *recorded.lock().unwrap() = payload["command"]["cooldown_secs"].as_u64();
+                        (200, json!({"id": ACTION_ID, "state": "accepted"}))
+                    }
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+
+        let proxy = OperatingProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        let stop_body = json!({
+            "expected_revision": 3,
+            "profile": ECO_ID,
+            "id": ACTION_ID,
+            "action": "stop",
+            "cooldown_secs": 300
+        })
+        .to_string();
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/operating/apply HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{stop_body}",
+                stop_body.len()
+            ),
+        );
+        assert_eq!(st, 202);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["state"],
+            "pending"
+        );
+        assert_eq!(*received_cooldown.lock().unwrap(), Some(300));
+
+        // Zero or out-of-range cooldown_secs rejected with 400
+        for bad in [0_u32, 3601_u32] {
+            let bad_body = json!({
+                "expected_revision": 3,
+                "profile": ECO_ID,
+                "id": ACTION_ID,
+                "action": "stop",
+                "cooldown_secs": bad
+            })
+            .to_string();
+            let (st, _, _) = send_http(
+                &proxy,
+                &format!(
+                    "POST /api/v1/operating/apply HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{bad_body}",
+                    bad_body.len()
+                ),
+            );
+            assert_eq!(st, 400);
+        }
     }
 
     #[test]

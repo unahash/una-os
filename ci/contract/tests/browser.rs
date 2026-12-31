@@ -364,3 +364,99 @@ fn pool_slot_password_does_not_shift_when_earlier_slot_is_cleared() {
     "#;
     run_browser_checks(checks);
 }
+
+#[test]
+fn v1_parity_boards_status_pool_latency_model_and_cooldown_stop() {
+    let checks = r#"
+      globalThis.result='pending';
+      function eq(a,b,where){if(a!==b)throw new Error(where+': '+a+' !== '+b)}
+      function content(node){return [node.textContent,...node.children.flatMap(content)].join(' ')}
+      async function contract(){
+        // 1. Summary consumes pool-latency-ms, exact device-model, firmware-version, and mining status
+        fixture={widgets:[
+          {id:'system',title:'System',source:{kind:'solution',id:'sys',name:'System'},metrics:[
+            {id:'device-model',label:'Model',value:'Antminer Z15 family'},
+            {id:'firmware-version',label:'Version',value:'2.0.0-rc.10'}
+          ]},
+          {id:'operating-profile',title:'Miner',source:{kind:'solution',id:'fw',name:'Driver'},metrics:[
+            {id:'device-model',label:'Model',value:'Antminer Z15e'},
+            {id:'operating-state',label:'State',value:'mining'}
+          ]},
+          {id:'pool-connection',title:'Pool',source:{kind:'solution',id:'fw',name:'Driver'},metrics:[
+            {id:'pool-state',label:'State',value:'connected'},
+            {id:'pool-current-method',label:'Method',value:'Stratum'},
+            {id:'pool-current-endpoint',label:'Endpoint',value:'stratum+tcp://pool.example:3333'},
+            {id:'pool-current-worker',label:'Worker',value:'w1'},
+            {id:'pool-difficulty',label:'Diff',value:512},
+            {id:'pool-latency-ms',label:'Pool latency',value:144.1,unit:'ms'}
+          ]}
+        ]};
+        await load('summary');
+        eq(get('device-model').textContent,'Antminer Z15e','exact model wins over family');
+        eq(get('sidebar-firmware-version').textContent,' · 2.0.0-rc.10','sidebar firmware version');
+        eq(content(get('overview-pool-live')).includes('144 ms'),true,'latency in pool card');
+        eq(get('summary-widgets').children.length,0,'pool-latency-ms does not leak stray widget');
+        eq(lastTelemetryState,'mining','mining state recorded for status pill');
+        eq(get('device-status').classList.contains('warning'),false,'mining status pill is green');
+
+        // 2. Hashboards: trust chip.values.status='ok' despite hw_errors > 0, 1-based labels, 8-col table, popover
+        const hb={
+          adapter:{id:'z15',name:'Antminer Z15 family'},
+          schema:{
+            fields:[{id:'temperature',label:'Temp',unit:'°C'},{id:'hashrate',label:'Hashrate',unit:'Sol/s'}],
+            chipFields:[
+              {id:'status',label:'Status'},{id:'warning',label:'Warning'},
+              {id:'temperature',label:'Chip temp',unit:'°C'},{id:'local_temp_c',label:'Local',unit:'°C'},
+              {id:'frequency_mhz',label:'Freq',unit:'MHz'},{id:'valid_solutions',label:'Valid'},
+              {id:'valid_hour',label:'1h'},{id:'hw_errors',label:'HW'}
+            ]
+          },
+          boards:[{
+            id:'b0',label:'Board 1',values:{temperature:72,hashrate:122300,hw_errors:12},
+            chips:[
+              {id:'c0',label:'Chip 0',values:{status:'ok',warning:'',temperature:70,local_temp_c:49,frequency_mhz:850,valid_solutions:500,valid_hour:120,hw_errors:5}},
+              {id:'c64',label:'Chip 64',values:{status:'ok',warning:'',temperature:71,local_temp_c:50,frequency_mhz:850,valid_solutions:510,valid_hour:125,hw_errors:7}},
+              {id:'c128',label:'Chip 128',values:{status:'warning',warning:'Chip temperature high',temperature:82,local_temp_c:55,frequency_mhz:850,valid_solutions:400,valid_hour:90,hw_errors:0}}
+            ]
+          }]
+        };
+        globalThis.fetch=async()=>({ok:true,status:200,json:async()=>hb});
+        await load('hashboards');
+        eq(get('hashboard-cards').hidden,true,'table hides duplicate board cards');
+        eq(get('chip-table-heading').children.length,8,'exact 8 columns without duplicates');
+        eq(get('chip-table').children.length,3,'3 chip rows');
+        eq(get('chip-table').children[0].children[0].textContent,'Board 1 · Chip 1','1-based chip 1');
+        eq(get('chip-table').children[1].children[0].textContent,'Board 1 · Chip 2','1-based chip 2');
+        eq(get('chip-table').children[2].children[0].textContent,'Board 1 · Chip 3','1-based chip 3');
+        eq(getChipAnomalyAlerts().length,1,'only backend warning chip alerts (not ok chips with hw_errors)');
+        eq(content(get('board-cards')).includes('HW '),false,'overview board card omits HW badge clutter');
+        eq(content(get('board-cards')).includes('122.3 kSol/s'),true,'overview board card shows kSol/s');
+        // Click chip 1 pill -> opens floating popover with local sensor
+        const boardCard=get('hashboard-schematic-grid').children[0];
+        const chip1Pill=boardCard.children[2].children[0];
+        eq(chip1Pill.children[1].textContent,'1','schematic pill shows 1-based index');
+        chip1Pill.dispatch('click',{button:0,stopPropagation(){}});
+        eq(get('chip-popover').hidden,false,'popover opens on click');
+        eq(get('chip-popover-title').textContent,'Board 1 · Chip 1','popover title');
+        eq(get('chip-popover-temp').textContent,'70 °C','popover chip temp');
+        eq(get('chip-popover-local').textContent,'49 °C','popover local temp');
+        eq(get('chip-popover-local-row').hidden,false,'popover local row visible');
+
+        // 3. Cooldown stop sends cooldown_secs: 300
+        globalThis.crypto={getRandomValues(arr){arr.fill(0xab);return arr}};
+        let applyBody=null;
+        globalThis.fetch=async(url,opts)=>{
+          if(opts?.method==='POST'){applyBody=JSON.parse(opts.body);return {ok:true,status:202,json:async()=>({state:'pending'})}}
+          return {ok:true,status:200,json:async()=>({revision:4,profiles:[{id:'0'.repeat(32),name:'Eco'}],selected:'0'.repeat(32),applied:'0'.repeat(32),state:'mining',canSelect:true,canStart:false,canStop:true})};
+        };
+        await loadOperating();
+        eq(get('header-stop-controls').hidden,false,'split stop visible while mining');
+        get('stop-miner-cooldown').click();
+        await Promise.resolve();
+        eq(applyBody.action,'stop','cooldown action');
+        eq(applyBody.cooldown_secs,300,'cooldown_secs forwarded');
+      }
+      contract().then(()=>{globalThis.result='ok'},e=>{globalThis.result=String(e)});
+    "#;
+    run_browser_checks(checks);
+}

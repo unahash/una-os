@@ -85,6 +85,10 @@
       </div>
     </div>
   </nav>
+  <footer class="una-sidebar-footer">
+    <a class="sidebar-footer-brand" href="https://unahash.com" target="_blank" rel="noopener noreferrer">unahash.com</a>
+    <span class="sidebar-footer-meta">UNA OS<span id="sidebar-firmware-version" class="tabular-nums"></span></span>
+  </footer>
 </aside>
 <main data-view="{{ view }}" data-state="loading" data-summary-api="{{ summary_api }}" data-hashboards-api="{{ hashboards_api }}"{% if demo_operating %} data-demo-operating="true"{% endif %}>
   <header class="topbar">
@@ -126,7 +130,17 @@
       </div>
     </nav>
     <div class="top-actions">
-      <button type="button" class="primary-button header-mining-btn" id="header-mining-toggle" hidden></button>
+      <div class="header-mining-controls" id="header-mining-controls" hidden>
+        <button type="button" class="primary-button header-mining-btn" id="header-start-btn" hidden>{{ catalog.get("profileStartShort") }}</button>
+        <div class="stop-controls" id="header-stop-controls" hidden>
+          <button type="button" class="secondary-button header-mining-btn" id="stop-miner">{{ catalog.get("profileStopShort") }}</button>
+          <button type="button" class="secondary-button" id="stop-options" aria-label="{{ catalog.get("stopOptionsLabel") }}" aria-expanded="false" aria-controls="stop-choices"><svg aria-hidden="true"><use href="#chevron"/></svg></button>
+          <div class="stop-choices" id="stop-choices" role="menu" hidden>
+            <button type="button" role="menuitem" id="stop-miner-cooldown">{{ catalog.get("stopWithCooldown5Min") }}</button>
+            <p>{{ catalog.get("stopWithCooldownHint") }}</p>
+          </div>
+        </div>
+      </div>
       <div class="header-alerts-wrap">
         <button type="button" class="icon-button header-alerts-btn" id="header-alerts-btn" aria-label="{{ catalog.get("alertsBellLabel") }}" title="{{ catalog.get("alertsBellLabel") }}" aria-expanded="false" aria-controls="header-alerts-popover">
           <svg aria-hidden="true"><use href="#bell"/></svg>
@@ -319,37 +333,34 @@
             <span class="muted boards-legend-hint">{{ catalog.get("boardsInspectHint") }}</span>
           </div>
           <div class="schematic-board-grid" id="hashboard-schematic-grid"></div>
-          <article class="panel chip-inspector-strip" id="chip-inspector-strip" hidden>
-            <div class="chip-inspector-head">
-              <strong id="chip-inspector-title">—</strong>
-              <span class="tag" id="chip-inspector-status">—</span>
-              <span class="chip-inspector-warning" id="chip-inspector-warning" hidden></span>
-            </div>
-            <dl class="chip-inspector-metrics">
-              <div><dt>{{ catalog.get("profileFrequency") }}</dt><dd id="chip-inspector-freq" class="tabular-nums">—</dd></div>
-              <div><dt>{{ catalog.get("temperature") }}</dt><dd id="chip-inspector-temp" class="tabular-nums">—</dd></div>
-              <div><dt>{{ catalog.get("debugColValidTotal") }}</dt><dd id="chip-inspector-valid" class="tabular-nums">—</dd></div>
-              <div><dt>{{ catalog.get("debugColHwTotal") }}</dt><dd id="chip-inspector-hw" class="tabular-nums">—</dd></div>
-            </dl>
-          </article>
-          <article class="panel boards-fans-panel" id="boards-fans-panel" hidden>
-            <div class="panel-heading">
-              <div>
-                <h3 id="boards-fans-pwm">{{ catalog.get("controllerFans") }}</h3>
-                <p class="muted" id="boards-cooling-summary"></p>
+          <article class="chip-popover" id="chip-popover" role="region" aria-live="polite" hidden>
+            <div class="chip-popover-head">
+              <div class="chip-popover-title-row">
+                <strong id="chip-popover-title">—</strong>
+                <span class="chip-popover-addr tabular-nums" id="chip-popover-addr" hidden></span>
               </div>
-              <a class="secondary-button btn-sm" href="{{ hardware_link }}" data-goto="hardware">{{ catalog.get("coolingControlTitle") }}</a>
+              <div class="chip-popover-status-row">
+                <i class="chip-dot" id="chip-popover-dot" aria-hidden="true"></i>
+                <span id="chip-popover-status">—</span>
+              </div>
             </div>
-            <div class="boards-fan-bars" id="boards-fan-bars"></div>
+            <dl class="chip-popover-dl">
+              <div><dt>{{ catalog.get("chipTempSingle") }}</dt><dd id="chip-popover-temp" class="tabular-nums">—</dd></div>
+              <div id="chip-popover-local-row" hidden><dt>{{ catalog.get("boardsColLocalTemp") }}</dt><dd id="chip-popover-local" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("profileFrequency") }}</dt><dd id="chip-popover-freq" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("chipSolutionsSinceStart") }}</dt><dd id="chip-popover-valid" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("chipSolutionsPerHour") }}</dt><dd id="chip-popover-hour" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("scannerColHwErrors") }}</dt><dd id="chip-popover-hw" class="tabular-nums">—</dd></div>
+            </dl>
           </article>
         </div>
         <div id="boards-table-panel" hidden>
-          <div class="board-grid" id="hashboard-cards"></div>
+          <div class="board-grid" id="hashboard-cards" hidden></div>
           <article class="panel board-inspector">
             <div id="board-table">
               <div class="board-table-filter"><label for="board-table-filter">{{ catalog.get("board") }}</label><select id="board-table-filter"><option value="">{{ catalog.get("allBoards") }}</option></select></div>
               <div class="table-scroll" tabindex="0" role="region" aria-label="{{ catalog.get("chipTable") }}">
-                <table><thead><tr id="chip-table-heading"><th scope="col">{{ catalog.get("boardChip") }}</th></tr></thead><tbody id="chip-table"></tbody></table>
+                <table class="boards-chip-table"><thead><tr id="chip-table-heading"><th scope="col">{{ catalog.get("boardChip") }}</th></tr></thead><tbody id="chip-table"></tbody></table>
               </div>
               <div class="board-pagination" id="board-pagination" hidden>
                 <button type="button" class="secondary-button" id="board-page-previous">{{ catalog.get("previous") }}</button>
@@ -359,6 +370,16 @@
             </div>
           </article>
         </div>
+        <article class="panel boards-fans-panel" id="boards-fans-panel" hidden>
+          <div class="panel-heading">
+            <div>
+              <h3 id="boards-fans-pwm">{{ catalog.get("controllerFans") }}</h3>
+              <p class="muted" id="boards-cooling-summary"></p>
+            </div>
+            <a class="secondary-button btn-sm" href="{{ hardware_link }}" data-goto="hardware">{{ catalog.get("coolingControlTitle") }}</a>
+          </div>
+          <div class="boards-fan-bars" id="boards-fan-bars"></div>
+        </article>
       </div>
     </section>
     <section class="view settings-panel{% if profiles %} active{% endif %}" id="view-tuning" aria-labelledby="page-title" aria-busy="true">

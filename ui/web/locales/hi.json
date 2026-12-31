@@ -480,5 +480,19 @@
   "unaActionDetails": "विवरण",
   "unaUpdateAvailableSummary": "अपडेट उपलब्ध: {version}",
   "unaUpdateUpToDate": "hub.unahash.com के माध्यम से हस्ताक्षरित OTA अपडेट",
-  "sshManageInUnaHint": "UNA → SSH में Dropbear SSH सेवा और अधिकृत कुंजियाँ प्रबंधित करें।"
+  "sshManageInUnaHint": "UNA → SSH में Dropbear SSH सेवा और अधिकृत कुंजियाँ प्रबंधित करें।",
+  "chipNumberLabel": "चिप {index}",
+  "chipTempSingle": "चिप तापमान",
+  "boardsColChipTemp": "चिप ताप.",
+  "boardsColLocalTemp": "लोकल सेंसर",
+  "boardsColSolutions": "सॉल्यूशन",
+  "boardsColPerHour": "प्रति घंटा",
+  "chipSolutionsSinceStart": "शुरू से सॉल्यूशन",
+  "chipSolutionsPerHour": "प्रति घंटा सॉल्यूशन",
+  "profileStartShort": "शुरू करें",
+  "profileStopShort": "रोकें",
+  "stopOptionsLabel": "रोकने के विकल्प",
+  "stopWithCooldown5Min": "5 मिनट कूलडाउन के साथ रोकें",
+  "stopWithCooldownHint": "माइनिंग तुरंत रोकता है और बोर्ड ठंडा करने के लिए पंखे 5 मिनट चालू रखता है।",
+  "statusStopped": "रुका हुआ"
 }

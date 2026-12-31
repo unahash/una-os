@@ -480,5 +480,19 @@
   "unaActionDetails": "Details",
   "unaUpdateAvailableSummary": "Update available: {version}",
   "unaUpdateUpToDate": "Signed OTA updates via hub.unahash.com",
-  "sshManageInUnaHint": "Manage Dropbear SSH service, password authentication, and authorized keys in UNA → SSH."
+  "sshManageInUnaHint": "Manage Dropbear SSH service, password authentication, and authorized keys in UNA → SSH.",
+  "chipNumberLabel": "Chip {index}",
+  "chipTempSingle": "Chip temperature",
+  "boardsColChipTemp": "Chip temp",
+  "boardsColLocalTemp": "Local sensor",
+  "boardsColSolutions": "Solutions",
+  "boardsColPerHour": "Per hour",
+  "chipSolutionsSinceStart": "Solutions since start",
+  "chipSolutionsPerHour": "Solutions per hour",
+  "profileStartShort": "Start",
+  "profileStopShort": "Stop",
+  "stopOptionsLabel": "Stop options",
+  "stopWithCooldown5Min": "Stop with 5 min cooldown",
+  "stopWithCooldownHint": "Stops mining immediately and keeps fans running for 5 minutes to cool the boards.",
+  "statusStopped": "Stopped"
 }

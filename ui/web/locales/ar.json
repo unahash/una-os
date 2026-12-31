@@ -480,5 +480,19 @@
   "unaActionDetails": "التفاصيل",
   "unaUpdateAvailableSummary": "يتوفر تحديث: {version}",
   "unaUpdateUpToDate": "تحديثات OTA موقعة عبر hub.unahash.com",
-  "sshManageInUnaHint": "أدر خدمة Dropbear SSH والمفاتيح المصرح بها في UNA → SSH."
+  "sshManageInUnaHint": "أدر خدمة Dropbear SSH والمفاتيح المصرح بها في UNA → SSH.",
+  "chipNumberLabel": "شريحة {index}",
+  "chipTempSingle": "حرارة الشريحة",
+  "boardsColChipTemp": "حرارة الشريحة",
+  "boardsColLocalTemp": "المستشعر المحلي",
+  "boardsColSolutions": "الحلول",
+  "boardsColPerHour": "في الساعة",
+  "chipSolutionsSinceStart": "الحلول منذ البدء",
+  "chipSolutionsPerHour": "الحلول في الساعة",
+  "profileStartShort": "بدء",
+  "profileStopShort": "إيقاف",
+  "stopOptionsLabel": "خيارات الإيقاف",
+  "stopWithCooldown5Min": "إيقاف مع تبريد 5 دقائق",
+  "stopWithCooldownHint": "يوقف التعدين فوراً ويبقي المراوح تعمل لمدة 5 دقائق لتبريد اللوحات.",
+  "statusStopped": "متوقف"
 }

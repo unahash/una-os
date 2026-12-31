@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     env,
     fs::{File, OpenOptions},
     io,
@@ -17,6 +18,7 @@ use std::{
 use una_libs::contract::{
     boot::ExpectedBoot,
     channel::Channel,
+    manifest_digest,
     verify::{
         is_valid_sha256_hex, parse_ed25519_key, verify_signed_envelope, SignedEnvelope,
         VerifyingKey,
@@ -33,8 +35,38 @@ const DEFAULT_KEY: &str = "/etc/una/board-support-feed-public-key.raw";
 const DEFAULT_KEY_PEM: &str = "/etc/una/z15-v2-channel-public.pem";
 const DEFAULT_CA: &str = "/etc/una/board-support-feed-ca.pem";
 const DEFAULT_DIRECTORY: &str = "/config/una/board-support";
-const LIMIT: u64 = 16 * 1024;
+const LIMIT: u64 = 64 * 1024;
+const OCI_MANIFEST_LIMIT: u64 = 64 * 1024;
+const OCI_BLOB_LIMIT: u64 = 64 * 1024;
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+const USER_AGENT: &str = "una-os-ota/2.0";
+const OCI_MANIFEST_ACCEPT: &str =
+    "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+const ROLE_ANNOTATION: &str = "com.unahash.artifact.role";
+const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
+const BOARD_SUPPORT_ROLE: &str = "v1BoardSupportFile";
+
+#[derive(Deserialize)]
+struct OciManifest {
+    #[serde(default)]
+    layers: Vec<OciLayer>,
+}
+
+#[derive(Deserialize)]
+struct OciLayer {
+    digest: String,
+    size: u64,
+    #[serde(default)]
+    annotations: BTreeMap<String, String>,
+}
+
+fn oci_family(component: &str) -> &'static str {
+    if component.len() >= 3 && component[..3].eq_ignore_ascii_case("z11") {
+        "z11"
+    } else {
+        "z15"
+    }
+}
 
 pub(super) struct Feed {
     client: Agent,
@@ -171,12 +203,18 @@ impl Feed {
         ))
     }
 
-    pub(super) fn latest(&self, installed: &Installed) -> io::Result<Option<Offer>> {
-        let uri = self.uri(&installed.template.id)?;
+    fn fetch_oci_envelope(&self, component: &str) -> io::Result<Option<Vec<u8>>> {
+        let family = oci_family(component);
+        let channel = self.channel.as_str();
+        let manifest_uri = format!(
+            "{}/v2/una/firmwares/{family}/manifests/{channel}",
+            self.origin
+        );
         let mut response = self
             .client
-            .get(&uri)
-            .header("Accept", "application/json")
+            .get(&manifest_uri)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", OCI_MANIFEST_ACCEPT)
             .header("Cache-Control", "no-cache")
             .call()
             .map_err(io::Error::other)?;
@@ -185,7 +223,76 @@ impl Feed {
             200 => (),
             _ => return Err(io::Error::other("board support feed unavailable")),
         }
-        let bytes = read_bounded(response.body_mut().as_reader(), LIMIT)?;
+        let manifest_bytes = read_bounded(response.body_mut().as_reader(), OCI_MANIFEST_LIMIT)?;
+        let manifest: OciManifest = serde_json::from_slice(&manifest_bytes)?;
+        let expected_title = format!("v1-board-support-{channel}.json");
+        let layer = manifest
+            .layers
+            .iter()
+            .find(|layer| {
+                layer.annotations.get(ROLE_ANNOTATION).map(String::as_str)
+                    == Some(BOARD_SUPPORT_ROLE)
+            })
+            .or_else(|| {
+                manifest.layers.iter().find(|layer| {
+                    layer.annotations.get(TITLE_ANNOTATION).map(String::as_str)
+                        == Some(expected_title.as_str())
+                })
+            })
+            .ok_or_else(|| io::Error::other("board support OCI layer missing"))?;
+        if !layer
+            .digest
+            .strip_prefix("sha256:")
+            .is_some_and(is_valid_sha256_hex)
+            || layer.size > OCI_BLOB_LIMIT
+        {
+            return Err(io::Error::other(
+                "invalid board support OCI layer descriptor",
+            ));
+        }
+        let blob_uri = format!(
+            "{}/v2/una/firmwares/{family}/blobs/{}",
+            self.origin, layer.digest
+        );
+        let mut blob_response = self
+            .client
+            .get(&blob_uri)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, application/octet-stream")
+            .header("Cache-Control", "no-cache")
+            .call()
+            .map_err(io::Error::other)?;
+        if blob_response.status().as_u16() != 200 {
+            return Err(io::Error::other("board support OCI blob unavailable"));
+        }
+        let bytes = read_bounded(blob_response.body_mut().as_reader(), OCI_BLOB_LIMIT)?;
+        if manifest_digest(&bytes) != layer.digest {
+            return Err(io::Error::other("board support OCI blob digest mismatch"));
+        }
+        Ok(Some(bytes))
+    }
+
+    pub(super) fn latest(&self, installed: &Installed) -> io::Result<Option<Offer>> {
+        let component = &installed.template.id;
+        let uri = self.uri(component)?;
+        let bytes = match self.fetch_oci_envelope(component)? {
+            Some(bytes) => bytes,
+            None => {
+                let mut response = self
+                    .client
+                    .get(&uri)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
+                    .header("Cache-Control", "no-cache")
+                    .call()
+                    .map_err(io::Error::other)?;
+                match response.status().as_u16() {
+                    404 => return Ok(None),
+                    200 => read_bounded(response.body_mut().as_reader(), LIMIT)?,
+                    _ => return Err(io::Error::other("board support feed unavailable")),
+                }
+            }
+        };
         let envelope: SignedEnvelope = serde_json::from_slice(&bytes)?;
         let candidate = self.verify(&envelope, installed, Some(unix_time()?))?;
         self.accept_sequence(&envelope, &candidate, installed)?;
@@ -454,9 +561,7 @@ mod tests {
         sync::{Arc, Mutex},
         thread,
     };
-    use una_libs::contract::{
-        boot::BootProof, manifest_digest, verify::ED25519_SPKI_PREFIX, InstallationRecord,
-    };
+    use una_libs::contract::{boot::BootProof, verify::ED25519_SPKI_PREFIX, InstallationRecord};
 
     const BOOT: &str = "98aa5e1c-e6bd-4f39-859d-4d82c46b2aac";
     const TEST_COMPONENT: &str = "z15e-zynq7000";
@@ -595,30 +700,40 @@ mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
         let address = listener.local_addr().unwrap();
         let current_payload = Arc::clone(&payload);
         let server = thread::spawn(move || {
-            for connection in listener.incoming().take(10) {
+            for connection in listener.incoming().take(20) {
                 let mut stream = connection.unwrap();
                 let mut reader = BufReader::new(&mut stream);
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                assert_eq!(
-                    line,
-                    "GET /v1/board-support/z15e-zynq7000/rc.json HTTP/1.1\r\n"
+                let is_oci = line == "GET /v2/una/firmwares/z15/manifests/rc HTTP/1.1\r\n";
+                assert!(
+                    is_oci || line == "GET /v1/board-support/z15e-zynq7000/rc.json HTTP/1.1\r\n",
+                    "unexpected request: {line}"
                 );
+                let mut saw_user_agent = false;
                 loop {
                     line.clear();
                     assert!(reader.read_line(&mut line).unwrap() > 0);
                     if line == "\r\n" {
                         break;
                     }
-                    assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                    let lower = line.to_ascii_lowercase();
+                    assert!(!lower.starts_with("authorization:"));
+                    if lower.starts_with("user-agent:") && line.contains("una-os-ota/2.0") {
+                        saw_user_agent = true;
+                    }
                 }
-                let body = current_payload
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|e| serde_json::to_string(e).unwrap());
-                let (status, body) =
-                    body.map_or(("404 Not Found", String::new()), |body| ("200 OK", body));
+                assert!(saw_user_agent, "missing una-os-ota/2.0 User-Agent");
+                let (status, body) = if is_oci {
+                    ("404 Not Found", String::new())
+                } else {
+                    let body = current_payload
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|e| serde_json::to_string(e).unwrap());
+                    body.map_or(("404 Not Found", String::new()), |body| ("200 OK", body))
+                };
                 write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -741,27 +856,39 @@ mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(&mut stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(
-                line,
-                "GET /v1/board-support/s19-zynq7000/rc.json HTTP/1.1\r\n"
-            );
-            loop {
-                line.clear();
-                assert!(reader.read_line(&mut line).unwrap() > 0);
-                if line == "\r\n" {
-                    break;
+            for step in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let expected = if step == 0 {
+                    "GET /v2/una/firmwares/z15/manifests/rc HTTP/1.1\r\n"
+                } else {
+                    "GET /v1/board-support/s19-zynq7000/rc.json HTTP/1.1\r\n"
+                };
+                assert_eq!(line, expected);
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                if step == 0 {
+                    write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                } else {
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{signed}",
+                        signed.len()
+                    )
+                    .unwrap();
                 }
             }
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{signed}",
-                signed.len()
-            )
-            .unwrap();
         });
 
         let directory = tempfile::tempdir().unwrap();
@@ -865,5 +992,190 @@ mDQ00sByQRXaW7fIAiEAiZ187zjbQpKyhzWdp9pAp7okiBZx07dJ5+1kDMi854o=
         fs::write(&primary, other.as_bytes()).unwrap();
         let loaded = load_verifying_key(&primary, &pem_path).unwrap();
         assert_eq!(loaded.as_bytes(), other.as_bytes());
+    }
+
+    #[test]
+    fn oci_hub_manifest_resolves_board_support_blob_and_verifies_digest_and_signature() {
+        let target = json!({
+            "deviceId":"bitmain-z11","boardId":"lab-zynq",
+            "boardRevision":"lab","linuxAbi":"lab-armv7"
+        });
+        let template_manifest = serde_json::to_vec(&json!({
+            "schemaVersion":1,"id":"z11-zynq7000","revision":"1","compatibility":target,
+            "kernel":{"path":"kernel.uimg","digest":format!("sha256:{}", "a".repeat(64))},
+            "nand":{"capacityBytes":1024,"eraseBlockBytes":128,
+                "partitions":[{"name":"system","offsetBytes":0,"sizeBytes":1024}]}
+        }))
+        .unwrap();
+        let template = TemplateRef {
+            id: "z11-zynq7000".into(),
+            revision: "1".into(),
+            digest: manifest_digest(&template_manifest),
+        };
+        let installed = verify_installation(
+            InstallationRecord {
+                schema_version: 1,
+                template: template.clone(),
+            },
+            &template_manifest,
+            BootProof {
+                boot_id: BOOT.into(),
+                template,
+            },
+            BOOT.as_bytes(),
+        )
+        .unwrap();
+
+        let key = SigningKey::from_bytes(&[55; 32]);
+        let now = unix_time().unwrap();
+        let next_digest = format!("sha256:{}", "b".repeat(64));
+        let body = json!({
+            "schemaVersion":1,"channel":"rc","sequence":5,"publishedUnix":now-10,"expiresUnix":now+120,
+            "release":"20","sha256":"c".repeat(64),"target":target,
+            "template":{"id":"z11-zynq7000","revision":"2","digest":next_digest},
+            "imageBytes":110,"imageSha256":"d".repeat(64)
+        });
+        let blob_bytes = serde_json::to_vec(&envelope(&key, &body)).unwrap();
+        let blob_digest = manifest_digest(&blob_bytes);
+        let oci_manifest_role = serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "layers": [
+                {
+                    "mediaType": "application/octet-stream",
+                    "digest": format!("sha256:{}", "e".repeat(64)),
+                    "size": 1024,
+                    "annotations": {"org.opencontainers.image.title": "firmware.bin"}
+                },
+                {
+                    "mediaType": "application/json",
+                    "digest": blob_digest,
+                    "size": blob_bytes.len(),
+                    "annotations": {
+                        "com.unahash.artifact.role": "v1BoardSupportFile",
+                        "org.opencontainers.image.title": "v1-board-support-rc.json"
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+        let oci_manifest_title_only = serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "layers": [
+                {
+                    "digest": blob_digest,
+                    "size": blob_bytes.len(),
+                    "annotations": {
+                        "org.opencontainers.image.title": "v1-board-support-rc.json"
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let expected_blob_req =
+            format!("GET /v2/una/firmwares/z11/blobs/{blob_digest} HTTP/1.1\r\n");
+        let role_manifest = oci_manifest_role.clone();
+        let title_manifest = oci_manifest_title_only.clone();
+        let valid_blob = blob_bytes.clone();
+        let server = thread::spawn(move || {
+            for step in 0..6 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut req_line = String::new();
+                reader.read_line(&mut req_line).unwrap();
+                let mut saw_ua = false;
+                let mut saw_oci_accept = false;
+                let mut hdr = String::new();
+                loop {
+                    hdr.clear();
+                    assert!(reader.read_line(&mut hdr).unwrap() > 0);
+                    if hdr == "\r\n" {
+                        break;
+                    }
+                    let lower = hdr.to_ascii_lowercase();
+                    if lower.starts_with("user-agent:") && hdr.contains("una-os-ota/2.0") {
+                        saw_ua = true;
+                    }
+                    if lower.starts_with("accept:")
+                        && hdr.contains("application/vnd.oci.image.manifest.v1+json")
+                    {
+                        saw_oci_accept = true;
+                    }
+                }
+                assert!(saw_ua, "missing User-Agent on step {step}");
+                let payload = match step {
+                    0 => {
+                        assert_eq!(
+                            req_line,
+                            "GET /v2/una/firmwares/z11/manifests/rc HTTP/1.1\r\n"
+                        );
+                        assert!(saw_oci_accept);
+                        role_manifest.clone()
+                    }
+                    1 => {
+                        assert_eq!(req_line, expected_blob_req);
+                        valid_blob.clone()
+                    }
+                    2 => {
+                        assert_eq!(
+                            req_line,
+                            "GET /v2/una/firmwares/z11/manifests/rc HTTP/1.1\r\n"
+                        );
+                        title_manifest.clone()
+                    }
+                    3 => {
+                        assert_eq!(req_line, expected_blob_req);
+                        valid_blob.clone()
+                    }
+                    4 => {
+                        assert_eq!(
+                            req_line,
+                            "GET /v2/una/firmwares/z11/manifests/rc HTTP/1.1\r\n"
+                        );
+                        role_manifest.clone()
+                    }
+                    5 => {
+                        assert_eq!(req_line, expected_blob_req);
+                        b"{\"tampered\":true}".to_vec()
+                    }
+                    _ => unreachable!(),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                )
+                .unwrap();
+                stream.write_all(&payload).unwrap();
+            }
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            &format!("http://{address}"),
+            Channel::Rc,
+            key.verifying_key(),
+            directory.path().into(),
+            None,
+        )
+        .unwrap();
+
+        // 1. Role annotation match succeeds
+        let offer = feed.latest(&installed).unwrap().unwrap();
+        assert_eq!(offer.candidate.template().id, "z11-zynq7000");
+        assert_eq!(offer.candidate.template().revision, "2");
+        assert_eq!(offer.candidate.native_release().release, "20");
+
+        // 2. Fallback org.opencontainers.image.title match succeeds
+        let offer2 = feed.latest(&installed).unwrap().unwrap();
+        assert_eq!(offer2.candidate.template().revision, "2");
+
+        // 3. Digest mismatch on blob is rejected
+        assert!(feed.latest(&installed).is_err());
+
+        server.join().unwrap();
     }
 }

@@ -480,5 +480,19 @@
   "unaActionDetails": "Détails",
   "unaUpdateAvailableSummary": "Mise à jour disponible : {version}",
   "unaUpdateUpToDate": "Mises à jour OTA signées via hub.unahash.com",
-  "sshManageInUnaHint": "Gérez le service SSH Dropbear et les clés autorisées dans UNA → SSH."
+  "sshManageInUnaHint": "Gérez le service SSH Dropbear et les clés autorisées dans UNA → SSH.",
+  "chipNumberLabel": "Puce {index}",
+  "chipTempSingle": "Température de la puce",
+  "boardsColChipTemp": "Temp. puce",
+  "boardsColLocalTemp": "Capteur local",
+  "boardsColSolutions": "Solutions",
+  "boardsColPerHour": "Par heure",
+  "chipSolutionsSinceStart": "Solutions depuis démarrage",
+  "chipSolutionsPerHour": "Solutions par heure",
+  "profileStartShort": "Démarrer",
+  "profileStopShort": "Arrêter",
+  "stopOptionsLabel": "Options d'arrêt",
+  "stopWithCooldown5Min": "Arrêter avec 5 min de refroidissement",
+  "stopWithCooldownHint": "Arrête le minage immédiatement et maintient les ventilateurs pendant 5 minutes.",
+  "statusStopped": "Arrêté"
 }

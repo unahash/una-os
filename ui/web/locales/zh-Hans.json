@@ -480,5 +480,19 @@
   "unaActionDetails": "详情",
   "unaUpdateAvailableSummary": "可用更新：{version}",
   "unaUpdateUpToDate": "通过 hub.unahash.com 提供签名 OTA 更新",
-  "sshManageInUnaHint": "在 UNA → SSH 中管理 Dropbear SSH 服务和授权密钥。"
+  "sshManageInUnaHint": "在 UNA → SSH 中管理 Dropbear SSH 服务和授权密钥。",
+  "chipNumberLabel": "芯片 {index}",
+  "chipTempSingle": "芯片温度",
+  "boardsColChipTemp": "芯片温度",
+  "boardsColLocalTemp": "本地传感器",
+  "boardsColSolutions": "有效解",
+  "boardsColPerHour": "每小时",
+  "chipSolutionsSinceStart": "启动后解数",
+  "chipSolutionsPerHour": "每小时解数",
+  "profileStartShort": "启动",
+  "profileStopShort": "停止",
+  "stopOptionsLabel": "停止选项",
+  "stopWithCooldown5Min": "停止并冷却 5 分钟",
+  "stopWithCooldownHint": "立即停止挖矿并保持风扇运转 5 分钟以冷却算力板。",
+  "statusStopped": "已停止"
 }

@@ -9,15 +9,16 @@ let overviewCounts = {};
 let topologyCounts = {};
 let hashboardsUnavailable = false;
 let boardViewMode = 'schematic';
-let inspectedChipKey = null;
+let pinnedChipKey = null;
+let hoveredChipKey = null;
+let chipPopoverHideTimer = null;
 let latestChipAnomalies = [];
 
-const numericChipFields = new Set([
-  'frequency_mhz', 'valid_solutions', 'valid_hour', 'hw_errors', 'temperature', 'hashrate'
-]);
-
-function isNumericChipField(field) {
-  return numericChipFields.has(field?.id) || Boolean(field?.unit);
+function formatTempValue(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  const num = Number(value);
+  const rounded = Number(num.toFixed(1));
+  return displayValue(rounded);
 }
 
 function boardEmptyMessage() {
@@ -34,80 +35,74 @@ function formatBoardHashrate(val, unit) {
   return { text: displayValue(num), unit: u };
 }
 
-function computePeerMedian(values) {
-  const nums = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
-  if (!nums.length) return 0;
-  const mid = Math.floor(nums.length / 2);
-  return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
-}
-
 function analyzeChips(boards) {
-  const allValidHour = [];
-  const allValidTotal = [];
-  for (const board of boards) {
-    for (const chip of board.chips || []) {
-      const vh = Number(chip.values?.valid_hour);
-      const vt = Number(chip.values?.valid_solutions ?? chip.values?.valid_total);
-      if (Number.isFinite(vh) && vh > 0) allValidHour.push(vh);
-      if (Number.isFinite(vt) && vt > 0) allValidTotal.push(vt);
-    }
-  }
-  const medianHour = computePeerMedian(allValidHour);
-  const medianTotal = computePeerMedian(allValidTotal);
-
   const byKey = new Map();
   const anomalies = [];
 
   for (const board of boards) {
-    const boardTemp = Number(board.values?.temperature);
-    for (const chip of board.chips || []) {
+    const boardTemp = board.values?.temperature != null && Number.isFinite(Number(board.values.temperature))
+      ? Number(board.values.temperature) : null;
+    const chips = board.chips || [];
+    chips.forEach((chip, idx) => {
       const key = `${board.id}:${chip.id}`;
-      const freq = Number(chip.values?.frequency_mhz);
-      const temp = chip.values?.temperature != null ? Number(chip.values.temperature)
-        : (Number.isFinite(boardTemp) ? boardTemp : null);
-      const validTotal = Number(chip.values?.valid_solutions ?? chip.values?.valid_total);
-      const validHour = Number(chip.values?.valid_hour);
-      const hwErrors = Number(chip.values?.hw_errors ?? 0);
+      const chipNum = idx + 1;
+      const rawAddr = chip.values?.address ?? chip.values?.chip_addr ?? chip.label?.match(/\d+/)?.[0] ?? null;
+      const hwAddr = rawAddr !== null && rawAddr !== undefined && String(rawAddr).trim() !== ''
+        ? String(rawAddr).trim() : null;
+      const displayTitle = `${board.label} · ${t('chipNumberLabel', { index: String(chipNum) })}`;
+
+      const freqRaw = chip.values?.frequency_mhz;
+      const freq = freqRaw != null && Number.isFinite(Number(freqRaw)) ? Number(freqRaw) : null;
+      const tempRaw = chip.values?.temperature;
+      const temp = tempRaw != null && Number.isFinite(Number(tempRaw)) ? Number(tempRaw) : boardTemp;
+      const localRaw = chip.values?.local_temp_c ?? chip.values?.local_temperature;
+      const localTemp = localRaw != null && Number.isFinite(Number(localRaw)) ? Number(localRaw) : null;
+      const validRaw = chip.values?.valid_solutions ?? chip.values?.valid_total;
+      const validTotal = validRaw != null && Number.isFinite(Number(validRaw)) ? Number(validRaw) : null;
+      const hourRaw = chip.values?.valid_hour;
+      const validHour = hourRaw != null && Number.isFinite(Number(hourRaw)) ? Number(hourRaw) : null;
+      const hwRaw = chip.values?.hw_errors;
+      const hwErrors = hwRaw != null && Number.isFinite(Number(hwRaw)) ? Number(hwRaw) : null;
       const responding = chip.values?.responding;
 
-      let status = chip.status || 'ok';
-      let reason = chip.warning || '';
+      const backendStatus = chip.values?.status ?? chip.status;
+      const backendWarning = chip.values?.warning ?? chip.warning ?? '';
+      let status;
+      let reason = typeof backendWarning === 'string' ? backendWarning.trim() : '';
 
-      if (responding === false || (Number.isFinite(freq) && freq === 0 && !Number.isFinite(validTotal))) {
+      if (backendStatus === 'ok' || backendStatus === 'warning' || backendStatus === 'offline') {
+        status = backendStatus;
+        if (status === 'offline' && !reason) reason = t('chipStatusNoData');
+      } else if (responding === false || (freq === 0 && validTotal === null)) {
         status = 'offline';
         reason = reason || t('chipStatusNoData');
-      } else if (status === 'ok') {
-        if (Number.isFinite(temp) && temp >= 80) {
-          status = 'warning';
-          reason = t('chipWarnTempHigh');
-        } else if (Number.isFinite(hwErrors) && hwErrors >= 10) {
-          status = 'warning';
-          reason = t('chipWarnHwErrors');
-        } else if (medianHour >= 10 && Number.isFinite(validHour) && validHour < medianHour * 0.7) {
-          status = 'warning';
-          reason = t('chipWarnOutputLow');
-        } else if (medianHour < 10 && medianTotal >= 10 && Number.isFinite(validTotal) && validTotal < medianTotal * 0.7) {
-          status = 'warning';
-          reason = t('chipWarnOutputLow');
-        } else if (Number.isFinite(hwErrors) && hwErrors > 0) {
-          status = 'warning';
-          reason = t('chipWarnHwErrors');
-        }
+      } else if (temp !== null && temp >= 80) {
+        status = 'warning';
+        reason = reason || t('chipWarnTempHigh');
+      } else if (hwErrors !== null && hwErrors >= 30 && validTotal !== null
+          && (validTotal + hwErrors) > 0 && (hwErrors / (validTotal + hwErrors)) > 0.35) {
+        status = 'warning';
+        reason = reason || t('chipWarnHwErrors');
+      } else {
+        status = 'ok';
       }
 
-      const info = { key, board, chip, status, reason, freq, temp, validTotal, validHour, hwErrors };
+      const info = {
+        key, board, chip, chipNum, hwAddr, displayTitle,
+        status, reason, freq, temp, localTemp, validTotal, validHour, hwErrors
+      };
       byKey.set(key, info);
       if (status === 'warning') {
         anomalies.push({
           id: `chip-${key}`,
           severity: 'warning',
-          title: `${board.label} / ${chip.label}`,
+          title: displayTitle,
           message: reason || t('chipStatusAttention'),
           href: '/overview/hashboards',
           goto: 'boards'
         });
       }
-    }
+    });
   }
 
   latestChipAnomalies = anomalies;
@@ -116,6 +111,14 @@ function analyzeChips(boards) {
 
 function getChipAnomalyAlerts() {
   return latestChipAnomalies;
+}
+
+function boardAggregateStatus(board, chipMap) {
+  const chips = board.chips || [];
+  const infos = chips.map(chip => chipMap.get(`${board.id}:${chip.id}`));
+  const hasWarn = infos.some(i => i?.status === 'warning');
+  const allOffline = chips.length === 0 || infos.every(i => i?.status === 'offline');
+  return allOffline ? 'offline' : hasWarn ? 'warning' : 'ok';
 }
 
 function renderOverviewBoards() {
@@ -144,68 +147,151 @@ function renderSummaryBoardCounts(boards, chips) {
   renderOverviewBoards();
 }
 
-function renderBoardCards(cards, schema, boards) {
+function renderBoardCards(cards, schema, boards, chipMap) {
   if (!cards) return;
   cards.replaceChildren();
+  const rateField = schema?.fields?.find(f => f.id === 'hashrate');
+  const tempField = schema?.fields?.find(f => f.id === 'temperature');
+  const resolvedMap = chipMap || analyzeChips(boards);
+
   for (const board of boards) {
-    const card = element('article', 'board-card');
+    const status = boardAggregateStatus(board, resolvedMap);
+    const card = element('article', `board-card overview-board-card status-${status}`);
     card.dataset.board = board.id;
+
     const header = element('header');
     const title = element('div', 'board-name');
     title.append(icon('chip'), element('span', '', board.label));
-    const badges = element('div', 'board-card-tags');
-    const hwErr = Number(board.values?.hw_errors ?? 0);
-    if (Number.isFinite(hwErr) && hwErr > 0) {
-      badges.append(element('span', 'tag tag-warning tabular-nums', `HW ${displayValue(hwErr)}`));
-    }
-    badges.append(element('span', 'tag tabular-nums', t('chipCount', { count: displayValue(board.chips.length) })));
-    header.append(title, badges);
+    const statusTag = element(
+      'span',
+      `tag ${status === 'ok' ? 'tag-good' : status === 'warning' ? 'tag-warning' : ''}`.trim(),
+      t(status === 'ok' ? 'chipStatusRunning' : status === 'warning' ? 'chipStatusAttention' : 'chipStatusNoData')
+    );
+    header.append(title, statusTag);
     card.append(header);
 
-    for (const field of schema.fields) {
-      const row = element('div', 'board-quick-chip');
-      const value = fieldValue(board.values, field.id);
-      let shown = displayValue(value);
-      let unit = value === null ? '' : (field.unit || '');
-      if (field.id === 'hashrate' && value !== null) {
-        const formatted = formatBoardHashrate(value, unit);
-        shown = formatted.text;
-        unit = formatted.unit;
-      }
-      const valNode = element('strong', field.id === 'hw_errors' && Number(value) > 0 ? 'tabular-nums hw-err-text' : 'tabular-nums', shown);
-      row.append(element('span', '', field.label), valNode, element('span', 'board-quick-unit', unit));
-      card.append(row);
+    const body = element('div', 'overview-board-body');
+    const tempVal = fieldValue(board.values, 'temperature');
+    const tempText = formatTempValue(tempVal);
+    const tempBox = element('div', 'overview-board-temp tabular-nums');
+    tempBox.append(element('strong', '', tempText ?? '—'));
+    if (tempText !== null) {
+      tempBox.append(element('small', '', tempField?.unit || '°C'));
     }
+
+    const meta = element('div', 'overview-board-meta tabular-nums');
+    meta.append(element('span', 'overview-board-chips', t('chipCount', { count: displayValue(board.chips.length) })));
+    const rateVal = fieldValue(board.values, 'hashrate');
+    if (rateVal !== null && Number.isFinite(Number(rateVal))) {
+      const formatted = formatBoardHashrate(rateVal, rateField?.unit || 'Sol/s');
+      meta.append(element('span', 'overview-board-rate', `${formatted.text} ${formatted.unit}`.trim()));
+    }
+
+    body.append(tempBox, meta);
+    card.append(body);
     cards.append(card);
   }
 }
 
-function renderChipInspector(info) {
-  const strip = $('chip-inspector-strip');
-  if (!strip) return;
-  if (!info) {
-    strip.hidden = true;
+function positionChipPopover(popover, pill) {
+  const panel = $('boards-schematic-panel');
+  if (!popover?.style || !pill || !panel) return;
+  if (typeof pill.getBoundingClientRect !== 'function' || typeof panel.getBoundingClientRect !== 'function') return;
+  const isMobile = typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
+  if (isMobile) {
+    popover.style.top = '';
+    popover.style.left = '';
     return;
   }
-  strip.hidden = false;
-  text('chip-inspector-title', `${info.board.label} / ${info.chip.label}`);
-  const statusEl = $('chip-inspector-status');
+  const pRect = pill.getBoundingClientRect();
+  const cRect = panel.getBoundingClientRect();
+  if (typeof pRect?.left !== 'number' || typeof cRect?.left !== 'number') return;
+  const popWidth = Math.min(284, Math.max(220, (cRect.width || 900) - 16));
+  const pillCenter = (pRect.left - cRect.left) + ((pRect.width || 72) / 2);
+  const maxLeft = Math.max(0, (cRect.width || 900) - popWidth);
+  const left = Math.max(0, Math.min(maxLeft, pillCenter - (popWidth / 2)));
+  const top = (pRect.bottom - cRect.top) + 10;
+  popover.style.top = `${Math.round(top)}px`;
+  popover.style.left = `${Math.round(left)}px`;
+  if (typeof popover.style.setProperty === 'function') {
+    const arrowX = Math.max(18, Math.min(popWidth - 18, pillCenter - left));
+    popover.style.setProperty('--popover-arrow-x', `${Math.round(arrowX)}px`);
+  }
+}
+
+function hideChipPopover(force = false) {
+  if (chipPopoverHideTimer) {
+    window.clearTimeout(chipPopoverHideTimer);
+    chipPopoverHideTimer = null;
+  }
+  if (!force && pinnedChipKey) return;
+  if (force) pinnedChipKey = null;
+  hoveredChipKey = null;
+  const popover = $('chip-popover');
+  if (popover) popover.hidden = true;
+  const grid = $('hashboard-schematic-grid');
+  if (grid) {
+    for (const el of grid.querySelectorAll('.chip-pill.is-selected')) el.classList.remove('is-selected');
+  }
+}
+
+function scheduleHideChipPopover() {
+  if (pinnedChipKey) return;
+  if (chipPopoverHideTimer) window.clearTimeout(chipPopoverHideTimer);
+  chipPopoverHideTimer = window.setTimeout(() => {
+    chipPopoverHideTimer = null;
+    if (!pinnedChipKey) hideChipPopover(false);
+  }, 120);
+}
+
+function showChipPopover(info, pill) {
+  const popover = $('chip-popover');
+  if (!popover || !info) return;
+  if (chipPopoverHideTimer) {
+    window.clearTimeout(chipPopoverHideTimer);
+    chipPopoverHideTimer = null;
+  }
+  text('chip-popover-title', info.displayTitle);
+  const addrEl = $('chip-popover-addr');
+  if (addrEl) {
+    const showAddr = info.hwAddr !== null && info.hwAddr !== String(info.chipNum);
+    addrEl.hidden = !showAddr;
+    if (showAddr) addrEl.textContent = `#${info.hwAddr}`;
+  }
+  const dot = $('chip-popover-dot');
+  if (dot) dot.className = `chip-dot dot-${info.status}`;
+  const statusBase = t(info.status === 'warning'
+    ? 'chipStatusAttention' : info.status === 'offline' ? 'chipStatusNoData' : 'chipStatusRunning');
+  const statusLine = info.status !== 'ok' && info.reason && info.reason !== statusBase
+    ? `${statusBase} · ${info.reason}` : statusBase;
+  const statusEl = $('chip-popover-status');
   if (statusEl) {
-    statusEl.textContent = info.status === 'warning'
-      ? t('chipStatusAttention') : info.status === 'offline' ? t('chipStatusNoData') : t('chipStatusRunning');
-    statusEl.className = `tag ${info.status === 'warning' ? 'tag-warning' : info.status === 'ok' ? 'tag-good' : ''}`.trim();
+    statusEl.textContent = statusLine;
+    statusEl.className = `chip-popover-status status-${info.status}`;
   }
-  text('chip-inspector-freq', Number.isFinite(info.freq) ? `${displayValue(info.freq)} MHz` : '—');
-  text('chip-inspector-temp', Number.isFinite(info.temp) ? `${displayValue(Number(info.temp).toFixed(1))} °C` : '—');
-  text('chip-inspector-valid', Number.isFinite(info.validTotal)
-    ? `${displayValue(info.validTotal)}${Number.isFinite(info.validHour) ? ` (${displayValue(info.validHour)}/h)` : ''}`
-    : '—');
-  text('chip-inspector-hw', Number.isFinite(info.hwErrors) ? displayValue(info.hwErrors) : '—');
-  const warnBox = $('chip-inspector-warning');
-  if (warnBox) {
-    warnBox.hidden = !info.reason || info.status === 'ok';
-    if (info.reason) warnBox.textContent = info.reason;
+
+  const tempFmt = formatTempValue(info.temp);
+  text('chip-popover-temp', tempFmt !== null ? `${tempFmt} °C` : '—');
+  const localRow = $('chip-popover-local-row');
+  const localFmt = formatTempValue(info.localTemp);
+  if (localRow) localRow.hidden = localFmt === null;
+  if (localFmt !== null) text('chip-popover-local', `${localFmt} °C`);
+  text('chip-popover-freq', info.freq !== null ? `${displayValue(info.freq)} MHz` : '—');
+  text('chip-popover-valid', info.validTotal !== null ? displayValue(info.validTotal) : '—');
+  text('chip-popover-hour', info.validHour !== null ? displayValue(info.validHour) : '—');
+  const hwEl = $('chip-popover-hw');
+  if (hwEl) {
+    hwEl.textContent = info.hwErrors !== null ? displayValue(info.hwErrors) : '—';
+    hwEl.classList.toggle('hw-err-text', info.status === 'warning' && info.hwErrors > 0);
   }
+
+  const grid = $('hashboard-schematic-grid');
+  if (grid) {
+    for (const el of grid.querySelectorAll('.chip-pill.is-selected')) el.classList.remove('is-selected');
+  }
+  if (pill) pill.classList.add('is-selected');
+  popover.hidden = false;
+  positionChipPopover(popover, pill);
 }
 
 function renderBoardSchematic(boards, chipMap) {
@@ -213,13 +299,13 @@ function renderBoardSchematic(boards, chipMap) {
   if (!grid) return;
   grid.replaceChildren();
 
-  let selectedInfo = null;
+  const activeKey = pinnedChipKey || hoveredChipKey;
+  let activeInfo = null;
+  let activePill = null;
+
   for (const board of boards) {
     const chips = board.chips || [];
-    const boardInfos = chips.map(chip => chipMap.get(`${board.id}:${chip.id}`));
-    const hasWarn = boardInfos.some(i => i?.status === 'warning');
-    const allOffline = chips.length === 0 || boardInfos.every(i => i?.status === 'offline');
-    const boardStatus = allOffline ? 'offline' : hasWarn ? 'warning' : 'ok';
+    const boardStatus = boardAggregateStatus(board, chipMap);
 
     const card = element('article', `panel schematic-board-card status-${boardStatus}`);
     card.dataset.board = board.id;
@@ -234,12 +320,12 @@ function renderBoardSchematic(boards, chipMap) {
     );
     head.append(titleWrap, statusBadge);
 
-    const tempVal = board.values?.temperature;
+    const tempFmt = formatTempValue(board.values?.temperature);
     const rateVal = board.values?.hashrate;
-    const rateFmt = rateVal != null ? formatBoardHashrate(rateVal, 'Sol/s') : null;
+    const rateFmt = rateVal != null && Number.isFinite(Number(rateVal)) ? formatBoardHashrate(rateVal, 'Sol/s') : null;
     const metaParts = [t('chipCount', { count: displayValue(chips.length) })];
-    if (tempVal != null && Number.isFinite(Number(tempVal))) {
-      metaParts.push(`${t('boardMaxTempPrefix')} ${displayValue(Number(tempVal).toFixed(1))} °C`);
+    if (tempFmt !== null) {
+      metaParts.push(`${t('boardMaxTempPrefix')} ${tempFmt} °C`);
     }
     if (rateFmt) {
       metaParts.push(`${rateFmt.text} ${rateFmt.unit}`);
@@ -250,24 +336,46 @@ function renderBoardSchematic(boards, chipMap) {
     chips.forEach((chip, idx) => {
       const info = chipMap.get(`${board.id}:${chip.id}`);
       const pillStatus = info?.status || 'ok';
-      const labelNum = chip.label?.match(/\d+/)?.[0] || String(idx + 1);
+      const labelNum = String(info?.chipNum ?? (idx + 1));
       const pill = element('button', `chip-pill chip-pill-${pillStatus}`);
       pill.type = 'button';
       pill.dataset.chipKey = `${board.id}:${chip.id}`;
-      if (inspectedChipKey === pill.dataset.chipKey) {
+      pill.setAttribute('aria-label', info?.displayTitle || `${board.label} · ${labelNum}`);
+      if (activeKey === pill.dataset.chipKey) {
         pill.classList.add('is-selected');
-        selectedInfo = info;
+        activeInfo = info;
+        activePill = pill;
       }
       pill.append(element('i', 'chip-dot'), element('span', 'tabular-nums', labelNum));
-      const inspect = () => {
-        inspectedChipKey = info.key;
-        for (const el of grid.querySelectorAll('.chip-pill.is-selected')) el.classList.remove('is-selected');
-        pill.classList.add('is-selected');
-        renderChipInspector(info);
-      };
-      pill.addEventListener('mouseenter', inspect);
-      pill.addEventListener('focus', inspect);
-      pill.addEventListener('click', inspect);
+
+      pill.addEventListener('mouseenter', () => {
+        if (!pinnedChipKey) {
+          hoveredChipKey = info.key;
+          showChipPopover(info, pill);
+        }
+      });
+      pill.addEventListener('mouseleave', () => {
+        scheduleHideChipPopover();
+      });
+      pill.addEventListener('focus', () => {
+        if (!pinnedChipKey) {
+          hoveredChipKey = info.key;
+          showChipPopover(info, pill);
+        }
+      });
+      pill.addEventListener('blur', () => {
+        scheduleHideChipPopover();
+      });
+      pill.addEventListener('click', event => {
+        event.stopPropagation();
+        if (pinnedChipKey === info.key) {
+          hideChipPopover(true);
+        } else {
+          pinnedChipKey = info.key;
+          hoveredChipKey = info.key;
+          showChipPopover(info, pill);
+        }
+      });
       pills.append(pill);
     });
 
@@ -275,11 +383,11 @@ function renderBoardSchematic(boards, chipMap) {
     grid.append(card);
   }
 
-  if (!selectedInfo && boards.length && boards[0].chips?.length) {
-    const firstWarn = [...chipMap.values()].find(i => i.status === 'warning');
-    selectedInfo = firstWarn || chipMap.get(`${boards[0].id}:${boards[0].chips[0].id}`);
+  if (activeInfo && activePill) {
+    showChipPopover(activeInfo, activePill);
+  } else if (!activeInfo) {
+    hideChipPopover(true);
   }
-  renderChipInspector(selectedInfo);
 }
 
 function renderBoardFansAndCooling() {
@@ -339,22 +447,39 @@ function renderBoardFansAndCooling() {
 function renderBoardTable(chipMap) {
   const selected = boardFilter.value;
   const boards = boardModel.boards.filter(board => !selected || board.id === selected);
-  const chips = boards.flatMap(board => board.chips.map(chip => ({ board, chip })));
-  const fields = boardModel.schema.chipFields;
+  const chips = boards.flatMap(board => board.chips.map((chip, idx) => ({ board, chip, idx })));
   const resolvedMap = chipMap || analyzeChips(boardModel.boards);
   const last = Math.max(0, Math.ceil(chips.length / boardPageSize) - 1);
   boardPage = Math.min(boardPage, last);
   const start = boardPage * boardPageSize;
   const end = Math.min(start + boardPageSize, chips.length);
-  chipTable.replaceChildren(...chips.slice(start, end).map(({ board, chip }) => {
+  chipTable.replaceChildren(...chips.slice(start, end).map(({ board, chip, idx }) => {
     const info = resolvedMap.get(`${board.id}:${chip.id}`);
     const row = element('tr');
     row.dataset.chip = chip.id;
-    const name = element('th', '', `${board.label} / ${chip.label}`);
+    const chipLabel = info?.displayTitle || `${board.label} · ${t('chipNumberLabel', { index: String(idx + 1) })}`;
+    const name = element('th', '', chipLabel);
     name.scope = 'row';
     row.append(name);
 
-    const statusCell = element('td');
+    const tempFmt = formatTempValue(info?.temp);
+    const localFmt = formatTempValue(info?.localTemp);
+    const freqText = info?.freq != null ? `${displayValue(info.freq)} MHz` : '—';
+    const validText = info?.validTotal != null ? displayValue(info.validTotal) : '—';
+    const hourText = info?.validHour != null ? displayValue(info.validHour) : '—';
+    const hwText = info?.hwErrors != null ? displayValue(info.hwErrors) : '—';
+    const isHwWarn = info?.status === 'warning' && info?.hwErrors > 0;
+
+    row.append(
+      element('td', 'num-cell', tempFmt !== null ? `${tempFmt} °C` : '—'),
+      element('td', 'num-cell', localFmt !== null ? `${localFmt} °C` : '—'),
+      element('td', 'num-cell', freqText),
+      element('td', 'num-cell', validText),
+      element('td', 'num-cell', hourText),
+      element('td', isHwWarn ? 'num-cell hw-err-cell' : 'num-cell', hwText)
+    );
+
+    const statusCell = element('td', 'status-cell');
     const st = info?.status || 'ok';
     const badge = element(
       'span',
@@ -367,18 +492,9 @@ function renderBoardTable(chipMap) {
       statusCell.append(element('span', 'chip-table-warn', info.reason));
     }
     row.append(statusCell);
-
-    for (const field of fields) {
-      const value = fieldValue(chip.values, field.id);
-      const display = displayValue(value);
-      const numeric = isNumericChipField(field) || typeof value === 'number';
-      const isHwWarn = field.id === 'hw_errors' && Number(value) > 0;
-      const cls = [numeric ? 'num-cell' : '', isHwWarn ? 'hw-err-cell' : ''].filter(Boolean).join(' ');
-      row.append(element('td', cls, value !== null && field.unit ? `${display} ${field.unit}` : display));
-    }
     return row;
   }));
-  if (!chips.length) tableMessage(chipTable, fields.length + 2, t('noChipData'));
+  if (!chips.length) tableMessage(chipTable, 8, t('noChipData'));
 
   $('board-pagination').hidden = last === 0;
   $('board-page-previous').disabled = boardPage === 0;
@@ -397,6 +513,7 @@ function setBoardViewMode(mode) {
   const tablePanel = $('boards-table-panel');
   if (schemPanel) schemPanel.hidden = boardViewMode !== 'schematic';
   if (tablePanel) tablePanel.hidden = boardViewMode !== 'table';
+  if (boardViewMode !== 'schematic') hideChipPopover(true);
   const schemBtn = $('boards-view-schematic');
   const tableBtn = $('boards-view-table');
   if (schemBtn) {
@@ -423,18 +540,24 @@ function renderHashboards(data, unavailable = false) {
   text('board-empty-note', boardEmptyMessage());
   $('board-empty-note').hidden = hasBoards || unavailable;
   $('board-details').hidden = !hasBoards;
-  renderBoardCards($('board-cards'), data.schema, boards);
-  renderBoardCards($('hashboard-cards'), data.schema, boards);
+
+  const chipMap = hasBoards ? analyzeChips(boards) : new Map();
+  renderBoardCards($('board-cards'), data.schema, boards, chipMap);
+  const hashboardCards = $('hashboard-cards');
+  if (hashboardCards) {
+    hashboardCards.hidden = true;
+    hashboardCards.replaceChildren();
+  }
 
   if (!hasBoards) {
     boardTopologyKey = undefined;
     latestChipAnomalies = [];
+    hideChipPopover(true);
     chipTable.replaceChildren();
     if (typeof renderHeaderAlerts === 'function') renderHeaderAlerts();
     return;
   }
 
-  const chipMap = analyzeChips(boards);
   renderBoardSchematic(boards, chipMap);
   renderBoardFansAndCooling();
   setBoardViewMode(boardViewMode);
@@ -442,7 +565,7 @@ function renderHashboards(data, unavailable = false) {
 
   text('board-device-name', adapter);
   text('board-device-count', t('boardCount', { count }));
-  const key = JSON.stringify([data.adapter.id, data.schema.chipFields, boards.map(board => [board.id, board.label])]);
+  const key = JSON.stringify([data.adapter.id, boards.map(board => [board.id, board.label])]);
   if (key !== boardTopologyKey) {
     boardTopologyKey = key;
     const selected = boardFilter.value;
@@ -450,12 +573,17 @@ function renderHashboards(data, unavailable = false) {
     boardFilter.value = boards.some(board => board.id === selected) ? selected : '';
     boardPage = 0;
     const headings = [
-      { label: t('boardChip'), numeric: false },
-      { label: t('scannerColStatus'), numeric: false },
-      ...data.schema.chipFields.map(field => ({ label: field.label, numeric: isNumericChipField(field) }))
+      { label: t('boardChip'), cls: '' },
+      { label: t('boardsColChipTemp'), cls: 'num-cell' },
+      { label: t('boardsColLocalTemp'), cls: 'num-cell' },
+      { label: t('profileFrequency'), cls: 'num-cell' },
+      { label: t('boardsColSolutions'), cls: 'num-cell' },
+      { label: t('boardsColPerHour'), cls: 'num-cell' },
+      { label: t('scannerColHwErrors'), cls: 'num-cell' },
+      { label: t('scannerColStatus'), cls: 'status-col' }
     ];
-    $('chip-table-heading').replaceChildren(...headings.map(({ label, numeric }) => {
-      const cell = element('th', numeric ? 'num-cell' : '', label);
+    $('chip-table-heading').replaceChildren(...headings.map(({ label, cls }) => {
+      const cell = element('th', cls, label);
       cell.scope = 'col';
       return cell;
     }));
@@ -481,3 +609,28 @@ if ($('boards-view-schematic')) {
 if ($('boards-view-table')) {
   $('boards-view-table').addEventListener('click', () => setBoardViewMode('table'));
 }
+const chipPopoverEl = $('chip-popover');
+if (chipPopoverEl) {
+  chipPopoverEl.addEventListener('mouseenter', () => {
+    if (chipPopoverHideTimer) {
+      window.clearTimeout(chipPopoverHideTimer);
+      chipPopoverHideTimer = null;
+    }
+  });
+  chipPopoverEl.addEventListener('mouseleave', () => {
+    scheduleHideChipPopover();
+  });
+}
+document.addEventListener('click', event => {
+  if (!pinnedChipKey) return;
+  const pop = $('chip-popover');
+  const target = event.target;
+  if (pop && !pop.contains(target) && !target?.closest?.('.chip-pill')) {
+    hideChipPopover(true);
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && (pinnedChipKey || hoveredChipKey)) {
+    hideChipPopover(true);
+  }
+});

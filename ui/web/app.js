@@ -31,7 +31,7 @@ const overviewMetrics = new Map([
 const unitlessOverviewMetrics = new Set(['accepted-shares', 'rejected-shares', 'controller-load-average']);
 const overviewCountMetrics = new Set(['hashboard-count', 'chip-count']);
 const deviceTextMetrics = new Set(['device-model', 'firmware-version', 'controller-hostname', 'controller-kernel']);
-const extraOverviewMetrics = new Set(['frequency', 'pll-frequency', 'chip-frequency', 'pool-difficulty', 'pool-latency']);
+const extraOverviewMetrics = new Set(['frequency', 'pll-frequency', 'chip-frequency', 'pool-difficulty', 'pool-latency', 'pool-latency-ms']);
 const serviceErrorKeys = new Map([
   ['invalid_scenario', 'errorInvalidScenario'],
   ['source_unavailable', 'errorUnavailable'],
@@ -175,7 +175,12 @@ function renderDeviceViews() {
     ['cpuUsage', metricValue('controller-cpu-usage')], ['loadAveragePeriods', metricValue('controller-load-average')],
     ['memory', metricValue('controller-memory-usage')]
   ]);
-  const model = metricValue('device-model');
+  const metricModel = metricValue('device-model');
+  const authModel = typeof authStatus !== 'undefined' && typeof authStatus?.device_model === 'string' && authStatus.device_model.trim()
+    ? authStatus.device_model.trim() : '';
+  const model = (metricModel && !/\bfamily\b/i.test(metricModel)) ? metricModel
+    : (authModel && !/\bfamily\b/i.test(authModel)) ? authModel
+    : (metricModel || authModel || undefined);
   const adapter = boardModel?.adapter?.name;
   const device = renderReadingPairs('device-selection-details', [['deviceModel', model], ['boardAdapter', adapter]]);
   $('device-selection-panel').hidden = !device;
@@ -189,8 +194,11 @@ function renderDeviceViews() {
   text('header-board-adapter', adapter || '—');
   text('header-board-count', boards == null ? '—' : displayValue(boards));
   if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
+  const fwVersion = metricValue('firmware-version') || boardSupport?.installed?.revision || '';
   const fwEl = $('una-overview-firmware-version');
-  if (fwEl) fwEl.textContent = metricValue('firmware-version') || boardSupport?.installed?.revision || '—';
+  if (fwEl) fwEl.textContent = fwVersion || '—';
+  const sideFwEl = $('sidebar-firmware-version');
+  if (sideFwEl) sideFwEl.textContent = fwVersion ? ` · ${fwVersion}` : '';
 }
 
 let boardSupport;
@@ -323,6 +331,10 @@ function renderBoardSupport() {
       ? t('unaUpdateAvailableSummary', { version: update.revision })
       : (boardSupport?.installed?.revision ? `${t('installedVersion')} ${boardSupport.installed.revision}` : t('unaUpdateUpToDate'));
   }
+  const sideFwEl = $('sidebar-firmware-version');
+  if (sideFwEl && !sideFwEl.textContent && boardSupport?.installed?.revision) {
+    sideFwEl.textContent = ` · ${boardSupport.installed.revision}`;
+  }
   renderComponentPresence();
 }
 
@@ -452,14 +464,21 @@ function renderSummary({ widgets: contributions, observedAt }, unavailable = fal
   // Consume pool difficulty & latency + shares into Pool cards so they do not spill into stray boxes.
   const diffMetric = readings.get('pool-difficulty');
   if (diffMetric) used.add(diffMetric);
-  const latMetric = readings.get('pool-latency');
-  if (latMetric) used.add(latMetric);
+  const latMsMetric = readings.get('pool-latency-ms');
+  const latLegacyMetric = readings.get('pool-latency');
+  if (latMsMetric) used.add(latMsMetric);
+  if (latLegacyMetric) used.add(latLegacyMetric);
+  const latMetric = hasReading(latMsMetric) ? latMsMetric : latLegacyMetric;
   const accMetric = readings.get('accepted-shares');
   const rejMetric = readings.get('rejected-shares');
+  const latNum = hasReading(latMetric) ? Number(latMetric.value) : NaN;
+  const latDisplay = hasReading(latMetric)
+    ? [displayValue(Number.isFinite(latNum) ? Math.round(latNum) : latMetric.value), latMetric.unit || 'ms'].filter(Boolean).join(' ')
+    : null;
   lastPoolStats = {
     accepted: hasReading(accMetric) ? accMetric.value : null,
     rejected: hasReading(rejMetric) ? rejMetric.value : null,
-    latency: hasReading(latMetric) ? [displayValue(latMetric.value), latMetric.unit].filter(Boolean).join(' ') : null,
+    latency: latDisplay,
     difficulty: hasReading(diffMetric) ? displayValue(diffMetric.value) : null
   };
   const overviewDiff = $('overview-pool-diff');
@@ -491,6 +510,13 @@ function renderSummary({ widgets: contributions, observedAt }, unavailable = fal
   for (const id of deviceTextMetrics) {
     const value = unitlessText(readings.get(id), used);
     deviceReadings.set(id, value === undefined ? null : { id, value });
+  }
+  const modelMetrics = metrics.filter(metric =>
+    metric.id === 'device-model' && typeof metric.value === 'string' && metric.value.trim() && !metric.unit?.trim());
+  for (const metric of modelMetrics) used.add(metric);
+  const preferredModel = modelMetrics.find(metric => !/\bfamily\b/i.test(metric.value)) || modelMetrics[0];
+  if (preferredModel) {
+    deviceReadings.set('device-model', { id: 'device-model', value: preferredModel.value.trim() });
   }
   renderDeviceViews();
   renderSummarySources(contributions, unavailable);
@@ -534,10 +560,25 @@ function renderConnection() {
   main.dataset.state = status;
   view.section.setAttribute('aria-busy', String(status === 'loading'));
   const badge = $('device-status');
+  const opState = (typeof demoOperatingSnapshot !== 'undefined' && demoOperatingSnapshot?.state)
+    || (typeof lastTelemetryState !== 'undefined' ? lastTelemetryState : '');
+  let statusLabel = statusLabels[status];
+  let isWarning = status === 'empty';
+  if (status === 'ready') {
+    if (opState === 'mining') {
+      statusLabel = t('profileMining');
+    } else if (opState === 'cooling') {
+      statusLabel = t('profileCooling');
+      isWarning = true;
+    } else if (opState === 'stopped' || opState === 'finished' || opState === 'idle') {
+      statusLabel = t('statusStopped');
+      isWarning = true;
+    }
+  }
   badge.classList.toggle('offline', status === 'error');
-  badge.classList.toggle('warning', status === 'empty');
+  badge.classList.toggle('warning', isWarning);
   const statusText = badge.querySelector('span');
-  if (statusText.textContent !== statusLabels[status]) statusText.textContent = statusLabels[status];
+  if (statusText.textContent !== statusLabel) statusText.textContent = statusLabel;
 
   const boardError = name === 'summary' && views.hashboards.error;
   const message = feed.error || (boardError ? t('hashboardsError', { message: boardError }) : '');
@@ -855,6 +896,7 @@ function renderAuth() {
   if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
   if (typeof renderHeaderAlerts === 'function') renderHeaderAlerts();
   if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
+  renderDeviceViews();
 }
 
 function collectActiveAlerts() {

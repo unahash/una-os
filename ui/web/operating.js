@@ -56,6 +56,7 @@ function renderOperatingProfiles(widgets, used, unavailable) {
   if (authCard) authCard.hidden = !operatingAuthRequired;
   if (operatingAuthRequired) $('profiles-empty').hidden = true;
   renderOverviewQuickControls();
+  if (typeof renderConnection === 'function') renderConnection();
   return hasReadings || operatingAuthRequired;
 }
 
@@ -177,19 +178,37 @@ function renderDemoOperating() {
     $('profiles-empty').hidden = true;
   }
   renderOverviewQuickControls();
+  if (typeof renderConnection === 'function') renderConnection();
+}
+
+function closeStopChoices() {
+  const menu = $('stop-choices');
+  const btn = $('stop-options');
+  if (menu) menu.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
 function renderOverviewQuickControls() {
-  const headerToggle = $('header-mining-toggle');
   const action = demoAction();
-  if (headerToggle) {
-    headerToggle.hidden = !action;
-    headerToggle.disabled = demoSending || Boolean(demoApply);
-    if (action) {
-      headerToggle.textContent = t(action === 'start' ? 'profileStart' : 'profileStop');
-      headerToggle.className = action === 'start' ? 'primary-button header-mining-btn' : 'secondary-button header-mining-btn';
-    }
+  const busy = demoSending || Boolean(demoApply);
+  const controlsWrap = $('header-mining-controls');
+  const startBtn = $('header-start-btn');
+  const stopControls = $('header-stop-controls');
+  const stopBtn = $('stop-miner');
+  const stopOptions = $('stop-options');
+  const stopCooldown = $('stop-miner-cooldown');
+  if (controlsWrap) controlsWrap.hidden = !action;
+  if (startBtn) {
+    startBtn.hidden = action !== 'start';
+    startBtn.disabled = busy;
   }
+  if (stopControls) {
+    stopControls.hidden = action !== 'stop';
+  }
+  if (stopBtn) stopBtn.disabled = busy;
+  if (stopOptions) stopOptions.disabled = busy;
+  if (stopCooldown) stopCooldown.disabled = busy;
+  if (action !== 'stop' || busy) closeStopChoices();
   const strip = $('overview-quick-controls');
   if (!strip) return;
   const snapshot = demoOperatingSnapshot;
@@ -254,7 +273,11 @@ function renderOverviewQuickControls() {
 }
 
 async function operatingRequest(path, body) {
-  const options = { cache: 'no-store', signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json' } };
+  const options = {
+    cache: 'no-store',
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+    headers: { Accept: 'application/json' }
+  };
   if (body) {
     options.method = 'POST';
     options.headers['Content-Type'] = 'application/json';
@@ -325,7 +348,7 @@ async function loadOperating(authenticate = false) {
   }
 }
 
-async function sendOperating(profile, action) {
+async function sendOperating(profile, action, cooldownSecs) {
   const snapshot = demoOperatingSnapshot;
   if (!snapshot || !profile || demoSending || demoApply) return;
   if (action ? action !== demoAction() : !snapshot.canSelect || profile === snapshot.selected) return;
@@ -338,6 +361,9 @@ async function sendOperating(profile, action) {
     if (action) {
       body.action = action;
       body.id = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (action === 'stop' && Number.isInteger(cooldownSecs) && cooldownSecs > 0) {
+        body.cooldown_secs = cooldownSecs;
+      }
       await operatingRequest('/apply', body);
       demoApply = { action, profile, deadline: Date.now() + 30000 };
       text('op-profile-message', t('profileAwaitingDevice'));
@@ -376,11 +402,51 @@ function bindOperating() {
       if (action && demoOperatingSnapshot?.selected) void sendOperating(demoOperatingSnapshot.selected, action);
     });
   }
-  const headerToggle = $('header-mining-toggle');
-  if (headerToggle) {
-    headerToggle.addEventListener('click', () => {
-      const action = demoAction();
-      if (action && demoOperatingSnapshot?.selected) void sendOperating(demoOperatingSnapshot.selected, action);
+  const startBtn = $('header-start-btn');
+  if (startBtn) {
+    startBtn.addEventListener('click', () => {
+      if (demoAction() === 'start' && demoOperatingSnapshot?.selected) {
+        void sendOperating(demoOperatingSnapshot.selected, 'start');
+      }
+    });
+  }
+  const stopBtn = $('stop-miner');
+  if (stopBtn) {
+    stopBtn.addEventListener('click', () => {
+      closeStopChoices();
+      if (demoAction() === 'stop' && demoOperatingSnapshot?.selected) {
+        void sendOperating(demoOperatingSnapshot.selected, 'stop');
+      }
+    });
+  }
+  const stopOptions = $('stop-options');
+  const stopChoices = $('stop-choices');
+  if (stopOptions && stopChoices) {
+    stopOptions.addEventListener('click', event => {
+      event.stopPropagation();
+      const open = stopChoices.hidden;
+      stopChoices.hidden = !open;
+      stopOptions.setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('click', event => {
+      if (!stopChoices.hidden && !stopChoices.contains(event.target) && !stopOptions.contains(event.target)) {
+        closeStopChoices();
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !stopChoices.hidden) {
+        closeStopChoices();
+        stopOptions.focus({ preventScroll: true });
+      }
+    });
+  }
+  const stopCooldownBtn = $('stop-miner-cooldown');
+  if (stopCooldownBtn) {
+    stopCooldownBtn.addEventListener('click', () => {
+      closeStopChoices();
+      if (demoAction() === 'stop' && demoOperatingSnapshot?.selected) {
+        void sendOperating(demoOperatingSnapshot.selected, 'stop', 300);
+      }
     });
   }
   const overviewToggle = $('overview-mining-toggle');
@@ -407,10 +473,10 @@ function readPoolRoute(readings, prefix, used) {
   return { method: read('method'), endpoint: read('endpoint'), worker: read('worker') };
 }
 
-function renderPoolRoute(id, { method, endpoint, worker }, status) {
+function renderPoolRoute(id, { method, endpoint, worker }, status, latency) {
   const target = $(id);
   target.replaceChildren();
-  const title = [status, method].filter(Boolean).join(' · ');
+  const title = [status, method, latency].filter(Boolean).join(' · ');
   if (title) target.append(element('p', 'connection-title', title));
   if (endpoint) target.append(element('p', 'connection-detail', endpoint));
   if (worker) target.append(element('p', 'connection-detail', t('poolWorker', { worker })));
@@ -427,7 +493,8 @@ function renderPools(widgets, used, unavailable) {
   const current = readPoolRoute(readings, 'pool-current', used);
   const next = readPoolRoute(readings, 'pool-next', used);
   lastTelemetryPool = current.endpoint || next.endpoint || '';
-  const liveVisible = renderPoolRoute('overview-pool-live', current, status);
+  const stats = typeof lastPoolStats !== 'undefined' ? lastPoolStats : {};
+  const liveVisible = renderPoolRoute('overview-pool-live', current, status, stats.latency);
   const nextVisible = renderPoolRoute('overview-pool-next', next);
   const available = liveVisible || nextVisible;
   $('overview-pool').hidden = !available;
@@ -443,7 +510,6 @@ function renderPools(widgets, used, unavailable) {
 
   const tbody = $('pools-table');
   tbody.replaceChildren();
-  const stats = typeof lastPoolStats !== 'undefined' ? lastPoolStats : {};
   const configuredPools = Array.isArray(poolConfigSnapshot?.pools) ? poolConfigSnapshot.pools : [];
   if (liveVisible || nextVisible) {
     const rows = [

@@ -247,6 +247,13 @@ impl Upstream {
             if let Some(alerts) = status.get("alerts").filter(|v| v.is_array()) {
                 map.insert("alerts".to_owned(), alerts.clone());
             }
+            if let Some(model) = status
+                .pointer("/device/model")
+                .and_then(Value::as_str)
+                .filter(|v| !v.trim().is_empty())
+            {
+                map.insert("device_model".to_owned(), json!(model.trim()));
+            }
         }
         Ok(payload)
     }

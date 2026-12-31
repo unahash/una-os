@@ -480,5 +480,19 @@
   "unaActionDetails": "বিস্তারিত",
   "unaUpdateAvailableSummary": "আপডেট উপলব্ধ: {version}",
   "unaUpdateUpToDate": "hub.unahash.com এর মাধ্যমে স্বাক্ষরিত OTA আপডেট",
-  "sshManageInUnaHint": "UNA → SSH-এ Dropbear SSH সার্ভিস এবং অনুমোদিত কী পরিচালনা করুন।"
+  "sshManageInUnaHint": "UNA → SSH-এ Dropbear SSH সার্ভিস এবং অনুমোদিত কী পরিচালনা করুন।",
+  "chipNumberLabel": "চিপ {index}",
+  "chipTempSingle": "চিপ তাপমাত্রা",
+  "boardsColChipTemp": "চিপ তাপ.",
+  "boardsColLocalTemp": "লোকাল সেন্সর",
+  "boardsColSolutions": "সলিউশন",
+  "boardsColPerHour": "প্রতি ঘণ্টায়",
+  "chipSolutionsSinceStart": "শুরু থেকে সলিউশন",
+  "chipSolutionsPerHour": "প্রতি ঘণ্টায় সলিউশন",
+  "profileStartShort": "শুরু",
+  "profileStopShort": "থামান",
+  "stopOptionsLabel": "থামানোর বিকল্প",
+  "stopWithCooldown5Min": "৫ মিনিট কুলডাউনসহ থামান",
+  "stopWithCooldownHint": "অবিলম্বে মাইনিং থামিয়ে বোর্ড ঠান্ডা করতে ৫ মিনিট ফ্যান চালু রাখে।",
+  "statusStopped": "বন্ধ"
 }
