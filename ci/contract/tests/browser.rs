@@ -1054,3 +1054,215 @@ fn stabilization_and_scanner_1mhz_ui_work_with_per_board_ladders_and_400_passthr
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn composable_profiles_freq_presets_power_events_and_cross_links_work() {
+    let ru_checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      async function contract() {
+        harnessMain.dataset.view = 'profiles';
+        let lastOperatingPost = null;
+        let lastStabPost = null;
+        let opRevision = 12;
+        let opState = {
+          revision: opRevision,
+          state: 'mining',
+          voltage_available: false,
+          can_edit: true,
+          scheduler_available: true,
+          clock_synced: true,
+          device_time_unix: 1798738000,
+          profile_ids: { '1': '0'.repeat(32) },
+          frequency_presets: [
+            {
+              id: 'freq-max-850',
+              name: 'Максимум 850',
+              frequency_mhz: 850,
+              board_mhz: [null, 840, null],
+              chip_mhz: [[null, null, null], [null, 835, null], [null, null, null]],
+              fan_percent: null,
+              voltage_mv: null
+            }
+          ],
+          stabilization_presets: [
+            {
+              id: 'stab-std',
+              name: 'Стандарт 80/85/90',
+              config: { enabled: true, recover_below_c: 80, throttle_from_c: 85, fast_throttle_from_c: 90 }
+            }
+          ],
+          pool_presets: [
+            { id: 'pool-kryptex', name: 'Kryptex Proxy', primary_url: 'wss://eu.unahash.com:443', active: true }
+          ],
+          settings: {
+            frequency_presets: [
+              {
+                id: 'freq-max-850',
+                name: 'Максимум 850',
+                frequency_mhz: 850,
+                board_mhz: [null, 840, null],
+                chip_mhz: [[null, null, null], [null, 835, null], [null, null, null]],
+                fan_percent: null,
+                voltage_mv: null
+              }
+            ],
+            stabilization_presets: [
+              {
+                id: 'stab-std',
+                name: 'Стандарт 80/85/90',
+                config: { enabled: true, recover_below_c: 80, throttle_from_c: 85, fast_throttle_from_c: 90 }
+              }
+            ],
+            templates: [
+              {
+                name: '1',
+                frequency_preset_id: 'freq-max-850',
+                pool_preset_id: 'pool-kryptex',
+                stabilization_preset_id: 'stab-std',
+                frequency_mhz: 850,
+                board_mhz: [null, 840, null],
+                chip_mhz: [[null, null, null], [null, 835, null], [null, null, null]],
+                fan_percent: null,
+                stabilization: { enabled: true, recover_below_c: 80, throttle_from_c: 85, fast_throttle_from_c: 90 }
+              }
+            ],
+            selected: '1',
+            boot_autostart: true,
+            schedule: { enabled: true, utc_offset_minutes: 180, rules: [{ enabled: true, kind: 'weekly', minute: 600, days: [true, true, true, true, true, true, true], action: 'stop' }] },
+            on_mining_stopped: { enabled: false, profile: '1' }
+          }
+        };
+
+        let stabState = {
+          available: true,
+          mining_active: true,
+          active_profile_name: '1',
+          selected_profile_name: '1',
+          emergency_chip_c: 100,
+          emergency_pcb_c: 80,
+          board_count: 3,
+          stabilization_presets: [
+            {
+              id: 'stab-std',
+              name: 'Стандарт 80/85/90',
+              config: { enabled: true, recover_below_c: 80, throttle_from_c: 85, fast_throttle_from_c: 90, step_down_mhz: 10, step_down_interval_secs: 15, fast_heat_stop_secs: 15, recover_hold_secs: 120, recover_step_mhz: 25, min_freq_mhz: 500, throttle_neighbors_on_sustained_heat: true, safe_frequencies_mhz: [], board_overrides: {} }
+            }
+          ],
+          profiles: [
+            {
+              name: '1',
+              frequency_mhz: 850,
+              board_mhz: [null, null, null],
+              stabilization_preset_id: 'stab-std',
+              stabilization: { enabled: true, recover_below_c: 80, throttle_from_c: 85, fast_throttle_from_c: 90, step_down_mhz: 10, step_down_interval_secs: 15, fast_heat_stop_secs: 15, recover_hold_secs: 120, recover_step_mhz: 25, min_freq_mhz: 500, throttle_neighbors_on_sustained_heat: true, safe_frequencies_mhz: [], board_overrides: {} }
+            }
+          ],
+          scanner_working_freqs: {},
+          status: { running: true, reductions: 0, restorations: 0, chips: [], events: [] }
+        };
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href.startsWith('/api/v1/operating/settings') && opts?.method === 'POST') {
+            lastOperatingPost = JSON.parse(opts.body);
+            opRevision += 1;
+            opState = {
+              ...opState,
+              revision: opRevision,
+              frequency_presets: lastOperatingPost.settings.frequency_presets ?? opState.frequency_presets,
+              settings: lastOperatingPost.settings
+            };
+            return { ok: true, status: 200, json: async () => opState };
+          }
+          if (href.startsWith('/api/v1/operating/settings')) {
+            return { ok: true, status: 200, json: async () => opState };
+          }
+          if (href.startsWith('/api/v1/pools')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                revision: 4,
+                pools: [],
+                active_preset_id: 'pool-kryptex',
+                presets: [{ id: 'pool-kryptex', name: 'Kryptex Proxy', pools: [{ url: 'wss://eu.unahash.com:443', worker: 'w1' }] }],
+                linked_profiles: { 'pool-kryptex': ['1'] }
+              })
+            };
+          }
+          if (href.startsWith('/api/v1/stabilization') && opts?.method === 'POST') {
+            lastStabPost = JSON.parse(opts.body);
+            if (lastStabPost.action === 'save_preset') {
+              stabState = {
+                ...stabState,
+                stabilization_presets: [...stabState.stabilization_presets.filter(p => p.id !== lastStabPost.preset.id), lastStabPost.preset]
+              };
+            }
+            return { ok: true, status: 200, json: async () => stabState };
+          }
+          if (href.startsWith('/api/v1/stabilization')) {
+            return { ok: true, status: 200, json: async () => stabState };
+          }
+          return { ok: true, status: 200, json: async () => ({ revision: opRevision, profiles: [], state: 'mining' }) };
+        };
+
+        // 1. Load Profiles + Pools & verify 3 entity chips + Pool linked_profiles badge + Schedule read-only summary
+        await loadPoolConfig(false);
+        await loadOperatingSettings(false);
+        const profileCard = get('op-profile-list').children[0];
+        const entityStrip = profileCard.children[1];
+        eq(entityStrip.children.length, 3, '3 entity link chips rendered on profile card');
+        eq(entityStrip.children[0].textContent.includes('Максимум 850'), true, 'freq preset chip rendered');
+        eq(entityStrip.children[1].textContent.includes('Kryptex Proxy'), true, 'pool preset chip rendered');
+        eq(entityStrip.children[2].textContent.includes('Стандарт 80/85/90'), true, 'stab preset chip rendered');
+        eq(get('schedule-boot-summary').textContent, t('stabOptionOn'), 'schedule shows read-only boot autostart');
+        const poolRow = get('pools-presets-list').children[0];
+        eq(poolRow.children[0].children[0].children.some(c => c.textContent.includes('1')), true, 'pool row renders linked_profiles badge');
+
+        // 2. Save Power & Stop Events directly in Profiles without clobbering schedule rules
+        powerEventsDraft.boot_autostart = false;
+        powerEventsDraft.stop_enabled = true;
+        powerEventsDraft.stop_profile = '1';
+        await savePowerEvents();
+        eq(lastOperatingPost.settings.boot_autostart, false, 'boot_autostart saved from Profiles');
+        eq(lastOperatingPost.settings.on_mining_stopped.enabled, true, 'on_mining_stopped saved from Profiles');
+        eq(lastOperatingPost.settings.schedule.rules.length, 1, 'schedule rules preserved');
+        eq(get('profiles-power-message').textContent, t('profilesPowerSaved'), 'power saved message shown');
+
+        // 3. Create a new Frequency Preset in dedicated manager
+        setProfilesPanel('freq-presets');
+        eq(get('profiles-tab-freq-presets').hidden, false, 'freq presets tab visible');
+        openFreqPresetEditor(null, false);
+        get('freq-preset-edit-name').value = 'Ночной 650';
+        get('freq-preset-edit-freq').value = '650';
+        get('freq-preset-fan-auto').checked = true;
+        await saveFreqPresetFromEditor();
+        eq(lastOperatingPost.settings.frequency_presets.length, 2, 'new frequency preset saved');
+
+        // 4. Composable Profile Editor creates a profile linked to presets
+        setProfilesPanel('list');
+        openProfileEditor(null, false);
+        get('profile-edit-name').value = 'Ночной';
+        get('profile-edit-freq-preset').value = 'freq-max-850';
+        get('profile-edit-pool-preset').value = 'pool-kryptex';
+        get('profile-edit-stab-preset').value = 'stab-std';
+        await saveProfileFromEditor();
+        const savedNight = lastOperatingPost.settings.templates.find(item => item.name === 'Ночной');
+        eq(savedNight.frequency_preset_id, 'freq-max-850', 'linked frequency_preset_id');
+        eq(savedNight.pool_preset_id, 'pool-kryptex', 'linked pool_preset_id');
+        eq(savedNight.stabilization_preset_id, 'stab-std', 'linked stabilization_preset_id');
+
+        // 5. Stabilization presets card renders & saves a new preset
+        harnessMain.dataset.view = 'stabilization';
+        await loadStabilization(false);
+        eq(get('stab-presets-list').children.length, 1, '1 stabilization preset pill rendered');
+        get('stab-new-preset-name').value = 'Летний 75/80/85';
+        await saveAsNewStabPreset();
+        eq(lastStabPost.action, 'save_preset', 'save_preset action sent');
+        eq(lastStabPost.preset.name, 'Летний 75/80/85', 'new stab preset name sent');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}

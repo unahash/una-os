@@ -4494,3 +4494,224 @@ input[type="radio"] {
     flex-basis: 100%;
   }
 }
+
+/* Composable Profiles Hub, Quick Start & FAQ, Entity Links, and Stabilization Presets */
+.profiles-faq-guide {
+  margin-bottom: 16px;
+}
+.profiles-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 22px;
+}
+.profiles-guide-heading {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.profiles-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.faq-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.faq-item > summary {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.faq-item > summary::-webkit-details-marker {
+  display: none;
+}
+.faq-item[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+.faq-item > p {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--subtle);
+}
+.profile-entity-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.profile-entity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+button.profile-entity-chip {
+  font-family: inherit;
+}
+.profile-entity-chip:hover {
+  border-color: var(--accent-ink);
+}
+.profile-entity-chip.is-linked {
+  border-color: color-mix(in srgb, var(--accent-ink) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-ink) 12%, var(--surface));
+}
+.profile-entity-chip.is-muted {
+  color: var(--subtle);
+}
+.profile-entity-section {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+}
+.profile-entity-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-entity-select-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.profile-entity-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.profile-entity-select-row select {
+  flex: 1 1 240px;
+}
+.profile-freq-preview-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.profile-entity-inline-actions,
+.profile-save-as-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.profile-save-as-preset-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.profile-save-as-preset-row input[type="text"] {
+  flex: 1 1 220px;
+  max-width: 300px;
+}
+.preset-linked-profiles {
+  text-decoration: none;
+  font-size: 11.5px;
+}
+.stab-presets-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.stab-presets-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.stab-preset-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  min-width: 190px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.stab-preset-pill:hover {
+  border-color: var(--accent-ink);
+}
+.stab-preset-pill.is-bound {
+  border-color: color-mix(in srgb, var(--accent-ink) 55%, var(--line));
+}
+.stab-preset-pill.is-editing {
+  border-color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-ink) 14%, var(--surface));
+}
+.stab-preset-pill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font-size: 13px;
+}
+.stab-preset-pill-meta {
+  font-size: 12px;
+}
+.stab-preset-mode-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 45%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-ink) 10%, var(--surface));
+}
+.stab-preset-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.stab-preset-mode-actions,
+.stab-preset-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.stab-preset-create-row input[type="text"] {
+  flex: 1 1 200px;
+  max-width: 280px;
+  margin: 0;
+}
+.stab-preset-create-row p {
+  margin: 0;
+  font-size: 12.5px;
+}
+@media (max-width: 900px) {
+  .profiles-guide-grid {
+    grid-template-columns: 1fr;
+  }
+}

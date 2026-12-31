@@ -37,6 +37,7 @@ const MAX_FAN_PERCENT: u64 = 100;
 const MIN_VOLTAGE_MV: u64 = 400;
 const MAX_VOLTAGE_MV: u64 = 1500;
 const MAX_TEMPLATES: usize = 32;
+const MAX_PRESETS: usize = 64;
 const MAX_TEMPLATE_NAME_LEN: usize = 64;
 
 pub struct OperatingProxy {
@@ -357,6 +358,78 @@ fn validate_optional_mhz(value: &Value) -> Result<(), AgentError> {
     Ok(())
 }
 
+fn validate_optional_preset_id(value: Option<&Value>) -> Result<(), AgentError> {
+    let Some(val) = value else {
+        return Ok(());
+    };
+    if val.is_null() {
+        return Ok(());
+    }
+    let id = val.as_str().ok_or(AgentError::Invalid)?;
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_TEMPLATE_NAME_LEN || trimmed != id {
+        return Err(AgentError::Invalid);
+    }
+    Ok(())
+}
+
+fn validate_frequency_fields(obj: &serde_json::Map<String, Value>) -> Result<(), AgentError> {
+    let freq = obj
+        .get("frequency_mhz")
+        .and_then(Value::as_u64)
+        .ok_or(AgentError::Invalid)?;
+    if !(MIN_FREQUENCY_MHZ..=MAX_FREQUENCY_MHZ).contains(&freq) {
+        return Err(AgentError::Invalid);
+    }
+    if let Some(board_mhz) = obj.get("board_mhz") {
+        let Some(arr) = board_mhz.as_array() else {
+            return Err(AgentError::Invalid);
+        };
+        if arr.len() != 3 {
+            return Err(AgentError::Invalid);
+        }
+        for item in arr {
+            validate_optional_mhz(item)?;
+        }
+    }
+    if let Some(chip_mhz) = obj.get("chip_mhz") {
+        let Some(boards) = chip_mhz.as_array() else {
+            return Err(AgentError::Invalid);
+        };
+        if boards.len() != 3 {
+            return Err(AgentError::Invalid);
+        }
+        for board in boards {
+            let Some(chips) = board.as_array() else {
+                return Err(AgentError::Invalid);
+            };
+            if chips.len() != 3 {
+                return Err(AgentError::Invalid);
+            }
+            for item in chips {
+                validate_optional_mhz(item)?;
+            }
+        }
+    }
+    if let Some(fan) = obj.get("fan_percent") {
+        if !fan.is_null() {
+            let pct = fan.as_u64().ok_or(AgentError::Invalid)?;
+            if !(MIN_FAN_PERCENT..=MAX_FAN_PERCENT).contains(&pct) {
+                return Err(AgentError::Invalid);
+            }
+        }
+    }
+    if let Some(voltage) = obj.get("voltage_mv") {
+        if !voltage.is_null() {
+            let mv = voltage.as_u64().ok_or(AgentError::Invalid)?;
+            if !(MIN_VOLTAGE_MV..=MAX_VOLTAGE_MV).contains(&mv) {
+                return Err(AgentError::Invalid);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_settings_update(payload: &Value) -> Result<(), AgentError> {
     let Some(root) = payload.as_object() else {
         return Err(AgentError::Invalid);
@@ -374,86 +447,107 @@ fn validate_settings_update(payload: &Value) -> Result<(), AgentError> {
     let Some(settings) = root["settings"].as_object() else {
         return Err(AgentError::Invalid);
     };
-    let Some(templates) = settings.get("templates").and_then(Value::as_array) else {
-        return Err(AgentError::Invalid);
-    };
-    if templates.is_empty() || templates.len() > MAX_TEMPLATES {
-        return Err(AgentError::Invalid);
-    }
     let mut names = BTreeSet::new();
-    for template in templates {
-        let Some(tpl) = template.as_object() else {
+    if let Some(raw_templates) = settings.get("templates") {
+        let Some(templates) = raw_templates.as_array() else {
             return Err(AgentError::Invalid);
         };
-        let Some(name) = tpl.get("name").and_then(Value::as_str) else {
+        if templates.is_empty() || templates.len() > MAX_TEMPLATES {
+            return Err(AgentError::Invalid);
+        }
+        for template in templates {
+            let Some(tpl) = template.as_object() else {
+                return Err(AgentError::Invalid);
+            };
+            let Some(name) = tpl.get("name").and_then(Value::as_str) else {
+                return Err(AgentError::Invalid);
+            };
+            let trimmed = name.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > MAX_TEMPLATE_NAME_LEN
+                || trimmed != name
+                || !names.insert(trimmed.to_owned())
+            {
+                return Err(AgentError::Invalid);
+            }
+            validate_frequency_fields(tpl)?;
+            validate_optional_preset_id(tpl.get("frequency_preset_id"))?;
+            validate_optional_preset_id(tpl.get("pool_preset_id"))?;
+            validate_optional_preset_id(tpl.get("stabilization_preset_id"))?;
+        }
+    }
+    if let Some(raw_freq_presets) = settings.get("frequency_presets") {
+        let Some(presets) = raw_freq_presets.as_array() else {
             return Err(AgentError::Invalid);
         };
-        let trimmed = name.trim();
-        if trimmed.is_empty()
-            || trimmed.len() > MAX_TEMPLATE_NAME_LEN
-            || trimmed != name
-            || !names.insert(trimmed.to_owned())
-        {
+        if presets.len() > MAX_PRESETS {
             return Err(AgentError::Invalid);
         }
-        let freq = tpl
-            .get("frequency_mhz")
-            .and_then(Value::as_u64)
-            .ok_or(AgentError::Invalid)?;
-        if !(MIN_FREQUENCY_MHZ..=MAX_FREQUENCY_MHZ).contains(&freq) {
+        let mut ids = BTreeSet::new();
+        for preset in presets {
+            let Some(obj) = preset.as_object() else {
+                return Err(AgentError::Invalid);
+            };
+            let Some(id) = obj.get("id").and_then(Value::as_str) else {
+                return Err(AgentError::Invalid);
+            };
+            let id_trimmed = id.trim();
+            if id_trimmed.is_empty()
+                || id_trimmed.len() > MAX_TEMPLATE_NAME_LEN
+                || id_trimmed != id
+                || !ids.insert(id_trimmed.to_owned())
+            {
+                return Err(AgentError::Invalid);
+            }
+            let Some(name) = obj.get("name").and_then(Value::as_str) else {
+                return Err(AgentError::Invalid);
+            };
+            let name_trimmed = name.trim();
+            if name_trimmed.is_empty() || name_trimmed.len() > MAX_TEMPLATE_NAME_LEN {
+                return Err(AgentError::Invalid);
+            }
+            validate_frequency_fields(obj)?;
+        }
+    }
+    if let Some(raw_stab_presets) = settings.get("stabilization_presets") {
+        let Some(presets) = raw_stab_presets.as_array() else {
+            return Err(AgentError::Invalid);
+        };
+        if presets.len() > MAX_PRESETS {
             return Err(AgentError::Invalid);
         }
-        if let Some(board_mhz) = tpl.get("board_mhz") {
-            let Some(arr) = board_mhz.as_array() else {
+        let mut ids = BTreeSet::new();
+        for preset in presets {
+            let Some(obj) = preset.as_object() else {
                 return Err(AgentError::Invalid);
             };
-            if arr.len() != 3 {
-                return Err(AgentError::Invalid);
-            }
-            for item in arr {
-                validate_optional_mhz(item)?;
-            }
-        }
-        if let Some(chip_mhz) = tpl.get("chip_mhz") {
-            let Some(boards) = chip_mhz.as_array() else {
+            let Some(id) = obj.get("id").and_then(Value::as_str) else {
                 return Err(AgentError::Invalid);
             };
-            if boards.len() != 3 {
+            let id_trimmed = id.trim();
+            if id_trimmed.is_empty()
+                || id_trimmed.len() > MAX_TEMPLATE_NAME_LEN
+                || id_trimmed != id
+                || !ids.insert(id_trimmed.to_owned())
+            {
                 return Err(AgentError::Invalid);
             }
-            for board in boards {
-                let Some(chips) = board.as_array() else {
-                    return Err(AgentError::Invalid);
-                };
-                if chips.len() != 3 {
-                    return Err(AgentError::Invalid);
-                }
-                for item in chips {
-                    validate_optional_mhz(item)?;
-                }
+            let Some(name) = obj.get("name").and_then(Value::as_str) else {
+                return Err(AgentError::Invalid);
+            };
+            let name_trimmed = name.trim();
+            if name_trimmed.is_empty() || name_trimmed.len() > MAX_TEMPLATE_NAME_LEN {
+                return Err(AgentError::Invalid);
             }
-        }
-        if let Some(fan) = tpl.get("fan_percent") {
-            if !fan.is_null() {
-                let pct = fan.as_u64().ok_or(AgentError::Invalid)?;
-                if !(MIN_FAN_PERCENT..=MAX_FAN_PERCENT).contains(&pct) {
-                    return Err(AgentError::Invalid);
-                }
-            }
-        }
-        if let Some(voltage) = tpl.get("voltage_mv") {
-            if !voltage.is_null() {
-                let mv = voltage.as_u64().ok_or(AgentError::Invalid)?;
-                if !(MIN_VOLTAGE_MV..=MAX_VOLTAGE_MV).contains(&mv) {
-                    return Err(AgentError::Invalid);
-                }
+            if !obj.get("config").is_some_and(Value::is_object) {
+                return Err(AgentError::Invalid);
             }
         }
     }
     if let Some(selected) = settings.get("selected") {
         if !selected.is_null() {
             let name = selected.as_str().ok_or(AgentError::Invalid)?;
-            if !names.contains(name) {
+            if !names.is_empty() && !names.contains(name) {
                 return Err(AgentError::Invalid);
             }
         }
@@ -1508,5 +1602,142 @@ mod tests {
         );
         assert_eq!(saved["settings"]["on_mining_stopped"]["enabled"], true);
         assert_eq!(saved["settings"]["on_mining_stopped"]["profile"], "Boost");
+    }
+
+    #[test]
+    fn settings_forwards_composable_presets_and_profile_links_roundtrip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut initial = settings_json("Eco", 9);
+        initial["frequency_presets"] = json!([
+            {
+                "id": "freq-max-850",
+                "name": "Max 850",
+                "frequency_mhz": 850,
+                "board_mhz": [null, 840, null],
+                "chip_mhz": [[null, null, null], [null, 830, null], [null, null, null]],
+                "fan_percent": null,
+                "voltage_mv": null
+            }
+        ]);
+        initial["stabilization_presets"] = json!([
+            {
+                "id": "stab-std",
+                "name": "Standard 80/85/90",
+                "config": { "enabled": true, "recover_below_c": 80, "throttle_from_c": 85, "fast_throttle_from_c": 90 }
+            }
+        ]);
+        initial["pool_presets"] = json!([
+            { "id": "pool-kryptex", "name": "Kryptex Proxy", "primary_url": "wss://eu.unahash.com:443", "active": true }
+        ]);
+        initial["settings"]["frequency_presets"] = initial["frequency_presets"].clone();
+        initial["settings"]["stabilization_presets"] = initial["stabilization_presets"].clone();
+        initial["settings"]["templates"][0]["frequency_preset_id"] = json!("freq-max-850");
+        initial["settings"]["templates"][0]["pool_preset_id"] = json!("pool-kryptex");
+        initial["settings"]["templates"][0]["stabilization_preset_id"] = json!("stab-std");
+        initial["settings"]["templates"][0]["stabilization"] =
+            json!({ "enabled": true, "throttle_from_c": 85 });
+        let store = Arc::new(Mutex::new(initial));
+        let store_srv = Arc::clone(&store);
+
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let Ok(Some(req)) = read_request(&mut stream) else {
+                    continue;
+                };
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/operating") => (200, store_srv.lock().unwrap().clone()),
+                    ("GET", "/api/status") => (200, status_json("mining", true)),
+                    ("POST", "/api/operating") => {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let mut cur = store_srv.lock().unwrap();
+                        cur["revision"] = json!(10);
+                        cur["settings"] = payload["settings"].clone();
+                        cur["frequency_presets"] = payload["settings"]["frequency_presets"].clone();
+                        (200, cur.clone())
+                    }
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+
+        let proxy = OperatingProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!("GET /api/v1/operating/settings HTTP/1.1\r\nHost: miner.local\r\nAuthorization: {AUTH}\r\n\r\n"),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["frequency_presets"][0]["id"], "freq-max-850");
+        assert_eq!(v["stabilization_presets"][0]["id"], "stab-std");
+        assert_eq!(v["pool_presets"][0]["id"], "pool-kryptex");
+        assert_eq!(
+            v["settings"]["templates"][0]["frequency_preset_id"],
+            "freq-max-850"
+        );
+        assert_eq!(
+            v["settings"]["templates"][0]["pool_preset_id"],
+            "pool-kryptex"
+        );
+        assert_eq!(
+            v["settings"]["templates"][0]["stabilization_preset_id"],
+            "stab-std"
+        );
+
+        // POST with updated frequency_presets and linked IDs succeeds
+        let mut next_settings = v["settings"].clone();
+        next_settings["frequency_presets"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "freq-eco-650",
+                "name": "Eco 650",
+                "frequency_mhz": 650,
+                "board_mhz": [null, null, null],
+                "chip_mhz": [[null, null, null], [null, null, null], [null, null, null]],
+                "fan_percent": 65,
+                "voltage_mv": null
+            }));
+        let ok_body = json!({ "expected_revision": 9, "settings": next_settings }).to_string();
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/operating/settings HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ok_body}",
+                ok_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["revision"], 10);
+        assert_eq!(
+            saved["settings"]["frequency_presets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // POST with invalid empty preset ID is rejected with 400
+        let mut bad_settings = saved["settings"].clone();
+        bad_settings["templates"][0]["pool_preset_id"] = json!("   ");
+        let bad_body = json!({ "expected_revision": 10, "settings": bad_settings }).to_string();
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/operating/settings HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{bad_body}",
+                bad_body.len()
+            ),
+        );
+        assert_eq!(st, 400);
     }
 }

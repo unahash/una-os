@@ -123,9 +123,101 @@ let operatingSettingsReading = false;
 let operatingSettingsSaving = false;
 let editingProfileOriginalName = null;
 let profileEditorOpen = false;
+let activeProfilesPanel = 'list';
+let editingFreqPresetId = null;
+let freqPresetEditorOpen = false;
+let powerEventsDraft = null;
+let powerEventsDirty = false;
 const SCHEDULE_MAX_RULES = 16;
 let scheduleDraft = null;
 let scheduleDirty = false;
+
+function getFrequencyPresets() {
+  const fromSettings = operatingSettingsSnapshot?.settings?.frequency_presets;
+  if (Array.isArray(fromSettings)) return fromSettings;
+  const fromRoot = operatingSettingsSnapshot?.frequency_presets;
+  return Array.isArray(fromRoot) ? fromRoot : [];
+}
+
+function getStabilizationPresets() {
+  const fromSettings = operatingSettingsSnapshot?.settings?.stabilization_presets;
+  if (Array.isArray(fromSettings)) return fromSettings;
+  const fromRoot = operatingSettingsSnapshot?.stabilization_presets;
+  return Array.isArray(fromRoot) ? fromRoot : [];
+}
+
+function getPoolPresetsForProfiles() {
+  const fromOp = operatingSettingsSnapshot?.pool_presets;
+  if (Array.isArray(fromOp) && fromOp.length > 0) return fromOp;
+  const fromPools = poolConfigSnapshot?.presets;
+  if (Array.isArray(fromPools)) {
+    return fromPools.map(p => ({
+      id: p.id,
+      name: p.name || p.id,
+      primary_url: Array.isArray(p.pools) && p.pools[0]?.url ? p.pools[0].url : '',
+      active: Boolean(poolConfigSnapshot?.active_preset_id && poolConfigSnapshot.active_preset_id === p.id)
+    }));
+  }
+  return Array.isArray(fromOp) ? fromOp : [];
+}
+
+function makeComposablePresetId(prefix, name, existingIds) {
+  const slug = String(name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28) || 'preset';
+  const taken = new Set(existingIds || []);
+  let candidate = `${prefix}-${slug}`;
+  if (!taken.has(candidate)) return candidate;
+  for (let i = 2; i < 1000; i++) {
+    candidate = `${prefix}-${slug}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now()}`;
+}
+
+function formatStabConfigSummary(cfg) {
+  if (!cfg || typeof cfg !== 'object') return t('profileCardStabDefault');
+  if (cfg.enabled === false) return t('profileCardStabDisabled');
+  const rec = Number.isFinite(Number(cfg.recover_below_c)) ? Math.round(Number(cfg.recover_below_c)) : 80;
+  const thr = Number.isFinite(Number(cfg.throttle_from_c)) ? Math.round(Number(cfg.throttle_from_c)) : 85;
+  const fast = Number.isFinite(Number(cfg.fast_throttle_from_c)) ? Math.round(Number(cfg.fast_throttle_from_c)) : 90;
+  const hasBoardLadders = cfg.board_overrides && typeof cfg.board_overrides === 'object'
+    && Object.keys(cfg.board_overrides).length > 0;
+  const hasGlobalLadder = Array.isArray(cfg.safe_frequencies_mhz) && cfg.safe_frequencies_mhz.length > 0;
+  const base = `${displayValue(rec)}/${displayValue(thr)}/${displayValue(fast)} °C`;
+  if (hasBoardLadders) return `${base} · ${t('profileCardStabBoardLadder')}`;
+  if (hasGlobalLadder) return `${base} · ${t('profileCardStabTemplateLadder')}`;
+  return base;
+}
+
+function setProfilesPanel(panel) {
+  activeProfilesPanel = panel === 'freq-presets' ? 'freq-presets' : 'list';
+  renderProfilesPanelTabs();
+}
+
+function renderProfilesPanelTabs() {
+  const listPanel = $('profiles-tab-list');
+  const fpPanel = $('profiles-tab-freq-presets');
+  const isProfilesView = main?.dataset?.view === 'profiles';
+  const showFreqPresets = activeProfilesPanel === 'freq-presets';
+  if (listPanel) listPanel.hidden = showFreqPresets;
+  if (fpPanel) fpPanel.hidden = !showFreqPresets;
+  const tabProfiles = $('tab-profiles');
+  const tabFreq = $('tab-freq-presets');
+  if (tabProfiles && tabFreq && isProfilesView) {
+    tabProfiles.classList.toggle('active', !showFreqPresets);
+    tabFreq.classList.toggle('active', showFreqPresets);
+    if (showFreqPresets) {
+      tabProfiles.removeAttribute('aria-current');
+      tabFreq.setAttribute('aria-current', 'page');
+    } else {
+      tabProfiles.setAttribute('aria-current', 'page');
+      tabFreq.removeAttribute('aria-current');
+    }
+  }
+}
 
 function demoAction() {
   if (demoOperatingSnapshot?.canStart) return 'start';
@@ -237,6 +329,125 @@ function updateProfileEditorPlaceholders() {
   }
 }
 
+function populateProfileEditorEntitySelects(template = null) {
+  const freqSelect = $('profile-edit-freq-preset');
+  if (freqSelect) {
+    const freqPresets = getFrequencyPresets();
+    freqSelect.replaceChildren(new Option(t('profileEntityFreqCustomOpt'), ''));
+    for (const fp of freqPresets) {
+      freqSelect.append(new Option(`${fp.name} (${displayValue(Number(fp.frequency_mhz ?? 0))} MHz)`, fp.id));
+    }
+    const chosenFp = template?.frequency_preset_id || '';
+    if (chosenFp && !freqPresets.some(fp => fp.id === chosenFp)) {
+      freqSelect.append(new Option(chosenFp, chosenFp));
+    }
+    freqSelect.value = chosenFp;
+  }
+
+  const poolSelect = $('profile-edit-pool-preset');
+  if (poolSelect) {
+    const poolPresets = getPoolPresetsForProfiles();
+    poolSelect.replaceChildren(new Option(t('profileEntityPoolCurrentOpt'), ''));
+    for (const pp of poolPresets) {
+      const urlClean = pp.primary_url ? ` — ${String(pp.primary_url).replace(/^(?:stratum\+(?:tcp|ssl)|wss?):\/\//i, '')}` : '';
+      poolSelect.append(new Option(`${pp.name}${urlClean}`, pp.id));
+    }
+    const chosenPp = template?.pool_preset_id || '';
+    if (chosenPp && !poolPresets.some(pp => pp.id === chosenPp)) {
+      poolSelect.append(new Option(chosenPp, chosenPp));
+    }
+    poolSelect.value = chosenPp;
+  }
+
+  const stabSelect = $('profile-edit-stab-preset');
+  if (stabSelect) {
+    const stabPresets = getStabilizationPresets();
+    stabSelect.replaceChildren(new Option(t('profileEntityStabCustomOpt'), ''));
+    for (const sp of stabPresets) {
+      stabSelect.append(new Option(`${sp.name} (${formatStabConfigSummary(sp.config)})`, sp.id));
+    }
+    const chosenSp = template?.stabilization_preset_id || '';
+    if (chosenSp && !stabPresets.some(sp => sp.id === chosenSp)) {
+      stabSelect.append(new Option(chosenSp, chosenSp));
+    }
+    stabSelect.value = chosenSp;
+  }
+  updateProfileEditorEntityPreviews(template);
+}
+
+function updateProfileEditorEntityPreviews(template = null) {
+  const freqSelect = $('profile-edit-freq-preset');
+  const freqPreview = $('profile-edit-freq-preview');
+  const freqPreviewChips = $('profile-edit-freq-preview-chips');
+  const customFreqWrap = $('profile-edit-custom-freq-fields');
+  const freqId = freqSelect?.value || '';
+  const selectedFp = freqId ? getFrequencyPresets().find(fp => fp.id === freqId) : null;
+
+  if (freqPreview) freqPreview.hidden = !selectedFp;
+  if (customFreqWrap) customFreqWrap.hidden = Boolean(selectedFp);
+  if (selectedFp && freqPreviewChips) {
+    freqPreviewChips.replaceChildren();
+    const chips = summarizeTemplateOverrides(selectedFp, operatingSettingsSnapshot?.voltage_available === true);
+    for (const label of chips) {
+      freqPreviewChips.append(element('span', 'profile-meta-chip tabular-nums', label));
+    }
+  }
+
+  const stabSelect = $('profile-edit-stab-preset');
+  const stabSummary = $('profile-edit-stab-summary');
+  if (stabSummary) {
+    const stabId = stabSelect?.value || '';
+    const selectedSp = stabId ? getStabilizationPresets().find(sp => sp.id === stabId) : null;
+    if (selectedSp) {
+      stabSummary.textContent = `${selectedSp.name}: ${formatStabConfigSummary(selectedSp.config)}`;
+    } else if (template?.stabilization) {
+      stabSummary.textContent = `${t('profileEntityStabCustomOpt')}: ${formatStabConfigSummary(template.stabilization)}`;
+    } else {
+      stabSummary.textContent = t('profileEntityStabCustomHint');
+    }
+  }
+}
+
+function copyFreqSourceToProfileInputs(src) {
+  const baseFreq = src && Number.isFinite(Number(src.frequency_mhz)) ? Number(src.frequency_mhz) : 700;
+  if ($('profile-edit-freq')) $('profile-edit-freq').value = String(baseFreq);
+  if ($('profile-edit-freq-range')) $('profile-edit-freq-range').value = String(Math.max(400, Math.min(894, baseFreq)));
+
+  const boardMhz = Array.isArray(src?.board_mhz) ? src.board_mhz : [null, null, null];
+  const chipMhz = Array.isArray(src?.chip_mhz) ? src.chip_mhz : [];
+  for (let b = 0; b < 3; b++) {
+    const bInput = $(`profile-edit-board-${b}`);
+    if (bInput) bInput.value = boardMhz[b] != null ? String(boardMhz[b]) : '';
+    const row = Array.isArray(chipMhz[b]) ? chipMhz[b] : [];
+    for (let c = 0; c < 3; c++) {
+      const cInput = $(`profile-edit-chip-${b}-${c}`);
+      if (cInput) cInput.value = row[c] != null ? String(row[c]) : '';
+    }
+  }
+  updateProfileEditorPlaceholders();
+
+  const fanAuto = $('profile-edit-fan-auto');
+  const fanPct = $('profile-edit-fan-percent');
+  const hasFan = src?.fan_percent != null && Number.isFinite(Number(src.fan_percent));
+  if (fanAuto) fanAuto.checked = !hasFan;
+  if (fanPct) {
+    fanPct.value = hasFan ? String(src.fan_percent) : '80';
+    fanPct.disabled = !hasFan;
+  }
+
+  const voltRow = $('profile-edit-voltage-row');
+  const voltAuto = $('profile-edit-voltage-auto');
+  const voltMv = $('profile-edit-voltage-mv');
+  const voltAvail = operatingSettingsSnapshot?.voltage_available === true;
+  if (voltRow) voltRow.hidden = !voltAvail;
+  const hasVolt = voltAvail && src?.voltage_mv != null && Number.isFinite(Number(src.voltage_mv));
+  if (voltAuto) voltAuto.checked = !hasVolt;
+  if (voltMv) {
+    voltMv.value = hasVolt ? String(src.voltage_mv) : '750';
+    voltMv.disabled = !hasVolt;
+  }
+}
+
 function openProfileEditor(template = null, isCopy = false) {
   const card = $('profile-editor-card');
   if (!card || !operatingSettingsSnapshot) return;
@@ -254,45 +465,10 @@ function openProfileEditor(template = null, isCopy = false) {
     else if (isCopy) nameInput.value = `${template.name} (${t('profileCopySuffix')})`.slice(0, 64);
     else nameInput.value = template.name;
   }
+  if ($('profile-edit-save-preset-name')) $('profile-edit-save-preset-name').value = '';
 
-  const baseFreq = template && Number.isFinite(Number(template.frequency_mhz))
-    ? Number(template.frequency_mhz) : 700;
-  if ($('profile-edit-freq')) $('profile-edit-freq').value = String(baseFreq);
-  if ($('profile-edit-freq-range')) $('profile-edit-freq-range').value = String(Math.max(400, Math.min(894, baseFreq)));
-
-  const boardMhz = Array.isArray(template?.board_mhz) ? template.board_mhz : [null, null, null];
-  const chipMhz = Array.isArray(template?.chip_mhz) ? template.chip_mhz : [];
-  for (let b = 0; b < 3; b++) {
-    const bInput = $(`profile-edit-board-${b}`);
-    if (bInput) bInput.value = boardMhz[b] != null ? String(boardMhz[b]) : '';
-    const row = Array.isArray(chipMhz[b]) ? chipMhz[b] : [];
-    for (let c = 0; c < 3; c++) {
-      const cInput = $(`profile-edit-chip-${b}-${c}`);
-      if (cInput) cInput.value = row[c] != null ? String(row[c]) : '';
-    }
-  }
-  updateProfileEditorPlaceholders();
-
-  const fanAuto = $('profile-edit-fan-auto');
-  const fanPct = $('profile-edit-fan-percent');
-  const hasFan = template?.fan_percent != null && Number.isFinite(Number(template.fan_percent));
-  if (fanAuto) fanAuto.checked = !hasFan;
-  if (fanPct) {
-    fanPct.value = hasFan ? String(template.fan_percent) : '80';
-    fanPct.disabled = !hasFan;
-  }
-
-  const voltRow = $('profile-edit-voltage-row');
-  const voltAuto = $('profile-edit-voltage-auto');
-  const voltMv = $('profile-edit-voltage-mv');
-  const voltAvail = operatingSettingsSnapshot.voltage_available === true;
-  if (voltRow) voltRow.hidden = !voltAvail;
-  const hasVolt = voltAvail && template?.voltage_mv != null && Number.isFinite(Number(template.voltage_mv));
-  if (voltAuto) voltAuto.checked = !hasVolt;
-  if (voltMv) {
-    voltMv.value = hasVolt ? String(template.voltage_mv) : '750';
-    voltMv.disabled = !hasVolt;
-  }
+  copyFreqSourceToProfileInputs(template);
+  populateProfileEditorEntitySelects(template);
 
   if ($('profile-editor-message')) text('profile-editor-message', '');
   card.hidden = false;
@@ -308,33 +484,436 @@ function closeProfileEditor() {
   if ($('profile-editor-message')) text('profile-editor-message', '');
 }
 
-function renderOperatingSettings() {
-  const autostartWrap = $('op-boot-autostart-wrap');
+function buildPowerEventsDraft(settings) {
+  const stopped = settings?.on_mining_stopped && typeof settings.on_mining_stopped === 'object'
+    ? settings.on_mining_stopped : {};
+  return {
+    boot_autostart: Boolean(settings?.boot_autostart),
+    stop_enabled: Boolean(stopped.enabled),
+    stop_profile: typeof stopped.profile === 'string' ? stopped.profile : ''
+  };
+}
+
+function renderPowerEventsCard() {
+  const card = $('profiles-power-events-card');
+  const snapshot = operatingSettingsSnapshot;
+  if (!card) return;
+  if (!snapshot || main.dataset.demoOperating) {
+    card.hidden = true;
+    return;
+  }
+  const settings = snapshot.settings || {};
+  const templates = Array.isArray(settings.templates) ? settings.templates : [];
+  const busy = operatingSettingsSaving || demoSending || Boolean(demoApply);
+  if (!powerEventsDraft || !powerEventsDirty) {
+    powerEventsDraft = buildPowerEventsDraft(settings);
+  }
+  card.hidden = false;
+
   const autostartInput = $('op-boot-autostart');
+  if (autostartInput) {
+    autostartInput.checked = Boolean(powerEventsDraft.boot_autostart);
+    autostartInput.disabled = busy;
+  }
+  const stopEnabled = $('profiles-stop-enabled');
+  const stopProfile = $('profiles-stop-profile');
+  if (stopEnabled) {
+    stopEnabled.checked = Boolean(powerEventsDraft.stop_enabled);
+    stopEnabled.disabled = busy;
+  }
+  if (stopProfile) {
+    stopProfile.replaceChildren();
+    for (const tpl of templates) {
+      stopProfile.append(new Option(tpl.name, tpl.name));
+    }
+    const chosen = powerEventsDraft.stop_profile || settings.selected || templates[0]?.name || '';
+    if (chosen && !templates.some(tpl => tpl.name === chosen)) {
+      stopProfile.append(new Option(chosen, chosen));
+    }
+    stopProfile.value = chosen;
+    powerEventsDraft.stop_profile = stopProfile.value;
+    stopProfile.disabled = busy || !powerEventsDraft.stop_enabled || templates.length === 0;
+  }
+  const saveBtn = $('profiles-power-save-btn');
+  if (saveBtn) saveBtn.disabled = busy;
+}
+
+async function savePowerEvents() {
+  if (!operatingSettingsSnapshot || operatingSettingsSaving) return;
+  if (!powerEventsDraft) powerEventsDraft = buildPowerEventsDraft(operatingSettingsSnapshot.settings);
+  const templates = Array.isArray(operatingSettingsSnapshot.settings?.templates)
+    ? operatingSettingsSnapshot.settings.templates : [];
+  const names = new Set(templates.map(tpl => tpl.name));
+  if (powerEventsDraft.stop_enabled && (!powerEventsDraft.stop_profile || !names.has(powerEventsDraft.stop_profile))) {
+    text('profiles-power-message', t('scheduleErrStopProfile'));
+    return;
+  }
+  const nextSettings = {
+    ...operatingSettingsSnapshot.settings,
+    boot_autostart: Boolean(powerEventsDraft.boot_autostart),
+    on_mining_stopped: {
+      enabled: Boolean(powerEventsDraft.stop_enabled),
+      profile: powerEventsDraft.stop_profile || null
+    }
+  };
+  const ok = await saveOperatingSettings(nextSettings, 'profiles-power-message', 'profilesPowerSaved', false);
+  if (ok) {
+    powerEventsDirty = false;
+    powerEventsDraft = buildPowerEventsDraft(operatingSettingsSnapshot.settings);
+    renderPowerEventsCard();
+  }
+}
+
+function updateFreqPresetEditorPlaceholders() {
+  const baseVal = ($('freq-preset-edit-freq')?.value ?? '').trim() || '700';
+  for (let b = 0; b < 3; b++) {
+    const boardInput = $(`freq-preset-board-${b}`);
+    if (boardInput) boardInput.placeholder = baseVal;
+    const effectiveBoard = (boardInput?.value ?? '').trim() || baseVal;
+    for (let c = 0; c < 3; c++) {
+      const chipInput = $(`freq-preset-chip-${b}-${c}`);
+      if (chipInput) chipInput.placeholder = effectiveBoard;
+    }
+  }
+}
+
+function openFreqPresetEditor(preset = null, isCopy = false) {
+  const card = $('freq-preset-editor-card');
+  if (!card || !operatingSettingsSnapshot) return;
+  freqPresetEditorOpen = true;
+  editingFreqPresetId = preset && !isCopy ? preset.id : null;
+
+  const titleKey = !preset
+    ? 'freqPresetEditorNewTitle'
+    : isCopy ? 'freqPresetEditorCopyTitle' : 'freqPresetEditorEditTitle';
+  if ($('freq-preset-editor-title')) text('freq-preset-editor-title', t(titleKey));
+
+  const nameInput = $('freq-preset-edit-name');
+  if (nameInput) {
+    if (!preset) nameInput.value = '';
+    else if (isCopy) nameInput.value = `${preset.name} (${t('profileCopySuffix')})`.slice(0, 64);
+    else nameInput.value = preset.name;
+  }
+
+  const baseFreq = preset && Number.isFinite(Number(preset.frequency_mhz)) ? Number(preset.frequency_mhz) : 700;
+  if ($('freq-preset-edit-freq')) $('freq-preset-edit-freq').value = String(baseFreq);
+  if ($('freq-preset-edit-freq-range')) $('freq-preset-edit-freq-range').value = String(Math.max(400, Math.min(894, baseFreq)));
+
+  const boardMhz = Array.isArray(preset?.board_mhz) ? preset.board_mhz : [null, null, null];
+  const chipMhz = Array.isArray(preset?.chip_mhz) ? preset.chip_mhz : [];
+  for (let b = 0; b < 3; b++) {
+    const bInput = $(`freq-preset-board-${b}`);
+    if (bInput) bInput.value = boardMhz[b] != null ? String(boardMhz[b]) : '';
+    const row = Array.isArray(chipMhz[b]) ? chipMhz[b] : [];
+    for (let c = 0; c < 3; c++) {
+      const cInput = $(`freq-preset-chip-${b}-${c}`);
+      if (cInput) cInput.value = row[c] != null ? String(row[c]) : '';
+    }
+  }
+  updateFreqPresetEditorPlaceholders();
+
+  const fanAuto = $('freq-preset-fan-auto');
+  const fanPct = $('freq-preset-fan-percent');
+  const hasFan = preset?.fan_percent != null && Number.isFinite(Number(preset.fan_percent));
+  if (fanAuto) fanAuto.checked = !hasFan;
+  if (fanPct) {
+    fanPct.value = hasFan ? String(preset.fan_percent) : '80';
+    fanPct.disabled = !hasFan;
+  }
+
+  const voltRow = $('freq-preset-voltage-row');
+  const voltAuto = $('freq-preset-voltage-auto');
+  const voltMv = $('freq-preset-voltage-mv');
+  const voltAvail = operatingSettingsSnapshot.voltage_available === true;
+  if (voltRow) voltRow.hidden = !voltAvail;
+  const hasVolt = voltAvail && preset?.voltage_mv != null && Number.isFinite(Number(preset.voltage_mv));
+  if (voltAuto) voltAuto.checked = !hasVolt;
+  if (voltMv) {
+    voltMv.value = hasVolt ? String(preset.voltage_mv) : '750';
+    voltMv.disabled = !hasVolt;
+  }
+
+  if ($('freq-preset-editor-message')) text('freq-preset-editor-message', '');
+  card.hidden = false;
+  card.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  nameInput?.focus?.({ preventScroll: true });
+}
+
+function closeFreqPresetEditor() {
+  freqPresetEditorOpen = false;
+  editingFreqPresetId = null;
+  const card = $('freq-preset-editor-card');
+  if (card) card.hidden = true;
+  if ($('freq-preset-editor-message')) text('freq-preset-editor-message', '');
+}
+
+function renderFrequencyPresets() {
+  const list = $('freq-presets-list');
+  const empty = $('freq-presets-empty');
+  const newBtn = $('freq-preset-new-btn');
+  const editorCard = $('freq-preset-editor-card');
+  const snapshot = operatingSettingsSnapshot;
+  if (!list) return;
+  if (!snapshot || main.dataset.demoOperating) {
+    list.replaceChildren();
+    if (empty) empty.hidden = false;
+    if (editorCard && !freqPresetEditorOpen) editorCard.hidden = true;
+    return;
+  }
+
+  const busy = operatingSettingsSaving || demoSending || Boolean(demoApply);
+  const presets = getFrequencyPresets();
+  const templates = Array.isArray(snapshot.settings?.templates) ? snapshot.settings.templates : [];
+  if (newBtn) newBtn.disabled = busy;
+  if (editorCard) {
+    editorCard.hidden = !freqPresetEditorOpen;
+    const saveBtn = $('freq-preset-save');
+    if (saveBtn) saveBtn.disabled = busy;
+  }
+  if (empty) empty.hidden = presets.length > 0;
+  list.replaceChildren();
+
+  for (const fp of presets) {
+    const usedBy = templates.filter(tpl => tpl.frequency_preset_id === fp.id).map(tpl => tpl.name);
+    const row = element('li', 'profile-list-row profile-editor-row');
+    const head = element('div', 'profile-list-description');
+    head.append(element('bdi', 'profile-list-name', fp.name));
+    if (usedBy.length > 0) {
+      head.append(element('span', 'tag tag-accent', t('freqPresetUsedBy', { profiles: usedBy.join(', ') })));
+    } else {
+      head.append(element('span', 'tag', t('freqPresetUnused')));
+    }
+    row.append(head);
+
+    const chips = summarizeTemplateOverrides(fp, snapshot.voltage_available === true);
+    if (chips.length) {
+      const chipWrap = element('div', 'profile-meta-chips');
+      for (const label of chips) {
+        chipWrap.append(element('span', 'profile-meta-chip tabular-nums', label));
+      }
+      row.append(chipWrap);
+    }
+
+    const actions = element('div', 'profile-card-actions');
+    const editBtn = element('button', 'secondary-button btn-sm', t('profileEditAction'));
+    editBtn.type = 'button';
+    editBtn.disabled = busy;
+    editBtn.addEventListener('click', () => openFreqPresetEditor(fp, false));
+
+    const copyBtn = element('button', 'secondary-button btn-sm', t('profileCopyAction'));
+    copyBtn.type = 'button';
+    copyBtn.disabled = busy;
+    copyBtn.addEventListener('click', () => openFreqPresetEditor(fp, true));
+
+    const delBtn = element('button', 'secondary-button btn-sm danger-button', t('profileDeleteAction'));
+    delBtn.type = 'button';
+    delBtn.disabled = busy;
+    delBtn.addEventListener('click', () => void deleteFrequencyPreset(fp));
+
+    actions.append(editBtn, copyBtn, delBtn);
+    row.append(actions);
+    list.append(row);
+  }
+}
+
+function readFreqInputs(prefix, msgId) {
+  const freqEl = $(prefix === 'freq-preset' ? 'freq-preset-edit-freq' : `${prefix}-freq`);
+  const freqRaw = Number(freqEl?.value);
+  if (!Number.isInteger(freqRaw) || freqRaw < 400 || freqRaw > 894) {
+    text(msgId, t('profileEditorFreqRange'));
+    return null;
+  }
+  const boardMhz = [null, null, null];
+  const chipMhz = [[null, null, null], [null, null, null], [null, null, null]];
+  for (let b = 0; b < 3; b++) {
+    const bStr = ($(`${prefix}-board-${b}`)?.value ?? '').trim();
+    if (bStr !== '') {
+      const val = Number(bStr);
+      if (!Number.isInteger(val) || val < 400 || val > 894) {
+        text(msgId, t('profileEditorFreqRange'));
+        return null;
+      }
+      boardMhz[b] = val;
+    }
+    for (let c = 0; c < 3; c++) {
+      const cStr = ($(`${prefix}-chip-${b}-${c}`)?.value ?? '').trim();
+      if (cStr !== '') {
+        const val = Number(cStr);
+        if (!Number.isInteger(val) || val < 400 || val > 894) {
+          text(msgId, t('profileEditorFreqRange'));
+          return null;
+        }
+        chipMhz[b][c] = val;
+      }
+    }
+  }
+  let fanPercent = null;
+  if ($(`${prefix}-fan-auto`) && !$(`${prefix}-fan-auto`).checked) {
+    const fanVal = Number($(`${prefix}-fan-percent`)?.value);
+    if (!Number.isInteger(fanVal) || fanVal < 30 || fanVal > 100) {
+      text(msgId, t('profileEditorFanRange'));
+      return null;
+    }
+    fanPercent = fanVal;
+  }
+  let voltageMv = null;
+  if (operatingSettingsSnapshot?.voltage_available === true
+      && $(`${prefix}-voltage-auto`) && !$(`${prefix}-voltage-auto`).checked) {
+    const voltVal = Number($(`${prefix}-voltage-mv`)?.value);
+    if (!Number.isInteger(voltVal) || voltVal < 400 || voltVal > 1500) {
+      text(msgId, t('profileEditorVoltageRange'));
+      return null;
+    }
+    voltageMv = voltVal;
+  }
+  return {
+    frequency_mhz: freqRaw,
+    board_mhz: boardMhz,
+    chip_mhz: chipMhz,
+    fan_percent: fanPercent,
+    voltage_mv: voltageMv
+  };
+}
+
+async function saveFreqPresetFromEditor() {
+  if (!operatingSettingsSnapshot || operatingSettingsSaving) return;
+  const name = ($('freq-preset-edit-name')?.value ?? '').trim();
+  if (!name || name.length > 64) {
+    text('freq-preset-editor-message', t('freqPresetNameRequired'));
+    return;
+  }
+  const freqFields = readFreqInputs('freq-preset', 'freq-preset-editor-message');
+  if (!freqFields) return;
+
+  const existing = getFrequencyPresets();
+  const duplicate = existing.some(item => item.name === name && item.id !== editingFreqPresetId);
+  if (duplicate) {
+    text('freq-preset-editor-message', t('freqPresetDuplicateName'));
+    return;
+  }
+  const id = editingFreqPresetId || makeComposablePresetId('freq', name, existing.map(item => item.id));
+  const nextPreset = {
+    id,
+    name,
+    frequency_mhz: freqFields.frequency_mhz,
+    board_mhz: freqFields.board_mhz,
+    chip_mhz: freqFields.chip_mhz,
+    fan_percent: freqFields.fan_percent,
+    voltage_mv: operatingSettingsSnapshot.voltage_available === true ? freqFields.voltage_mv : null
+  };
+  const nextPresets = editingFreqPresetId
+    ? existing.map(item => item.id === editingFreqPresetId ? nextPreset : item)
+    : [...existing, nextPreset];
+  const templates = Array.isArray(operatingSettingsSnapshot.settings?.templates)
+    ? operatingSettingsSnapshot.settings.templates : [];
+  const nextTemplates = templates.map(tpl => {
+    if (tpl.frequency_preset_id !== id) return tpl;
+    const updated = {
+      ...tpl,
+      frequency_mhz: nextPreset.frequency_mhz,
+      board_mhz: nextPreset.board_mhz,
+      chip_mhz: nextPreset.chip_mhz,
+      fan_percent: nextPreset.fan_percent
+    };
+    if (operatingSettingsSnapshot.voltage_available === true) {
+      updated.voltage_mv = nextPreset.voltage_mv;
+    }
+    return updated;
+  });
+
+  const nextSettings = {
+    ...operatingSettingsSnapshot.settings,
+    frequency_presets: nextPresets,
+    templates: nextTemplates
+  };
+  const ok = await saveOperatingSettings(nextSettings, 'freq-preset-editor-message', 'freqPresetSaved', false);
+  if (ok) {
+    closeFreqPresetEditor();
+    if ($('freq-presets-message')) text('freq-presets-message', t('freqPresetSaved'));
+  }
+}
+
+async function deleteFrequencyPreset(preset) {
+  if (!operatingSettingsSnapshot || operatingSettingsSaving || !preset) return;
+  if (!window.confirm(t('freqPresetConfirmDelete', { name: preset.name }))) return;
+  const nextPresets = getFrequencyPresets().filter(item => item.id !== preset.id);
+  const templates = Array.isArray(operatingSettingsSnapshot.settings?.templates)
+    ? operatingSettingsSnapshot.settings.templates : [];
+  const nextTemplates = templates.map(tpl => (
+    tpl.frequency_preset_id === preset.id ? { ...tpl, frequency_preset_id: null } : tpl
+  ));
+  if (editingFreqPresetId === preset.id) closeFreqPresetEditor();
+  const nextSettings = {
+    ...operatingSettingsSnapshot.settings,
+    frequency_presets: nextPresets,
+    templates: nextTemplates
+  };
+  await saveOperatingSettings(nextSettings, 'freq-presets-message', 'freqPresetDeleted', false);
+}
+
+async function saveCurrentProfileFreqsAsPreset() {
+  if (!operatingSettingsSnapshot || operatingSettingsSaving) return;
+  const freqFields = readFreqInputs('profile-edit', 'profile-editor-message');
+  if (!freqFields) return;
+  const rawName = ($('profile-edit-save-preset-name')?.value ?? '').trim()
+    || `${($('profile-edit-name')?.value ?? '').trim() || 'Preset'} ${freqFields.frequency_mhz} MHz`.slice(0, 64);
+  const existing = getFrequencyPresets();
+  if (existing.some(item => item.name === rawName)) {
+    text('profile-editor-message', t('freqPresetDuplicateName'));
+    return;
+  }
+  const id = makeComposablePresetId('freq', rawName, existing.map(item => item.id));
+  const nextPreset = {
+    id,
+    name: rawName,
+    frequency_mhz: freqFields.frequency_mhz,
+    board_mhz: freqFields.board_mhz,
+    chip_mhz: freqFields.chip_mhz,
+    fan_percent: freqFields.fan_percent,
+    voltage_mv: operatingSettingsSnapshot.voltage_available === true ? freqFields.voltage_mv : null
+  };
+  const nextSettings = {
+    ...operatingSettingsSnapshot.settings,
+    frequency_presets: [...existing, nextPreset]
+  };
+  const ok = await saveOperatingSettings(nextSettings, 'profile-editor-message', 'freqPresetSaved', false);
+  if (ok) {
+    if ($('profile-edit-save-preset-name')) $('profile-edit-save-preset-name').value = '';
+    const existingTpl = editingProfileOriginalName
+      ? (operatingSettingsSnapshot.settings?.templates || []).find(item => item.name === editingProfileOriginalName)
+      : null;
+    populateProfileEditorEntitySelects({ ...(existingTpl || {}), frequency_preset_id: id });
+    if ($('profile-edit-freq-preset')) $('profile-edit-freq-preset').value = id;
+    updateProfileEditorEntityPreviews(existingTpl);
+  }
+}
+
+function renderOperatingSettings() {
   const newBtn = $('op-new-profile-btn');
   const miningHint = $('op-mining-hint');
   const editorCard = $('profile-editor-card');
   const snapshot = operatingSettingsSnapshot;
 
+  renderProfilesPanelTabs();
+
   if (!snapshot || main.dataset.demoOperating) {
-    if (autostartWrap) autostartWrap.hidden = true;
     if (newBtn) newBtn.hidden = true;
     if (miningHint) miningHint.hidden = true;
     if (editorCard && !profileEditorOpen) editorCard.hidden = true;
+    renderPowerEventsCard();
+    renderFrequencyPresets();
     return;
   }
 
   const settings = snapshot.settings || {};
   const templates = Array.isArray(settings.templates) ? settings.templates : [];
+  const freqPresets = getFrequencyPresets();
+  const poolPresets = getPoolPresetsForProfiles();
+  const stabPresets = getStabilizationPresets();
   const selectedName = settings.selected ?? null;
   const liveState = demoOperatingSnapshot?.state || snapshot.state || lastTelemetryState;
   const busy = operatingSettingsSaving || demoSending || Boolean(demoApply);
 
-  if (autostartWrap) autostartWrap.hidden = false;
-  if (autostartInput) {
-    autostartInput.checked = Boolean(settings.boot_autostart);
-    autostartInput.disabled = busy;
-  }
   if (miningHint) miningHint.hidden = liveState !== 'mining';
   if (newBtn) {
     newBtn.hidden = false;
@@ -364,14 +943,51 @@ function renderOperatingSettings() {
     if (isSelected) head.append(element('span', 'tag tag-accent', t('profileSelected')));
     row.append(head);
 
-    const chips = summarizeTemplateOverrides(tpl, snapshot.voltage_available === true);
-    if (chips.length) {
-      const chipWrap = element('div', 'profile-meta-chips');
-      for (const label of chips) {
-        chipWrap.append(element('span', 'profile-meta-chip tabular-nums', label));
-      }
-      row.append(chipWrap);
+    // Explicit 3-entity links strip: Frequencies, Pool, Thermal Protection
+    const entityWrap = element('div', 'profile-entity-links');
+
+    // 1. Frequencies entity chip
+    const boundFp = tpl.frequency_preset_id
+      ? freqPresets.find(fp => fp.id === tpl.frequency_preset_id) : null;
+    const freqChips = summarizeTemplateOverrides(boundFp || tpl, snapshot.voltage_available === true);
+    const freqText = boundFp
+      ? `⚡ ${t('profileCardFreqPreset', { name: boundFp.name })}${freqChips.length ? ` · ${freqChips.join(' · ')}` : ''}`
+      : `⚡ ${t('profileCardFreqCustom')}${freqChips.length ? ` · ${freqChips.join(' · ')}` : ''}`;
+    if (boundFp) {
+      const fpBtn = element('button', 'profile-entity-chip is-linked tabular-nums', freqText);
+      fpBtn.type = 'button';
+      fpBtn.addEventListener('click', () => {
+        setProfilesPanel('freq-presets');
+        openFreqPresetEditor(boundFp, false);
+      });
+      entityWrap.append(fpBtn);
+    } else {
+      entityWrap.append(element('span', 'profile-entity-chip tabular-nums', freqText));
     }
+
+    // 2. Pool entity chip
+    const boundPp = tpl.pool_preset_id
+      ? poolPresets.find(pp => pp.id === tpl.pool_preset_id) : null;
+    const poolLink = element('a', boundPp ? 'profile-entity-chip is-linked' : 'profile-entity-chip is-muted',
+      boundPp ? `🌐 ${t('profileCardPoolBound', { name: boundPp.name })}` : `🌐 ${t('profileCardPoolCurrent')}`);
+    poolLink.href = '/overview/pools';
+    poolLink.dataset.goto = 'pools';
+    entityWrap.append(poolLink);
+
+    // 3. Thermal Protection entity chip
+    const boundSp = tpl.stabilization_preset_id
+      ? stabPresets.find(sp => sp.id === tpl.stabilization_preset_id) : null;
+    const stabText = boundSp
+      ? `🛡️ ${t('profileCardStabBound', { name: boundSp.name })} · ${formatStabConfigSummary(boundSp.config)}`
+      : `🛡️ ${t('profileCardStabCustom', { summary: formatStabConfigSummary(tpl.stabilization) })}`;
+    const stabDisabled = !boundSp && tpl.stabilization?.enabled === false;
+    const stabLink = element('a', boundSp ? 'profile-entity-chip is-linked' : stabDisabled ? 'profile-entity-chip is-muted' : 'profile-entity-chip', stabText);
+    stabLink.href = '/overview/stabilization';
+    stabLink.dataset.goto = 'stabilization';
+    stabLink.dataset.stabProfile = tpl.name;
+    entityWrap.append(stabLink);
+
+    row.append(entityWrap);
 
     const actions = element('div', 'profile-card-actions');
     if (isSelected) {
@@ -406,6 +1022,9 @@ function renderOperatingSettings() {
     row.append(actions);
     list.append(row);
   }
+
+  renderPowerEventsCard();
+  renderFrequencyPresets();
 }
 
 async function loadOperatingSettings(authenticate = false) {
@@ -548,56 +1167,25 @@ async function saveProfileFromEditor() {
     text('profile-editor-message', t('profileEditorNameRequired'));
     return;
   }
-  const freqRaw = Number($('profile-edit-freq')?.value);
-  if (!Number.isInteger(freqRaw) || freqRaw < 400 || freqRaw > 894) {
-    text('profile-editor-message', t('profileEditorFreqRange'));
-    return;
-  }
 
-  const boardMhz = [null, null, null];
-  const chipMhz = [[null, null, null], [null, null, null], [null, null, null]];
-  for (let b = 0; b < 3; b++) {
-    const bStr = ($(`profile-edit-board-${b}`)?.value ?? '').trim();
-    if (bStr !== '') {
-      const val = Number(bStr);
-      if (!Number.isInteger(val) || val < 400 || val > 894) {
-        text('profile-editor-message', t('profileEditorFreqRange'));
-        return;
-      }
-      boardMhz[b] = val;
-    }
-    for (let c = 0; c < 3; c++) {
-      const cStr = ($(`profile-edit-chip-${b}-${c}`)?.value ?? '').trim();
-      if (cStr !== '') {
-        const val = Number(cStr);
-        if (!Number.isInteger(val) || val < 400 || val > 894) {
-          text('profile-editor-message', t('profileEditorFreqRange'));
-          return;
-        }
-        chipMhz[b][c] = val;
-      }
-    }
-  }
+  const freqPresetId = ($('profile-edit-freq-preset')?.value ?? '').trim() || null;
+  const poolPresetId = ($('profile-edit-pool-preset')?.value ?? '').trim() || null;
+  const stabPresetId = ($('profile-edit-stab-preset')?.value ?? '').trim() || null;
 
-  let fanPercent = null;
-  if ($('profile-edit-fan-auto') && !$('profile-edit-fan-auto').checked) {
-    const fanVal = Number($('profile-edit-fan-percent')?.value);
-    if (!Number.isInteger(fanVal) || fanVal < 30 || fanVal > 100) {
-      text('profile-editor-message', t('profileEditorFanRange'));
-      return;
-    }
-    fanPercent = fanVal;
-  }
-
-  let voltageMv = null;
-  if (operatingSettingsSnapshot.voltage_available === true
-      && $('profile-edit-voltage-auto') && !$('profile-edit-voltage-auto').checked) {
-    const voltVal = Number($('profile-edit-voltage-mv')?.value);
-    if (!Number.isInteger(voltVal) || voltVal < 400 || voltVal > 1500) {
-      text('profile-editor-message', t('profileEditorVoltageRange'));
-      return;
-    }
-    voltageMv = voltVal;
+  let freqFields;
+  const boundFp = freqPresetId ? getFrequencyPresets().find(fp => fp.id === freqPresetId) : null;
+  if (boundFp) {
+    freqFields = {
+      frequency_mhz: Number(boundFp.frequency_mhz),
+      board_mhz: Array.isArray(boundFp.board_mhz) ? boundFp.board_mhz : [null, null, null],
+      chip_mhz: Array.isArray(boundFp.chip_mhz)
+        ? boundFp.chip_mhz : [[null, null, null], [null, null, null], [null, null, null]],
+      fan_percent: boundFp.fan_percent ?? null,
+      voltage_mv: boundFp.voltage_mv ?? null
+    };
+  } else {
+    freqFields = readFreqInputs('profile-edit', 'profile-editor-message');
+    if (!freqFields) return;
   }
 
   const existing = Array.isArray(operatingSettingsSnapshot.settings?.templates)
@@ -610,16 +1198,23 @@ async function saveProfileFromEditor() {
 
   const existingTemplate = editingProfileOriginalName
     ? existing.find(item => item.name === editingProfileOriginalName) : null;
+  const boundSp = stabPresetId ? getStabilizationPresets().find(sp => sp.id === stabPresetId) : null;
   const nextTemplate = {
     ...(existingTemplate || {}),
     name,
-    frequency_mhz: freqRaw,
-    board_mhz: boardMhz,
-    chip_mhz: chipMhz,
-    fan_percent: fanPercent
+    frequency_preset_id: freqPresetId,
+    pool_preset_id: poolPresetId,
+    stabilization_preset_id: stabPresetId,
+    frequency_mhz: freqFields.frequency_mhz,
+    board_mhz: freqFields.board_mhz,
+    chip_mhz: freqFields.chip_mhz,
+    fan_percent: freqFields.fan_percent
   };
+  if (boundSp?.config && typeof boundSp.config === 'object') {
+    nextTemplate.stabilization = boundSp.config;
+  }
   if (operatingSettingsSnapshot.voltage_available === true) {
-    nextTemplate.voltage_mv = voltageMv;
+    nextTemplate.voltage_mv = freqFields.voltage_mv;
   }
 
   let nextTemplates;
@@ -932,12 +1527,148 @@ function bindOperating() {
   const autostartInput = $('op-boot-autostart');
   if (autostartInput) {
     autostartInput.addEventListener('change', event => {
-      void toggleBootAutostart(event.currentTarget.checked);
+      if (!powerEventsDraft && operatingSettingsSnapshot) {
+        powerEventsDraft = buildPowerEventsDraft(operatingSettingsSnapshot.settings);
+      }
+      if (!powerEventsDraft) return;
+      powerEventsDraft.boot_autostart = event.currentTarget.checked;
+      powerEventsDirty = true;
+      renderPowerEventsCard();
     });
+  }
+  const profilesStopEnabled = $('profiles-stop-enabled');
+  if (profilesStopEnabled) {
+    profilesStopEnabled.addEventListener('change', event => {
+      if (!powerEventsDraft && operatingSettingsSnapshot) {
+        powerEventsDraft = buildPowerEventsDraft(operatingSettingsSnapshot.settings);
+      }
+      if (!powerEventsDraft) return;
+      powerEventsDraft.stop_enabled = event.currentTarget.checked;
+      powerEventsDirty = true;
+      renderPowerEventsCard();
+    });
+  }
+  const profilesStopProfile = $('profiles-stop-profile');
+  if (profilesStopProfile) {
+    profilesStopProfile.addEventListener('change', event => {
+      if (!powerEventsDraft && operatingSettingsSnapshot) {
+        powerEventsDraft = buildPowerEventsDraft(operatingSettingsSnapshot.settings);
+      }
+      if (!powerEventsDraft) return;
+      powerEventsDraft.stop_profile = event.currentTarget.value;
+      powerEventsDirty = true;
+    });
+  }
+  const profilesPowerSaveBtn = $('profiles-power-save-btn');
+  if (profilesPowerSaveBtn) {
+    profilesPowerSaveBtn.addEventListener('click', () => void savePowerEvents());
   }
   const newProfileBtn = $('op-new-profile-btn');
   if (newProfileBtn) {
     newProfileBtn.addEventListener('click', () => openProfileEditor(null, false));
+  }
+  const freqPresetSelect = $('profile-edit-freq-preset');
+  if (freqPresetSelect) {
+    freqPresetSelect.addEventListener('change', () => {
+      const existingTpl = editingProfileOriginalName && operatingSettingsSnapshot
+        ? (operatingSettingsSnapshot.settings?.templates || []).find(item => item.name === editingProfileOriginalName)
+        : null;
+      updateProfileEditorEntityPreviews(existingTpl);
+    });
+  }
+  const openFpBtn = $('profile-edit-open-freq-preset-btn');
+  if (openFpBtn) {
+    openFpBtn.addEventListener('click', () => {
+      const id = $('profile-edit-freq-preset')?.value;
+      const fp = getFrequencyPresets().find(item => item.id === id);
+      setProfilesPanel('freq-presets');
+      if (fp) openFreqPresetEditor(fp, false);
+    });
+  }
+  const detachFpBtn = $('profile-edit-detach-freq-btn');
+  if (detachFpBtn) {
+    detachFpBtn.addEventListener('click', () => {
+      const id = $('profile-edit-freq-preset')?.value;
+      const fp = getFrequencyPresets().find(item => item.id === id);
+      if (fp) copyFreqSourceToProfileInputs(fp);
+      if ($('profile-edit-freq-preset')) $('profile-edit-freq-preset').value = '';
+      updateProfileEditorEntityPreviews(null);
+    });
+  }
+  const saveAsFpBtn = $('profile-edit-save-as-freq-preset-btn');
+  if (saveAsFpBtn) {
+    saveAsFpBtn.addEventListener('click', () => void saveCurrentProfileFreqsAsPreset());
+  }
+  const stabPresetSelect = $('profile-edit-stab-preset');
+  if (stabPresetSelect) {
+    stabPresetSelect.addEventListener('change', () => {
+      const existingTpl = editingProfileOriginalName && operatingSettingsSnapshot
+        ? (operatingSettingsSnapshot.settings?.templates || []).find(item => item.name === editingProfileOriginalName)
+        : null;
+      updateProfileEditorEntityPreviews(existingTpl);
+    });
+  }
+  // Frequency Presets manager bindings
+  const newFpBtn = $('freq-preset-new-btn');
+  if (newFpBtn) newFpBtn.addEventListener('click', () => openFreqPresetEditor(null, false));
+  const fpForm = $('freq-preset-editor-form');
+  if (fpForm) {
+    fpForm.addEventListener('submit', event => {
+      event.preventDefault();
+      void saveFreqPresetFromEditor();
+    });
+  }
+  const fpCancel = $('freq-preset-cancel');
+  if (fpCancel) fpCancel.addEventListener('click', closeFreqPresetEditor);
+  const fpFreqNum = $('freq-preset-edit-freq');
+  const fpFreqRange = $('freq-preset-edit-freq-range');
+  if (fpFreqNum && fpFreqRange) {
+    fpFreqNum.addEventListener('input', () => {
+      const val = Number(fpFreqNum.value);
+      if (Number.isFinite(val)) fpFreqRange.value = String(Math.max(400, Math.min(894, val)));
+      updateFreqPresetEditorPlaceholders();
+    });
+    fpFreqRange.addEventListener('input', () => {
+      fpFreqNum.value = fpFreqRange.value;
+      updateFreqPresetEditorPlaceholders();
+    });
+  }
+  for (const btn of document.querySelectorAll('[data-fp-freq-pick]')) {
+    if (!btn.dataset?.fpFreqPick) continue;
+    btn.addEventListener('click', () => {
+      const val = btn.dataset.fpFreqPick;
+      if (fpFreqNum) fpFreqNum.value = val;
+      if (fpFreqRange) fpFreqRange.value = val;
+      updateFreqPresetEditorPlaceholders();
+    });
+  }
+  for (let b = 0; b < 3; b++) {
+    const bInput = $(`freq-preset-board-${b}`);
+    if (bInput) bInput.addEventListener('input', updateFreqPresetEditorPlaceholders);
+  }
+  const fpResetOverrides = $('freq-preset-reset-overrides');
+  if (fpResetOverrides) {
+    fpResetOverrides.addEventListener('click', () => {
+      for (let b = 0; b < 3; b++) {
+        const bInput = $(`freq-preset-board-${b}`);
+        if (bInput) bInput.value = '';
+        for (let c = 0; c < 3; c++) {
+          const cInput = $(`freq-preset-chip-${b}-${c}`);
+          if (cInput) cInput.value = '';
+        }
+      }
+      updateFreqPresetEditorPlaceholders();
+    });
+  }
+  const fpFanAuto = $('freq-preset-fan-auto');
+  const fpFanPct = $('freq-preset-fan-percent');
+  if (fpFanAuto && fpFanPct) {
+    fpFanAuto.addEventListener('change', () => { fpFanPct.disabled = fpFanAuto.checked; });
+  }
+  const fpVoltAuto = $('freq-preset-voltage-auto');
+  const fpVoltMv = $('freq-preset-voltage-mv');
+  if (fpVoltAuto && fpVoltMv) {
+    fpVoltAuto.addEventListener('change', () => { fpVoltMv.disabled = fpVoltAuto.checked; });
   }
   const editorForm = $('profile-editor-form');
   if (editorForm) {
@@ -1420,29 +2151,17 @@ function renderScheduleView() {
     });
   }
 
-  const bootAuto = $('schedule-boot-autostart');
-  if (bootAuto) {
-    bootAuto.checked = Boolean(scheduleDraft.boot_autostart);
-    bootAuto.disabled = disabled;
+  const bootSummary = $('schedule-boot-summary');
+  if (bootSummary) {
+    bootSummary.textContent = settings.boot_autostart ? t('stabOptionOn') : t('stabOptionOff');
   }
-  const stopEnabled = $('schedule-stop-enabled');
-  const stopProfile = $('schedule-stop-profile');
-  if (stopEnabled) {
-    stopEnabled.checked = Boolean(scheduleDraft.on_mining_stopped.enabled);
-    stopEnabled.disabled = disabled;
-  }
-  if (stopProfile) {
-    stopProfile.replaceChildren();
-    for (const tpl of templates) {
-      stopProfile.append(new Option(tpl.name, tpl.name));
-    }
-    const chosen = scheduleDraft.on_mining_stopped.profile || settings.selected || templates[0]?.name || '';
-    if (chosen && !templates.some(tpl => tpl.name === chosen)) {
-      stopProfile.append(new Option(chosen, chosen));
-    }
-    stopProfile.value = chosen;
-    scheduleDraft.on_mining_stopped.profile = stopProfile.value;
-    stopProfile.disabled = disabled || !scheduleDraft.on_mining_stopped.enabled || templates.length === 0;
+  const stopSummary = $('schedule-stop-summary');
+  if (stopSummary) {
+    const stoppedCfg = settings.on_mining_stopped && typeof settings.on_mining_stopped === 'object'
+      ? settings.on_mining_stopped : {};
+    stopSummary.textContent = stoppedCfg.enabled && stoppedCfg.profile
+      ? `${t('stabOptionOn')} → ${stoppedCfg.profile}`
+      : t('stabOptionOff');
   }
 
   const saveBtn = $('schedule-save-btn');
@@ -2379,6 +3098,14 @@ function renderPoolPresets() {
     const titleLine = element('div', 'preset-title-line');
     titleLine.append(element('strong', '', preset.name || preset.id));
     if (isActive) titleLine.append(element('span', 'mini-badge', t('poolPresetActive')));
+    const linked = poolConfigSnapshot?.linked_profiles?.[preset.id];
+    if (Array.isArray(linked) && linked.length > 0) {
+      const linkBadge = element('a', 'tag tag-accent preset-linked-profiles',
+        t('poolPresetLinkedProfiles', { profiles: linked.join(', ') }));
+      linkBadge.href = '/overview/profiles';
+      linkBadge.dataset.goto = 'profiles';
+      titleLine.append(linkBadge);
+    }
     meta.append(titleLine);
 
     const firstPool = Array.isArray(preset.pools) ? preset.pools[0] : null;

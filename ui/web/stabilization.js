@@ -40,9 +40,62 @@ let stabLoading = false;
 let stabSaving = false;
 let stabData = null;
 let stabSelectedProfile = null;
+let stabEditingPresetId = null;
 let stabDraft = null;
 let stabDirty = false;
 let stabFormSeededProfile = null;
+let stabPendingProfileLink = null;
+
+window.openStabilizationForProfile = function openStabilizationForProfile(profileName) {
+  if (!profileName) return;
+  stabPendingProfileLink = String(profileName);
+  stabEditingPresetId = null;
+  stabSelectedProfile = String(profileName);
+  stabFormSeededProfile = null;
+  markStabDirty(false);
+};
+
+function getStabPresets() {
+  return Array.isArray(stabData?.stabilization_presets) ? stabData.stabilization_presets : [];
+}
+
+function getStabProfilesLinkedToPreset(presetId) {
+  if (!presetId) return [];
+  return getStabProfiles()
+    .filter(p => p?.stabilization_preset_id === presetId)
+    .map(p => p.name);
+}
+
+function summarizeStabPresetConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return '80/85/90 °C';
+  if (cfg.enabled === false) return t('stabPhaseDisabled');
+  const rec = Number.isFinite(Number(cfg.recover_below_c)) ? Math.round(Number(cfg.recover_below_c)) : 80;
+  const thr = Number.isFinite(Number(cfg.throttle_from_c)) ? Math.round(Number(cfg.throttle_from_c)) : 85;
+  const fast = Number.isFinite(Number(cfg.fast_throttle_from_c)) ? Math.round(Number(cfg.fast_throttle_from_c)) : 90;
+  const hasBoards = cfg.board_overrides && typeof cfg.board_overrides === 'object'
+    && Object.keys(cfg.board_overrides).length > 0;
+  const hasGlobal = Array.isArray(cfg.safe_frequencies_mhz) && cfg.safe_frequencies_mhz.length > 0;
+  const base = `${displayValue(rec)}/${displayValue(thr)}/${displayValue(fast)} °C`;
+  if (hasBoards) return `${base} · ${t('stabLadderModeBoard')}`;
+  if (hasGlobal) return `${base} · ${t('stabLadderModeTemplate')}`;
+  return base;
+}
+
+function makeStabPresetId(name) {
+  const existing = new Set(getStabPresets().map(p => p.id));
+  const slug = String(name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28) || 'preset';
+  let candidate = `stab-${slug}`;
+  if (!existing.has(candidate)) return candidate;
+  for (let i = 2; i < 1000; i++) {
+    candidate = `stab-${slug}-${i}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `stab-${Date.now()}`;
+}
 
 function stabDefaultConfig() {
   return {
@@ -212,13 +265,26 @@ async function stabRequest(method = 'GET', body = undefined, query = '') {
 }
 
 function seedStabDraftFromProfile(profileName, force = false) {
+  if (stabEditingPresetId) {
+    const preset = getStabPresets().find(p => p.id === stabEditingPresetId);
+    if (preset) {
+      if (force || !stabDraft) {
+        stabDraft = cloneStabConfig(preset.config);
+        markStabDirty(false);
+      }
+      return;
+    }
+    stabEditingPresetId = null;
+  }
   const profiles = getStabProfiles();
   if (!profiles.length) {
     stabSelectedProfile = null;
     if (force || !stabDraft) stabDraft = stabDefaultConfig();
     return;
   }
-  let target = profiles.find(p => p?.name === profileName);
+  const requested = stabPendingProfileLink || profileName;
+  stabPendingProfileLink = null;
+  let target = profiles.find(p => p?.name === requested);
   if (!target) {
     const preferred = stabData?.active_profile_name || stabData?.selected_profile_name;
     target = profiles.find(p => p?.name === preferred) || profiles[0];
@@ -228,6 +294,92 @@ function seedStabDraftFromProfile(profileName, force = false) {
     stabDraft = cloneStabConfig(target.stabilization);
     stabFormSeededProfile = target.name;
     markStabDirty(false);
+  }
+}
+
+function renderStabPresetsCard() {
+  const list = $('stab-presets-list');
+  const bindWrap = $('stab-profile-preset-bind-wrap');
+  const bindSelect = $('stab-profile-preset-select');
+  const modeBanner = $('stab-edit-mode-banner');
+  const presets = getStabPresets();
+  const activeProfile = getSelectedStabProfileObj();
+
+  if (bindWrap) bindWrap.hidden = Boolean(stabEditingPresetId) || !activeProfile;
+  if (bindSelect && activeProfile) {
+    bindSelect.replaceChildren(new Option(t('stabProfilePresetCustomOpt'), ''));
+    for (const preset of presets) {
+      bindSelect.append(new Option(`${preset.name} (${summarizeStabPresetConfig(preset.config)})`, preset.id));
+    }
+    const boundId = activeProfile.stabilization_preset_id || '';
+    if (boundId && !presets.some(p => p.id === boundId)) {
+      bindSelect.append(new Option(boundId, boundId));
+    }
+    bindSelect.value = boundId;
+    bindSelect.disabled = stabSaving;
+  }
+
+  if (list) {
+    list.replaceChildren();
+    if (!presets.length) {
+      list.append(element('p', 'muted stab-presets-empty', t('stabPresetsEmpty')));
+    } else {
+      for (const preset of presets) {
+        const linked = getStabProfilesLinkedToPreset(preset.id);
+        const isEditing = stabEditingPresetId === preset.id;
+        const isProfileBound = !stabEditingPresetId && activeProfile?.stabilization_preset_id === preset.id;
+        const btn = element('button',
+          isEditing ? 'stab-preset-pill is-editing'
+            : isProfileBound ? 'stab-preset-pill is-bound'
+              : 'stab-preset-pill');
+        btn.type = 'button';
+        btn.disabled = stabSaving;
+        const top = element('div', 'stab-preset-pill-head');
+        top.append(element('strong', '', preset.name));
+        top.append(element('span', linked.length ? 'tag tag-accent' : 'tag',
+          t('stabPresetLinkedCount', { count: displayValue(linked.length) })));
+        const meta = element('span', 'muted stab-preset-pill-meta tabular-nums',
+          summarizeStabPresetConfig(preset.config));
+        btn.append(top, meta);
+        btn.addEventListener('click', () => {
+          stabEditingPresetId = preset.id;
+          stabDraft = cloneStabConfig(preset.config);
+          markStabDirty(false);
+          if ($('stab-preset-message')) text('stab-preset-message', '');
+          if ($('stab-save-message')) text('stab-save-message', '');
+          renderStabilizationView(true);
+        });
+        list.append(btn);
+      }
+    }
+  }
+
+  const editingPreset = stabEditingPresetId
+    ? presets.find(p => p.id === stabEditingPresetId) : null;
+  if (modeBanner) {
+    modeBanner.hidden = !editingPreset;
+    if (editingPreset) {
+      const linked = getStabProfilesLinkedToPreset(editingPreset.id);
+      if ($('stab-edit-mode-title')) {
+        text('stab-edit-mode-title', t('stabEditingPresetTitle', { name: editingPreset.name }));
+      }
+      if ($('stab-edit-mode-linked')) {
+        text('stab-edit-mode-linked', linked.length
+          ? t('stabPresetLinkedProfiles', { profiles: linked.map(n => `«${n}»`).join(', ') })
+          : t('stabPresetUnlinked'));
+      }
+    }
+  }
+
+  const updateBtn = $('stab-update-preset-btn');
+  if (updateBtn) updateBtn.disabled = stabSaving || !editingPreset;
+  const deleteBtn = $('stab-delete-preset-btn');
+  if (deleteBtn) deleteBtn.disabled = stabSaving || !editingPreset;
+  const saveAsBtn = $('stab-save-as-preset-btn');
+  if (saveAsBtn) saveAsBtn.disabled = stabSaving;
+  const saveBtn = $('stab-save-btn');
+  if (saveBtn) {
+    saveBtn.textContent = editingPreset ? t('stabUpdatePresetBtn') : t('stabSaveBtn');
   }
 }
 
@@ -763,6 +915,7 @@ function renderStabilizationView(rebuildForm = false) {
   if (!stabAvailable || !stabData) return;
 
   renderStabProfileSelect();
+  renderStabPresetsCard();
   if (rebuildForm) {
     renderStabGlobalForm();
     renderStabBoardCards();
@@ -772,7 +925,7 @@ function renderStabilizationView(rebuildForm = false) {
   renderStabLiveStatus();
 
   const saveBtn = $('stab-save-btn');
-  if (saveBtn) saveBtn.disabled = stabSaving || !stabSelectedProfile;
+  if (saveBtn) saveBtn.disabled = stabSaving || (!stabSelectedProfile && !stabEditingPresetId);
 }
 
 function validateStabConfig(cfg) {
@@ -813,8 +966,8 @@ function validateStabConfig(cfg) {
   return null;
 }
 
-function buildStabPayload() {
-  if (!stabDraft || !stabSelectedProfile) return null;
+function buildStabConfigObject() {
+  if (!stabDraft) return null;
   const overrides = {};
   for (const [key, ov] of Object.entries(stabDraft.board_overrides || {})) {
     if (!ov || typeof ov !== 'object') continue;
@@ -831,22 +984,29 @@ function buildStabPayload() {
     overrides[String(key)] = clean;
   }
   return {
+    enabled: Boolean(stabDraft.enabled),
+    recover_below_c: Math.round(Number(stabDraft.recover_below_c)),
+    throttle_from_c: Math.round(Number(stabDraft.throttle_from_c)),
+    fast_throttle_from_c: Math.round(Number(stabDraft.fast_throttle_from_c)),
+    step_down_mhz: Math.round(Number(stabDraft.step_down_mhz)),
+    step_down_interval_secs: Math.round(Number(stabDraft.step_down_interval_secs)),
+    fast_heat_stop_secs: Math.round(Number(stabDraft.fast_heat_stop_secs)),
+    recover_hold_secs: Math.round(Number(stabDraft.recover_hold_secs)),
+    recover_step_mhz: Math.round(Number(stabDraft.recover_step_mhz)),
+    min_freq_mhz: Math.round(Number(stabDraft.min_freq_mhz)),
+    throttle_neighbors_on_sustained_heat: Boolean(stabDraft.throttle_neighbors_on_sustained_heat),
+    safe_frequencies_mhz: normalizeFreqLadder(stabDraft.safe_frequencies_mhz),
+    board_overrides: overrides
+  };
+}
+
+function buildStabPayload() {
+  const cfg = buildStabConfigObject();
+  if (!cfg || !stabSelectedProfile) return null;
+  return {
     profile_name: stabSelectedProfile,
-    stabilization: {
-      enabled: Boolean(stabDraft.enabled),
-      recover_below_c: Math.round(Number(stabDraft.recover_below_c)),
-      throttle_from_c: Math.round(Number(stabDraft.throttle_from_c)),
-      fast_throttle_from_c: Math.round(Number(stabDraft.fast_throttle_from_c)),
-      step_down_mhz: Math.round(Number(stabDraft.step_down_mhz)),
-      step_down_interval_secs: Math.round(Number(stabDraft.step_down_interval_secs)),
-      fast_heat_stop_secs: Math.round(Number(stabDraft.fast_heat_stop_secs)),
-      recover_hold_secs: Math.round(Number(stabDraft.recover_hold_secs)),
-      recover_step_mhz: Math.round(Number(stabDraft.recover_step_mhz)),
-      min_freq_mhz: Math.round(Number(stabDraft.min_freq_mhz)),
-      throttle_neighbors_on_sustained_heat: Boolean(stabDraft.throttle_neighbors_on_sustained_heat),
-      safe_frequencies_mhz: normalizeFreqLadder(stabDraft.safe_frequencies_mhz),
-      board_overrides: overrides
-    }
+    stabilization_preset_id: null,
+    stabilization: cfg
   };
 }
 
@@ -890,6 +1050,10 @@ async function loadStabilization(authenticate = false) {
 }
 
 async function saveStabilization() {
+  if (stabEditingPresetId) {
+    await updateActiveStabPreset();
+    return;
+  }
   if (stabSaving || !stabAvailable || !stabSelectedProfile) return;
   const payload = buildStabPayload();
   if (!payload) return;
@@ -925,6 +1089,142 @@ async function saveStabilization() {
   }
 }
 
+async function bindStabPresetToProfile(presetId) {
+  if (stabSaving || !stabAvailable || !stabSelectedProfile) return;
+  stabSaving = true;
+  if ($('stab-preset-message')) text('stab-preset-message', '');
+  renderStabilizationView(false);
+  try {
+    const payload = {
+      profile_name: stabSelectedProfile,
+      stabilization_preset_id: presetId || null
+    };
+    if (!presetId) {
+      const cfg = buildStabConfigObject();
+      if (cfg) payload.stabilization = cfg;
+    }
+    const updated = await stabRequest('POST', payload);
+    stabData = updated;
+    stabAvailable = updated?.available !== false;
+    stabEditingPresetId = null;
+    seedStabDraftFromProfile(stabSelectedProfile, true);
+    markStabDirty(false);
+    renderStabilizationView(true);
+    if ($('stab-preset-message')) {
+      text('stab-preset-message', presetId ? t('stabPresetBoundSaved') : t('stabPresetUnboundSaved'));
+    }
+  } catch (error) {
+    if ($('stab-preset-message')) text('stab-preset-message', error?.message || t('errorUnavailable'));
+  } finally {
+    stabSaving = false;
+    renderStabilizationView(false);
+  }
+}
+
+async function saveAsNewStabPreset() {
+  if (stabSaving || !stabAvailable) return;
+  const nameInput = $('stab-new-preset-name');
+  const name = (nameInput?.value ?? '').trim();
+  if (!name || name.length > 64) {
+    if ($('stab-preset-message')) text('stab-preset-message', t('stabPresetNameRequired'));
+    return;
+  }
+  const cfg = buildStabConfigObject();
+  if (!cfg) return;
+  const err = validateStabConfig(cfg);
+  if (err) {
+    if ($('stab-preset-message')) text('stab-preset-message', err);
+    return;
+  }
+  const id = makeStabPresetId(name);
+  stabSaving = true;
+  if ($('stab-preset-message')) text('stab-preset-message', '');
+  renderStabilizationView(false);
+  try {
+    const updated = await stabRequest('POST', {
+      action: 'save_preset',
+      preset: { id, name, config: cfg }
+    });
+    stabData = updated;
+    stabAvailable = updated?.available !== false;
+    if (nameInput) nameInput.value = '';
+    stabEditingPresetId = id;
+    seedStabDraftFromProfile(stabSelectedProfile, true);
+    markStabDirty(false);
+    renderStabilizationView(true);
+    if ($('stab-preset-message')) text('stab-preset-message', t('stabPresetSaved', { name }));
+  } catch (error) {
+    if ($('stab-preset-message')) text('stab-preset-message', error?.message || t('errorUnavailable'));
+  } finally {
+    stabSaving = false;
+    renderStabilizationView(false);
+  }
+}
+
+async function updateActiveStabPreset() {
+  if (stabSaving || !stabAvailable || !stabEditingPresetId) return;
+  const existing = getStabPresets().find(p => p.id === stabEditingPresetId);
+  if (!existing) return;
+  const cfg = buildStabConfigObject();
+  if (!cfg) return;
+  const err = validateStabConfig(cfg);
+  if (err) {
+    text('stab-save-message', err);
+    return;
+  }
+  stabSaving = true;
+  text('stab-save-message', '');
+  if ($('stab-preset-message')) text('stab-preset-message', '');
+  renderStabilizationView(false);
+  try {
+    const updated = await stabRequest('POST', {
+      action: 'save_preset',
+      preset: { id: existing.id, name: existing.name, config: cfg }
+    });
+    stabData = updated;
+    stabAvailable = updated?.available !== false;
+    seedStabDraftFromProfile(stabSelectedProfile, true);
+    markStabDirty(false);
+    renderStabilizationView(true);
+    const msg = t('stabPresetUpdated', { name: existing.name });
+    text('stab-save-message', msg);
+    if ($('stab-preset-message')) text('stab-preset-message', msg);
+  } catch (error) {
+    text('stab-save-message', error?.message || t('errorUnavailable'));
+  } finally {
+    stabSaving = false;
+    renderStabilizationView(false);
+  }
+}
+
+async function deleteActiveStabPreset() {
+  if (stabSaving || !stabAvailable || !stabEditingPresetId) return;
+  const existing = getStabPresets().find(p => p.id === stabEditingPresetId);
+  if (!existing) return;
+  if (!window.confirm(t('stabPresetConfirmDelete', { name: existing.name }))) return;
+  stabSaving = true;
+  if ($('stab-preset-message')) text('stab-preset-message', '');
+  renderStabilizationView(false);
+  try {
+    const updated = await stabRequest('POST', {
+      action: 'delete_preset',
+      preset_id: existing.id
+    });
+    stabData = updated;
+    stabAvailable = updated?.available !== false;
+    stabEditingPresetId = null;
+    seedStabDraftFromProfile(stabSelectedProfile, true);
+    markStabDirty(false);
+    renderStabilizationView(true);
+    if ($('stab-preset-message')) text('stab-preset-message', t('stabPresetDeleted', { name: existing.name }));
+  } catch (error) {
+    if ($('stab-preset-message')) text('stab-preset-message', error?.message || t('errorUnavailable'));
+  } finally {
+    stabSaving = false;
+    renderStabilizationView(false);
+  }
+}
+
 function bindStabilization() {
   const signIn = $('stab-sign-in-btn');
   if (signIn) {
@@ -940,8 +1240,42 @@ function bindStabilization() {
     profileSelect.addEventListener('change', () => {
       const next = profileSelect.value;
       if (!next) return;
+      stabEditingPresetId = null;
       text('stab-save-message', '');
+      if ($('stab-preset-message')) text('stab-preset-message', '');
       seedStabDraftFromProfile(next, true);
+      renderStabilizationView(true);
+    });
+  }
+
+  const profilePresetBind = $('stab-profile-preset-select');
+  if (profilePresetBind) {
+    profilePresetBind.addEventListener('change', () => {
+      void bindStabPresetToProfile(profilePresetBind.value);
+    });
+  }
+
+  const saveAsPresetBtn = $('stab-save-as-preset-btn');
+  if (saveAsPresetBtn) {
+    saveAsPresetBtn.addEventListener('click', () => void saveAsNewStabPreset());
+  }
+
+  const updatePresetBtn = $('stab-update-preset-btn');
+  if (updatePresetBtn) {
+    updatePresetBtn.addEventListener('click', () => void updateActiveStabPreset());
+  }
+
+  const deletePresetBtn = $('stab-delete-preset-btn');
+  if (deletePresetBtn) {
+    deletePresetBtn.addEventListener('click', () => void deleteActiveStabPreset());
+  }
+
+  const backToProfileBtn = $('stab-back-to-profile-btn');
+  if (backToProfileBtn) {
+    backToProfileBtn.addEventListener('click', () => {
+      stabEditingPresetId = null;
+      if ($('stab-preset-message')) text('stab-preset-message', '');
+      seedStabDraftFromProfile(stabSelectedProfile, true);
       renderStabilizationView(true);
     });
   }

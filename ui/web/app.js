@@ -1403,8 +1403,10 @@ function renderOperatingNavigation() {
   if ($('schedule-nav-link')) $('schedule-nav-link').hidden = !profiles;
   if ($('schedule-shortcut')) $('schedule-shortcut').hidden = !profiles;
   if ($('tab-profiles')) $('tab-profiles').hidden = !profiles;
+  if ($('tab-freq-presets')) $('tab-freq-presets').hidden = !profiles;
   if ($('tab-pools')) $('tab-pools').hidden = !pools;
   if ($('tab-schedule')) $('tab-schedule').hidden = !profiles;
+  if (typeof renderProfilesPanelTabs === 'function') renderProfilesPanelTabs();
 }
 
 function showNavigation({ toggle, links }, open) {
@@ -1501,6 +1503,12 @@ document.addEventListener('click', event => {
   event.preventDefault();
   const focused = document.activeElement;
   closeMobileMenu(false);
+  if (link.dataset?.profilesPanel && typeof setProfilesPanel === 'function') {
+    setProfilesPanel(link.dataset.profilesPanel);
+  }
+  if (link.dataset?.stabProfile && typeof window.openStabilizationForProfile === 'function') {
+    window.openStabilizationForProfile(link.dataset.stabProfile);
+  }
   if (link.href !== location.href) history.pushState(null, '', link.href);
   restoreView();
   if (focused?.closest('[hidden], .view:not(.active)')) $('page-title').focus({ preventScroll: true });

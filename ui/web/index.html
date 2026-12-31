@@ -232,7 +232,8 @@
       <a href="{{ hashboards_link }}" id="tab-boards" role="tab" data-view="boards" aria-controls="view-boards" aria-selected="{{ hashboards }}" tabindex="{% if hashboards %}0{% else %}-1{% endif %}">{{ catalog.get("hashboards") }}</a>
     </div>
     <nav class="settings-tabs" id="profiles-tabs" data-settings-group="profiles" aria-label="{{ catalog.get("profiles") }}"{% if !operating %} hidden{% endif %}>
-      <a href="{{ profiles_link }}" id="tab-profiles" data-goto="profiles" data-subtab="profiles"{% if profiles %} aria-current="page"{% endif %}>{{ catalog.get("profileList") }}</a>
+      <a href="{{ profiles_link }}" id="tab-profiles" data-goto="profiles" data-subtab="profiles" data-profiles-panel="list"{% if profiles %} aria-current="page"{% endif %}>{{ catalog.get("profileList") }}</a>
+      <a href="{{ profiles_link }}" id="tab-freq-presets" data-goto="profiles" data-profiles-panel="freq-presets">{{ catalog.get("freqPresetsNav") }}</a>
       <a href="{{ pools_link }}" id="tab-pools" data-goto="pools" data-subtab="pools"{% if pools %} aria-current="page"{% endif %}>{{ catalog.get("pools") }}</a>
       <a href="{{ schedule_link }}" id="tab-schedule" data-goto="schedule" data-subtab="schedule"{% if schedule %} aria-current="page"{% endif %}>{{ catalog.get("scheduleNav") }}</a>
     </nav>
@@ -429,6 +430,45 @@
       </div>
     </section>
     <section class="view settings-panel{% if profiles %} active{% endif %}" id="view-tuning" aria-labelledby="page-title" aria-busy="true">
+      <details class="setup-guide profiles-faq-guide" id="profiles-get-started-guide">
+        <summary class="setup-guide-summary">{{ catalog.get("profilesGuideSummary") }}</summary>
+        <div class="setup-guide-body profiles-guide-grid">
+          <div class="profiles-guide-col">
+            <h3 class="profiles-guide-heading">{{ catalog.get("profilesGuideQuickStartTitle") }}</h3>
+            <ol class="setup-guide-steps">
+              <li><strong>{{ catalog.get("profilesGuideStep1Title") }}</strong> {{ catalog.get("profilesGuideStep1Body") }}</li>
+              <li><strong>{{ catalog.get("profilesGuideStep2Title") }}</strong> {{ catalog.get("profilesGuideStep2Body") }}</li>
+              <li><strong>{{ catalog.get("profilesGuideStep3Title") }}</strong> {{ catalog.get("profilesGuideStep3Body") }}</li>
+              <li><strong>{{ catalog.get("profilesGuideStep4Title") }}</strong> {{ catalog.get("profilesGuideStep4Body") }}</li>
+            </ol>
+          </div>
+          <div class="profiles-guide-col">
+            <h3 class="profiles-guide-heading">{{ catalog.get("profilesGuideFaqTitle") }}</h3>
+            <div class="profiles-faq-list">
+              <details class="faq-item">
+                <summary>{{ catalog.get("profilesFaq1Q") }}</summary>
+                <p>{{ catalog.get("profilesFaq1A") }}</p>
+              </details>
+              <details class="faq-item">
+                <summary>{{ catalog.get("profilesFaq2Q") }}</summary>
+                <p>{{ catalog.get("profilesFaq2A") }}</p>
+              </details>
+              <details class="faq-item">
+                <summary>{{ catalog.get("profilesFaq3Q") }}</summary>
+                <p>{{ catalog.get("profilesFaq3A") }}</p>
+              </details>
+              <details class="faq-item">
+                <summary>{{ catalog.get("profilesFaq4Q") }}</summary>
+                <p>{{ catalog.get("profilesFaq4A") }}</p>
+              </details>
+              <details class="faq-item">
+                <summary>{{ catalog.get("profilesFaq5Q") }}</summary>
+                <p>{{ catalog.get("profilesFaq5A") }}</p>
+              </details>
+            </div>
+          </div>
+        </div>
+      </details>
       <p class="board-connect-note" id="profiles-empty" hidden>{{ catalog.get("profilesEmpty") }}</p>
       <article class="panel settings-card" id="op-auth-card" aria-labelledby="op-auth-title" hidden>
         <div class="panel-heading"><h2 id="op-auth-title">{{ catalog.get("profiles") }}</h2></div>
@@ -440,6 +480,7 @@
           </div>
         </div>
       </article>
+      <div id="profiles-tab-list" class="settings-stack">
       <div class="panel profile-status-grid profile-strip" id="profile-status" hidden>
         <div>
           <span class="muted">{{ catalog.get("poolNow") }}</span>
@@ -452,10 +493,6 @@
           <select id="op-next-profile" disabled hidden><option value="">—</option></select>
           <div class="profile-quick-actions">
             <button type="button" class="secondary-button" id="op-apply-profile" hidden></button>
-            <label class="checkbox-inline profile-autostart-toggle" id="op-boot-autostart-wrap" hidden>
-              <input id="op-boot-autostart" type="checkbox">
-              <span>{{ catalog.get("profileBootAutostart") }}</span>
-            </label>
           </div>
           <p class="muted" id="op-profile-change-status" aria-live="polite"></p>
           <p id="op-profile-message" role="status"></p>
@@ -486,81 +523,121 @@
               <label>{{ catalog.get("profileEditorNameLabel") }}
                 <input id="profile-edit-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("profileEditorNamePlaceholder") }}" required>
               </label>
-              <label>{{ catalog.get("profileEditorBaseFreqLabel") }}
-                <input id="profile-edit-freq" type="number" min="400" max="894" step="5" value="700" required>
-              </label>
             </div>
-            <div class="profile-freq-slider-block">
-              <input id="profile-edit-freq-range" type="range" min="400" max="894" step="5" value="700" aria-label="{{ catalog.get("profileEditorBaseFreqLabel") }}">
-              <div class="range-labels"><span>400 MHz</span><span>650 MHz</span><span>894 MHz</span></div>
-              <div class="pill-group profile-freq-picks">
-                <button type="button" class="pill-btn" data-profile-freq-pick="500">500 MHz</button>
-                <button type="button" class="pill-btn" data-profile-freq-pick="600">600 MHz</button>
-                <button type="button" class="pill-btn" data-profile-freq-pick="700">700 MHz</button>
-                <button type="button" class="pill-btn" data-profile-freq-pick="800">800 MHz</button>
-                <button type="button" class="pill-btn" data-profile-freq-pick="825">825 MHz</button>
-                <button type="button" class="pill-btn" data-profile-freq-pick="850">850 MHz</button>
+            <div class="profile-entity-section">
+              <div class="profile-entity-head">
+                <label class="profile-entity-select-label" for="profile-edit-freq-preset">{{ catalog.get("profileEntityFreqTitle") }}</label>
+                <select id="profile-edit-freq-preset"></select>
               </div>
-            </div>
-            <div class="profile-overrides-block">
-              <div class="profile-overrides-head">
-                <div>
-                  <h3>{{ catalog.get("profileOverridesTitle") }}</h3>
-                  <p class="field-hint">{{ catalog.get("profileOverridesHint") }}</p>
-                </div>
-                <button type="button" class="secondary-button btn-sm" id="profile-edit-reset-overrides">{{ catalog.get("profileResetOverrides") }}</button>
-              </div>
-              <div class="profile-boards-grid">
-                <fieldset class="profile-board-box">
-                  <legend>{{ catalog.get("profileBoard1") }}</legend>
-                  <label>{{ catalog.get("profileBoardFreqLabel") }}
-                    <input id="profile-edit-board-0" type="number" min="400" max="894" step="5" placeholder="700">
-                  </label>
-                  <div class="profile-chip-grid">
-                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-0-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-0-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-0-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                  </div>
-                </fieldset>
-                <fieldset class="profile-board-box">
-                  <legend>{{ catalog.get("profileBoard2") }}</legend>
-                  <label>{{ catalog.get("profileBoardFreqLabel") }}
-                    <input id="profile-edit-board-1" type="number" min="400" max="894" step="5" placeholder="700">
-                  </label>
-                  <div class="profile-chip-grid">
-                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-1-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-1-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-1-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                  </div>
-                </fieldset>
-                <fieldset class="profile-board-box">
-                  <legend>{{ catalog.get("profileBoard3") }}</legend>
-                  <label>{{ catalog.get("profileBoardFreqLabel") }}
-                    <input id="profile-edit-board-2" type="number" min="400" max="894" step="5" placeholder="700">
-                  </label>
-                  <div class="profile-chip-grid">
-                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-2-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-2-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-2-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
-                  </div>
-                </fieldset>
-              </div>
-            </div>
-            <div class="settings-fields profile-optional-fields">
-              <div class="scanner-fan-field">
-                <span class="field-label">{{ catalog.get("profileFanOverrideLabel") }}</span>
-                <div class="scanner-fan-controls">
-                  <label class="checkbox-inline"><input id="profile-edit-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
-                  <input id="profile-edit-fan-percent" type="number" min="30" max="100" step="5" value="80" disabled>
+              <div class="profile-freq-preview-box" id="profile-edit-freq-preview" hidden>
+                <div class="profile-meta-chips" id="profile-edit-freq-preview-chips"></div>
+                <div class="profile-entity-inline-actions">
+                  <button type="button" class="secondary-button btn-sm" id="profile-edit-open-freq-preset-btn">{{ catalog.get("profileEditFreqPresetBtn") }}</button>
+                  <button type="button" class="text-button btn-sm" id="profile-edit-detach-freq-btn">{{ catalog.get("profileDetachFreqPresetBtn") }}</button>
                 </div>
               </div>
-              <div class="scanner-fan-field" id="profile-edit-voltage-row" hidden>
-                <span class="field-label">{{ catalog.get("profileVoltageOverrideLabel") }}</span>
-                <div class="scanner-fan-controls">
-                  <label class="checkbox-inline"><input id="profile-edit-voltage-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
-                  <input id="profile-edit-voltage-mv" type="number" min="400" max="1500" step="10" value="750" disabled>
+              <div id="profile-edit-custom-freq-fields">
+                <div class="settings-fields profile-editor-top-fields">
+                  <label>{{ catalog.get("profileEditorBaseFreqLabel") }}
+                    <input id="profile-edit-freq" type="number" min="400" max="894" step="5" value="700" required>
+                  </label>
+                </div>
+                <div class="profile-freq-slider-block">
+                  <input id="profile-edit-freq-range" type="range" min="400" max="894" step="5" value="700" aria-label="{{ catalog.get("profileEditorBaseFreqLabel") }}">
+                  <div class="range-labels"><span>400 MHz</span><span>650 MHz</span><span>894 MHz</span></div>
+                  <div class="pill-group profile-freq-picks">
+                    <button type="button" class="pill-btn" data-profile-freq-pick="500">500 MHz</button>
+                    <button type="button" class="pill-btn" data-profile-freq-pick="600">600 MHz</button>
+                    <button type="button" class="pill-btn" data-profile-freq-pick="700">700 MHz</button>
+                    <button type="button" class="pill-btn" data-profile-freq-pick="800">800 MHz</button>
+                    <button type="button" class="pill-btn" data-profile-freq-pick="825">825 MHz</button>
+                    <button type="button" class="pill-btn" data-profile-freq-pick="850">850 MHz</button>
+                  </div>
+                </div>
+                <div class="profile-overrides-block">
+                  <div class="profile-overrides-head">
+                    <div>
+                      <h3>{{ catalog.get("profileOverridesTitle") }}</h3>
+                      <p class="field-hint">{{ catalog.get("profileOverridesHint") }}</p>
+                    </div>
+                    <button type="button" class="secondary-button btn-sm" id="profile-edit-reset-overrides">{{ catalog.get("profileResetOverrides") }}</button>
+                  </div>
+                  <div class="profile-boards-grid">
+                    <fieldset class="profile-board-box">
+                      <legend>{{ catalog.get("profileBoard1") }}</legend>
+                      <label>{{ catalog.get("profileBoardFreqLabel") }}
+                        <input id="profile-edit-board-0" type="number" min="400" max="894" step="5" placeholder="700">
+                      </label>
+                      <div class="profile-chip-grid">
+                        <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-0-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-0-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-0-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      </div>
+                    </fieldset>
+                    <fieldset class="profile-board-box">
+                      <legend>{{ catalog.get("profileBoard2") }}</legend>
+                      <label>{{ catalog.get("profileBoardFreqLabel") }}
+                        <input id="profile-edit-board-1" type="number" min="400" max="894" step="5" placeholder="700">
+                      </label>
+                      <div class="profile-chip-grid">
+                        <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-1-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-1-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-1-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      </div>
+                    </fieldset>
+                    <fieldset class="profile-board-box">
+                      <legend>{{ catalog.get("profileBoard3") }}</legend>
+                      <label>{{ catalog.get("profileBoardFreqLabel") }}
+                        <input id="profile-edit-board-2" type="number" min="400" max="894" step="5" placeholder="700">
+                      </label>
+                      <div class="profile-chip-grid">
+                        <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-2-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-2-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                        <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-2-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      </div>
+                    </fieldset>
+                  </div>
+                </div>
+                <div class="settings-fields profile-optional-fields">
+                  <div class="scanner-fan-field">
+                    <span class="field-label">{{ catalog.get("profileFanOverrideLabel") }}</span>
+                    <div class="scanner-fan-controls">
+                      <label class="checkbox-inline"><input id="profile-edit-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                      <input id="profile-edit-fan-percent" type="number" min="30" max="100" step="5" value="80" disabled>
+                    </div>
+                  </div>
+                  <div class="scanner-fan-field" id="profile-edit-voltage-row" hidden>
+                    <span class="field-label">{{ catalog.get("profileVoltageOverrideLabel") }}</span>
+                    <div class="scanner-fan-controls">
+                      <label class="checkbox-inline"><input id="profile-edit-voltage-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                      <input id="profile-edit-voltage-mv" type="number" min="400" max="1500" step="10" value="750" disabled>
+                    </div>
+                  </div>
+                </div>
+                <div class="profile-save-as-preset-row">
+                  <input id="profile-edit-save-preset-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("freqPresetNamePlaceholder") }}">
+                  <button type="button" class="secondary-button btn-sm" id="profile-edit-save-as-freq-preset-btn">{{ catalog.get("profileSaveAsFreqPresetBtn") }}</button>
                 </div>
               </div>
+            </div>
+            <div class="profile-entity-section">
+              <div class="profile-entity-head">
+                <label class="profile-entity-select-label" for="profile-edit-pool-preset">{{ catalog.get("profileEntityPoolTitle") }}</label>
+                <div class="profile-entity-select-row">
+                  <select id="profile-edit-pool-preset"></select>
+                  <a class="secondary-button btn-sm" href="{{ pools_link }}" data-goto="pools">{{ catalog.get("profileManagePoolsLink") }}</a>
+                </div>
+              </div>
+            </div>
+            <div class="profile-entity-section">
+              <div class="profile-entity-head">
+                <label class="profile-entity-select-label" for="profile-edit-stab-preset">{{ catalog.get("profileEntityStabTitle") }}</label>
+                <div class="profile-entity-select-row">
+                  <select id="profile-edit-stab-preset"></select>
+                  <a class="secondary-button btn-sm" href="{{ stabilization_link }}" data-goto="stabilization">{{ catalog.get("profileManageStabLink") }}</a>
+                </div>
+              </div>
+              <p class="field-hint" id="profile-edit-stab-summary"></p>
             </div>
             <div class="form-actions">
               <button type="submit" class="primary-button" id="profile-edit-save">{{ catalog.get("profileSaveButton") }}</button>
@@ -570,6 +647,143 @@
           </form>
         </div>
       </article>
+      <article class="panel settings-card" id="profiles-power-events-card" aria-labelledby="profiles-power-events-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <h2 id="profiles-power-events-title">{{ catalog.get("scheduleEventsTitle") }}</h2>
+            <p class="muted">{{ catalog.get("scheduleEventsDesc") }}</p>
+          </div>
+        </div>
+        <div class="settings-body schedule-events-body">
+          <label class="checkbox-inline" id="op-boot-autostart-wrap">
+            <input type="checkbox" id="op-boot-autostart">
+            <span>{{ catalog.get("scheduleBootAutostartLabel") }}</span>
+          </label>
+          <div class="schedule-stop-event-row">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="profiles-stop-enabled">
+              <span>{{ catalog.get("scheduleStopEnabledLabel") }}</span>
+            </label>
+            <select id="profiles-stop-profile" aria-label="{{ catalog.get("scheduleProfileLabel") }}"></select>
+          </div>
+          <p class="field-hint">{{ catalog.get("scheduleStopProfileHint") }}</p>
+          <div class="form-actions">
+            <button type="button" class="primary-button" id="profiles-power-save-btn">{{ catalog.get("profilesPowerSaveBtn") }}</button>
+            <p id="profiles-power-message" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </article>
+      </div>
+      <div id="profiles-tab-freq-presets" class="settings-stack" hidden>
+        <article class="panel settings-card" id="freq-presets-workspace" aria-labelledby="freq-presets-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="freq-presets-title">{{ catalog.get("freqPresetsTitle") }}</h2>
+              <p class="muted">{{ catalog.get("freqPresetsDesc") }}</p>
+              <p id="freq-presets-message" role="status" aria-live="polite"></p>
+            </div>
+            <button type="button" class="primary-button btn-sm" id="freq-preset-new-btn">+ {{ catalog.get("freqPresetNewBtn") }}</button>
+          </div>
+          <div class="settings-body">
+            <p class="muted" id="freq-presets-empty" hidden>{{ catalog.get("freqPresetsEmpty") }}</p>
+            <ul id="freq-presets-list" class="profile-list"></ul>
+          </div>
+        </article>
+        <article class="panel settings-card" id="freq-preset-editor-card" aria-labelledby="freq-preset-editor-title" hidden>
+          <div class="panel-heading">
+            <h2 id="freq-preset-editor-title">{{ catalog.get("freqPresetEditorNewTitle") }}</h2>
+          </div>
+          <div class="settings-body">
+            <form id="freq-preset-editor-form" novalidate>
+              <div class="settings-fields profile-editor-top-fields">
+                <label>{{ catalog.get("freqPresetNameLabel") }}
+                  <input id="freq-preset-edit-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("freqPresetNamePlaceholder") }}" required>
+                </label>
+                <label>{{ catalog.get("profileEditorBaseFreqLabel") }}
+                  <input id="freq-preset-edit-freq" type="number" min="400" max="894" step="5" value="700" required>
+                </label>
+              </div>
+              <div class="profile-freq-slider-block">
+                <input id="freq-preset-edit-freq-range" type="range" min="400" max="894" step="5" value="700" aria-label="{{ catalog.get("profileEditorBaseFreqLabel") }}">
+                <div class="range-labels"><span>400 MHz</span><span>650 MHz</span><span>894 MHz</span></div>
+                <div class="pill-group profile-freq-picks">
+                  <button type="button" class="pill-btn" data-fp-freq-pick="500">500 MHz</button>
+                  <button type="button" class="pill-btn" data-fp-freq-pick="600">600 MHz</button>
+                  <button type="button" class="pill-btn" data-fp-freq-pick="700">700 MHz</button>
+                  <button type="button" class="pill-btn" data-fp-freq-pick="800">800 MHz</button>
+                  <button type="button" class="pill-btn" data-fp-freq-pick="825">825 MHz</button>
+                  <button type="button" class="pill-btn" data-fp-freq-pick="850">850 MHz</button>
+                </div>
+              </div>
+              <div class="profile-overrides-block">
+                <div class="profile-overrides-head">
+                  <div>
+                    <h3>{{ catalog.get("profileOverridesTitle") }}</h3>
+                    <p class="field-hint">{{ catalog.get("profileOverridesHint") }}</p>
+                  </div>
+                  <button type="button" class="secondary-button btn-sm" id="freq-preset-reset-overrides">{{ catalog.get("profileResetOverrides") }}</button>
+                </div>
+                <div class="profile-boards-grid">
+                  <fieldset class="profile-board-box">
+                    <legend>{{ catalog.get("profileBoard1") }}</legend>
+                    <label>{{ catalog.get("profileBoardFreqLabel") }}
+                      <input id="freq-preset-board-0" type="number" min="400" max="894" step="5" placeholder="700">
+                    </label>
+                    <div class="profile-chip-grid">
+                      <label>{{ catalog.get("profileChipShort1") }}<input id="freq-preset-chip-0-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort2") }}<input id="freq-preset-chip-0-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort3") }}<input id="freq-preset-chip-0-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="profile-board-box">
+                    <legend>{{ catalog.get("profileBoard2") }}</legend>
+                    <label>{{ catalog.get("profileBoardFreqLabel") }}
+                      <input id="freq-preset-board-1" type="number" min="400" max="894" step="5" placeholder="700">
+                    </label>
+                    <div class="profile-chip-grid">
+                      <label>{{ catalog.get("profileChipShort1") }}<input id="freq-preset-chip-1-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort2") }}<input id="freq-preset-chip-1-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort3") }}<input id="freq-preset-chip-1-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="profile-board-box">
+                    <legend>{{ catalog.get("profileBoard3") }}</legend>
+                    <label>{{ catalog.get("profileBoardFreqLabel") }}
+                      <input id="freq-preset-board-2" type="number" min="400" max="894" step="5" placeholder="700">
+                    </label>
+                    <div class="profile-chip-grid">
+                      <label>{{ catalog.get("profileChipShort1") }}<input id="freq-preset-chip-2-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort2") }}<input id="freq-preset-chip-2-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                      <label>{{ catalog.get("profileChipShort3") }}<input id="freq-preset-chip-2-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+              <div class="settings-fields profile-optional-fields">
+                <div class="scanner-fan-field">
+                  <span class="field-label">{{ catalog.get("profileFanOverrideLabel") }}</span>
+                  <div class="scanner-fan-controls">
+                    <label class="checkbox-inline"><input id="freq-preset-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                    <input id="freq-preset-fan-percent" type="number" min="30" max="100" step="5" value="80" disabled>
+                  </div>
+                </div>
+                <div class="scanner-fan-field" id="freq-preset-voltage-row" hidden>
+                  <span class="field-label">{{ catalog.get("profileVoltageOverrideLabel") }}</span>
+                  <div class="scanner-fan-controls">
+                    <label class="checkbox-inline"><input id="freq-preset-voltage-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                    <input id="freq-preset-voltage-mv" type="number" min="400" max="1500" step="10" value="750" disabled>
+                  </div>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="primary-button" id="freq-preset-save">{{ catalog.get("freqPresetSaveBtn") }}</button>
+                <button type="button" class="secondary-button" id="freq-preset-cancel">{{ catalog.get("cancelAction") }}</button>
+                <p id="freq-preset-editor-message" role="status" aria-live="polite"></p>
+              </div>
+            </form>
+          </div>
+        </article>
+      </div>
     </section>
     <section class="view settings-panel pool-view{% if pools %} active{% endif %}" id="view-pools" aria-labelledby="page-title" aria-busy="true">
       <p class="board-connect-note" id="pools-empty" hidden>{{ catalog.get("poolsEmpty") }}</p>
@@ -929,22 +1143,21 @@
             <div class="panel-heading">
               <div>
                 <h2>{{ catalog.get("scheduleEventsTitle") }}</h2>
-                <p class="muted">{{ catalog.get("scheduleEventsDesc") }}</p>
+                <p class="muted">{{ catalog.get("scheduleEventsReadOnlyDesc") }}</p>
               </div>
+              <a class="secondary-button btn-sm" id="schedule-configure-events-link" href="{{ profiles_link }}" data-goto="profiles">{{ catalog.get("scheduleConfigureInProfilesLink") }}</a>
             </div>
-            <div class="settings-body schedule-events-body">
-              <label class="checkbox-inline">
-                <input type="checkbox" id="schedule-boot-autostart">
-                <span>{{ catalog.get("scheduleBootAutostartLabel") }}</span>
-              </label>
-              <div class="schedule-stop-event-row">
-                <label class="checkbox-inline">
-                  <input type="checkbox" id="schedule-stop-enabled">
-                  <span>{{ catalog.get("scheduleStopEnabledLabel") }}</span>
-                </label>
-                <select id="schedule-stop-profile" aria-label="{{ catalog.get("scheduleProfileLabel") }}"></select>
-              </div>
-              <p class="field-hint">{{ catalog.get("scheduleStopProfileHint") }}</p>
+            <div class="settings-body">
+              <dl class="schedule-status-strip">
+                <div class="schedule-status-item">
+                  <dt>{{ catalog.get("scheduleBootAutostartLabel") }}</dt>
+                  <dd id="schedule-boot-summary">—</dd>
+                </div>
+                <div class="schedule-status-item">
+                  <dt>{{ catalog.get("scheduleStopEnabledLabel") }}</dt>
+                  <dd id="schedule-stop-summary">—</dd>
+                </div>
+              </dl>
             </div>
           </article>
 
@@ -1378,6 +1591,37 @@
             <span class="tag" id="stab-mining-pill">—</span>
           </div>
         </div>
+        <article class="panel settings-card" id="stab-presets-card" aria-labelledby="stab-presets-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="stab-presets-title">{{ catalog.get("stabPresetsTitle") }}</h2>
+              <p class="muted">{{ catalog.get("stabPresetsDesc") }}</p>
+            </div>
+            <label class="stab-profile-picker" id="stab-profile-preset-bind-wrap">
+              <span class="muted">{{ catalog.get("stabProfilePresetBindLabel") }}</span>
+              <select id="stab-profile-preset-select"></select>
+            </label>
+          </div>
+          <div class="settings-body stab-presets-body">
+            <div class="stab-presets-list" id="stab-presets-list"></div>
+            <div class="stab-preset-mode-banner" id="stab-edit-mode-banner" hidden>
+              <div class="stab-preset-mode-copy">
+                <strong id="stab-edit-mode-title"></strong>
+                <span class="muted" id="stab-edit-mode-linked"></span>
+              </div>
+              <div class="stab-preset-mode-actions">
+                <button type="button" class="primary-button btn-sm" id="stab-update-preset-btn">{{ catalog.get("stabUpdatePresetBtn") }}</button>
+                <button type="button" class="secondary-button btn-sm danger-button" id="stab-delete-preset-btn">{{ catalog.get("stabDeletePresetBtn") }}</button>
+                <button type="button" class="text-button btn-sm" id="stab-back-to-profile-btn">{{ catalog.get("stabBackToProfileBtn") }}</button>
+              </div>
+            </div>
+            <div class="stab-preset-create-row">
+              <input id="stab-new-preset-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("stabNewPresetPlaceholder") }}">
+              <button type="button" class="secondary-button btn-sm" id="stab-save-as-preset-btn">{{ catalog.get("stabSaveAsPresetBtn") }}</button>
+              <p id="stab-preset-message" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </article>
         <article class="panel settings-card" id="stab-template-card" aria-labelledby="stab-template-title">
           <div class="panel-heading">
             <div>

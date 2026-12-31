@@ -1195,4 +1195,45 @@ mod tests {
 
         mock_agent.join().unwrap();
     }
+
+    #[test]
+    fn get_pools_forwards_linked_profiles_map_untouched() {
+        let auth = "Basic YWRtaW46c2VjcmV0";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req = read_request(&mut stream).unwrap().unwrap();
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.path, "/api/pools");
+            let body = json!({
+                "revision": 3,
+                "pools": [],
+                "presets": [{ "id": "preset-kryptex", "name": "Kryptex", "pools": [] }],
+                "active_preset_id": "preset-kryptex",
+                "linked_profiles": { "preset-kryptex": ["Profile 1", "Night"] }
+            });
+            let _ = json_response(&mut stream, 200, &body, false, None);
+        });
+
+        let proxy = PoolsProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::Exact("http://localhost:8080".to_owned()),
+            None,
+        );
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/pools HTTP/1.1\r\nHost: localhost\r\nAuthorization: {auth}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            parsed["linked_profiles"]["preset-kryptex"],
+            json!(["Profile 1", "Night"])
+        );
+        handle.join().unwrap();
+    }
 }
