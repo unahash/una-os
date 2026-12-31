@@ -19,6 +19,8 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
     let boards = fs::read_to_string(root.join("ui/web/boards.js")).unwrap();
     let history = fs::read_to_string(root.join("ui/web/history.js")).unwrap();
     let operating = fs::read_to_string(root.join("ui/web/operating.js")).unwrap();
+    let scanner = fs::read_to_string(root.join("ui/web/scanner.js")).unwrap();
+    let stabilization = fs::read_to_string(root.join("ui/web/stabilization.js")).unwrap();
     let services = fs::read_to_string(root.join("ui/web/services.js")).unwrap();
     let app = fs::read_to_string(root.join("ui/web/app.js")).unwrap();
     let bootstrap = "restoreView();\nwindow.setInterval(refresh, 5000);";
@@ -26,7 +28,8 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
     let app = app.replacen(bootstrap, "", 1);
     let fake_dom = r#"
       class Element {
-        constructor(){ this.dataset={}; this.children=[]; this.textContent=''; this.hidden=false; this.value=''; this.attributes={}; this.events={}; const classes=new Set(); this.classList={toggle(name,force){if(force===undefined)force=!classes.has(name);if(force)classes.add(name);else classes.delete(name);return force},contains(name){return classes.has(name)},add(name){classes.add(name)},remove(name){classes.delete(name)}}; }
+        constructor(){ this._id=''; this.dataset={}; this.children=[]; this.textContent=''; this.hidden=false; this.value=''; this.attributes={}; this.events={}; const classes=new Set(); this.classList={toggle(name,force){if(force===undefined)force=!classes.has(name);if(force)classes.add(name);else classes.delete(name);return force},contains(name){return classes.has(name)},add(name){classes.add(name)},remove(name){classes.delete(name)}}; }
+        get id(){return this._id} set id(v){this._id=String(v??''); if(this._id)nodes.set(this._id,this)}
         append(...xs){this.children.push(...xs)} replaceChildren(...xs){this.children=xs}
         setAttribute(k,v){this.attributes[k]=String(v)} getAttribute(k){return this.attributes[k]??null} removeAttribute(k){delete this.attributes[k]} addEventListener(k,fn){(this.events[k]??=[]).push(fn)} contains(){return false}
         dispatch(k,event={}){event.target??=this;event.preventDefault??=()=>{event.defaultPrevented=true};for(const fn of this.events[k]??[])fn(event)} focus(){document.activeElement=this} click(){this.dispatch('click',{button:0})} closest(){return this}
@@ -38,7 +41,7 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
       const navLinks=['overview','boards'].map(name=>{let x=new Element();x.dataset.goto=name;x.dataset.navRoute=name;x.href='http://local/overview/'+(name==='boards'?'hashboards':'summary')+'?scenario=empty&lang=ar';return x});
       get('una-nav-overview').hidden=true;
       const docEvents={};
-      globalThis.document={documentElement:{lang:'en'},hidden:false,getElementById:get,createElement:()=>new Element(),createElementNS:()=>new Element(),createTextNode(value){const node=new Element();node.textContent=value;return node},addEventListener(k,fn){(docEvents[k]??=[]).push(fn)},querySelector(s){return s==='main[data-view]'?harnessMain:links[1]},querySelectorAll(){return [...links,...navLinks]}};
+      globalThis.document={documentElement:{lang:'en'},hidden:false,getElementById:get,createElement:()=>new Element(),createElementNS:()=>new Element(),createTextNode(value){const node=new Element();node.textContent=value;return node},addEventListener(k,fn){(docEvents[k]??=[]).push(fn)},querySelector(s){return s==='main[data-view]'?harnessMain:links[1]},querySelectorAll(s){if(s==='#scanner-boards-checks input[type="checkbox"]')return get('scanner-boards-checks').children.map(l=>l.children[0]).filter(Boolean);if(typeof s==='string'&&s.includes('scanner'))return [];return [...links,...navLinks]}};
       globalThis.Intl={NumberFormat:class { format(n){return String(n)} },DateTimeFormat:class { format(n){return String(n)} }};
       globalThis.matchMedia=()=>({matches:false}); globalThis.history={pushState(_state,_title,url){location.href=String(url);let path=location.href.split('?');location.pathname=path[0].replace(location.origin,'');location.search=path.length>1?'?'+path.slice(1).join('?'):''}};
       globalThis.location={origin:'http://local',pathname:'/overview/summary',search:'',hash:'',href:'http://local/overview/summary'};
@@ -58,7 +61,7 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
         serde_json::to_string(&messages).unwrap()
     );
     let script = format!(
-        "{fake_dom}\n{setup}\n{common}\n{boards}\n{history}\n{operating}\n{services}\n{app}\n{checks}"
+        "{fake_dom}\n{setup}\n{common}\n{boards}\n{history}\n{operating}\n{scanner}\n{stabilization}\n{services}\n{app}\n{checks}"
     );
     let mut context = Context::default();
     context

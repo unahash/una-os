@@ -485,12 +485,14 @@ mod tests {
     async fn users_debug_views_metrics_and_new_scripts_are_served_with_strict_csp() {
         assert!(assets::is_view(assets::USERS));
         assert!(assets::is_view(assets::COOLING));
+        assert!(assets::is_view(assets::STABILIZATION));
         assert!(assets::is_view(assets::DEBUG));
         assert!(assets::is_view(assets::SCHEDULE));
         assert!(is_allowed_api_path("/metrics", false));
         assert!(is_allowed_api_path("/api/v1/users", false));
         assert!(is_allowed_api_path("/api/v1/cooling", false));
         assert!(is_allowed_api_path("/api/v1/cooling/pwm", false));
+        assert!(is_allowed_api_path("/api/v1/stabilization", false));
         assert!(is_allowed_api_path("/api/v1/catalog/solutions", false));
         assert!(is_allowed_api_path("/api/v1/catalog/board-support", false));
         assert!(is_allowed_api_path(
@@ -529,7 +531,7 @@ mod tests {
         let app_srv = Arc::clone(&app);
 
         let ui_task = tokio::spawn(async move {
-            for _ in 0..8 {
+            for _ in 0..10 {
                 let (socket, _) = ui_listener.accept().await.unwrap();
                 let app = Arc::clone(&app_srv);
                 let service = service_fn(move |req: Request<Incoming>| {
@@ -594,6 +596,23 @@ mod tests {
         assert!(cooling_resp.contains("id=\"view-cooling\""));
         assert!(cooling_resp.contains("href=\"/favicon.svg\""));
         assert!(cooling_resp.contains("script-src 'self'"));
+
+        let stab_resp = send(
+            "GET /overview/stabilization HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(stab_resp.starts_with("HTTP/1.1 200"));
+        assert!(stab_resp.contains("data-view=\"stabilization\""));
+        assert!(stab_resp.contains("id=\"view-stabilization\""));
+        assert!(stab_resp.contains("<script src=\"/stabilization.js\" defer></script>"));
+        assert!(stab_resp.contains("script-src 'self'"));
+
+        let stab_js =
+            send("GET /stabilization.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(stab_js.starts_with("HTTP/1.1 200"));
+        assert!(stab_js.contains("text/javascript; charset=utf-8"));
+        assert!(stab_js.contains("/api/v1/stabilization"));
 
         let favicon_svg =
             send("GET /favicon.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await;

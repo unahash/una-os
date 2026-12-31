@@ -8,7 +8,7 @@ const mobileMenu = $('una-menu');
 const mobileNavigation = matchMedia('(max-width: 760px)');
 const scenario = new URLSearchParams(location.search).get('scenario');
 const viewNames = { overview: 'summary', boards: 'hashboards', profiles: 'profiles', pools: 'pools',
-  schedule: 'schedule', hardware: 'hardware', cooling: 'cooling', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
+  schedule: 'schedule', hardware: 'hardware', cooling: 'cooling', scanner: 'scanner', stabilization: 'stabilization', debug: 'debug', system: 'system', users: 'users', components: 'components' };
 const overviewMetrics = new Map([
   ['hashrate', 'rate'],
   ['max-chip-temperature', 'temperature'],
@@ -50,7 +50,7 @@ const statusLabels = {
 };
 let restoredView;
 let deviceReadings = new Map();
-const installedViews = { profiles: false, pools: false, schedule: false, hardware: false, cooling: false, scanner: false, debug: false, system: false, users: false, components: false };
+const installedViews = { profiles: false, pools: false, schedule: false, hardware: false, cooling: false, scanner: false, stabilization: false, debug: false, system: false, users: false, components: false };
 const views = {
   summary: {
     section: $('view-overview'),
@@ -97,6 +97,11 @@ const views = {
     section: $('view-scanner'),
     title: t('scannerTitle'),
     description: t('scannerDescription')
+  },
+  stabilization: {
+    section: $('view-stabilization'),
+    title: t('stabilizationTitle'),
+    description: t('stabilizationDescription')
   },
   debug: {
     section: $('view-debug'),
@@ -1292,6 +1297,9 @@ function refresh() {
       if (scannerAvailable && typeof loadScannerReports === 'function') void loadScannerReports();
     });
   }
+  if (main.dataset.view === 'stabilization' && typeof loadStabilization === 'function') {
+    void loadStabilization();
+  }
   if (main.dataset.view === 'hardware' && typeof loadCooling === 'function') {
     void loadCooling();
   }
@@ -1315,7 +1323,8 @@ function refresh() {
   }
   if (main.dataset.view === 'components' || main.dataset.view === 'system' || main.dataset.view === 'users'
       || main.dataset.view === 'hardware' || main.dataset.view === 'cooling' || main.dataset.view === 'hashboards'
-      || main.dataset.view === 'debug' || main.dataset.view === 'schedule' || main.dataset.view === 'summary' || authState === 'unknown') {
+      || main.dataset.view === 'stabilization' || main.dataset.view === 'debug' || main.dataset.view === 'schedule'
+      || main.dataset.view === 'summary' || authState === 'unknown') {
     void loadAuthStatus();
   }
   if (main.dataset.view === 'components') void loadBoardSupport();
@@ -1358,7 +1367,7 @@ function restoreView() {
       link.removeAttribute('aria-current');
     }
   }
-  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', schedule: 'profiles', cooling: 'hardware', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
+  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', schedule: 'profiles', cooling: 'hardware', scanner: 'hardware', stabilization: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
   if ($('profiles-tabs')) $('profiles-tabs').hidden = group !== 'profiles';
   if ($('hardware-tabs')) $('hardware-tabs').hidden = group !== 'hardware';
@@ -1695,6 +1704,7 @@ function refreshAfterSignIn() {
   if (typeof loadCatalogSolutions === 'function') void loadCatalogSolutions(false);
   if (typeof loadSshService === 'function') void loadSshService(false);
   if (typeof loadCooling === 'function') void loadCooling(false);
+  if (typeof loadStabilization === 'function' && main.dataset.view === 'stabilization') void loadStabilization(false);
   if (typeof loadDebugPage === 'function' && main.dataset.view === 'debug') void loadDebugPage(false);
   void loadTelemetryHistory();
   void loadBoardSupport(false);
@@ -1734,7 +1744,7 @@ async function loadAuthStatus(authenticate = false, messageTargetId = 'auth-sign
     authState = 'authenticated';
     authStatus = data;
     authPasswordUpdated = false;
-    for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message', 'users-auth-message', 'debug-auth-message']) {
+    for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message', 'stab-auth-message', 'users-auth-message', 'debug-auth-message']) {
       if ($(id)) text(id, '');
     }
     if (authenticate || wasUnauth) {
@@ -1954,6 +1964,7 @@ bindOperating();
 bindPoolConfig();
 bindAuth();
 if (typeof bindScanner === 'function') bindScanner();
+if (typeof bindStabilization === 'function') bindStabilization();
 if (typeof bindServices === 'function') bindServices();
 if (typeof bindDebug === 'function') bindDebug();
 restoreView();

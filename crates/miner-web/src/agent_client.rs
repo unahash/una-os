@@ -39,6 +39,12 @@ pub enum AgentError {
     Unavailable,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum PostJsonOutcome {
+    Ok(Value),
+    BadRequest(Option<String>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AllowedOrigin {
     Exact(String),
@@ -301,6 +307,48 @@ impl BoardAgentClient {
         )
     }
 
+    pub fn post_json_passthrough_bad_request(
+        &self,
+        path: &str,
+        auth: &HeaderValue,
+        csrf: &str,
+        body: &Value,
+    ) -> Result<PostJsonOutcome, AgentError> {
+        let mut response = self
+            .client
+            .post(format!("{}{path}", self.origin))
+            .header("Host", self.guest_host.as_str())
+            .header("Authorization", auth.clone())
+            .header("Origin", format!("http://{}", self.guest_host))
+            // Wire CSRF headers expected by the loopback board-support agent on hardware.
+            .header("X-Z15e-Token", csrf)
+            .header("X-UNA-Request-Token", csrf)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .send(body.to_string())
+            .map_err(|_| AgentError::Unavailable)?;
+        match response.status().as_u16() {
+            200 => {
+                let bytes = read_bounded(response.body_mut().as_reader(), MAX_AGENT_RESPONSE_BYTES)
+                    .map_err(|_| AgentError::Unavailable)?;
+                let parsed = serde_json::from_slice(&bytes).map_err(|_| AgentError::Unavailable)?;
+                Ok(PostJsonOutcome::Ok(parsed))
+            }
+            400 => {
+                let bytes = read_bounded(response.body_mut().as_reader(), MAX_AGENT_RESPONSE_BYTES)
+                    .unwrap_or_default();
+                Ok(PostJsonOutcome::BadRequest(sanitize_bad_request_error(
+                    &bytes,
+                )))
+            }
+            401 => Err(AgentError::Authenticate),
+            403 => Err(AgentError::Forbidden),
+            404 => Err(AgentError::NotFound),
+            409 | 422 => Err(AgentError::Conflict),
+            _ => Err(AgentError::Unavailable),
+        }
+    }
+
     pub fn forward_raw(
         &self,
         method: &str,
@@ -507,6 +555,51 @@ impl BoardAgentClient {
             .map(str::to_owned)
             .ok_or(AgentError::Unavailable)
     }
+}
+
+fn sanitize_bad_request_error(bytes: &[u8]) -> Option<String> {
+    let parsed: Value = serde_json::from_slice(bytes).ok()?;
+    let raw = parsed.get("error").and_then(Value::as_str)?;
+    let mut cleaned = String::new();
+    let mut last_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !last_space {
+                cleaned.push(' ');
+                last_space = true;
+            }
+        } else {
+            cleaned.push(ch);
+            last_space = false;
+        }
+        if cleaned.chars().count() >= 256 {
+            break;
+        }
+    }
+    let cleaned = cleaned.trim().to_owned();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    if [
+        "http://",
+        "https://",
+        "127.0.0.1",
+        "localhost",
+        "/etc/",
+        "/var/",
+        "/tmp/",
+        "/home/",
+        "/usr/",
+        "/proc/",
+        "/sys/",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        return None;
+    }
+    Some(cleaned)
 }
 
 fn decode_agent_json(

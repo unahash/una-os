@@ -63,7 +63,18 @@ async function scannerRequest(path, body, rawBody = false) {
   const response = await fetch(scannerApiBase + path, options);
   if (response.status === 401) throw Object.assign(new Error(t('updateSignInFailed')), { status: 401 });
   if (response.status === 409) throw Object.assign(new Error(t('scannerStartConflict')), { status: 409 });
-  if (response.status === 400) throw Object.assign(new Error(t('scannerValidationError')), { status: 400 });
+  if (response.status === 400) {
+    let msg = '';
+    try {
+      const errData = await response.json();
+      if (typeof errData?.error === 'string' && errData.error.trim()) {
+        msg = errData.error.trim();
+      }
+    } catch {
+      // Fallback to localized validation error
+    }
+    throw Object.assign(new Error(msg || t('scannerValidationError')), { status: 400 });
+  }
   if (response.status === 404 || response.status === 503) {
     throw Object.assign(new Error(t('errorUnavailable')), { status: response.status });
   }
@@ -166,10 +177,10 @@ function readScannerConfigPayload() {
       || freqMin <= 0 || freqStep <= 0 || freqMin > freqMax) {
     return null;
   }
-  if (!Number.isInteger(stepDuration) || stepDuration < 5 || stepDuration > 3600) return null;
+  if (!Number.isInteger(stepDuration) || stepDuration < 15 || stepDuration > 3600) return null;
   if (!Number.isFinite(maxTemp) || maxTemp < 55 || maxTemp > 85) return null;
   if (!boards.length || !boards.some(Boolean)) return null;
-  if (fanPercent !== null && (!Number.isInteger(fanPercent) || fanPercent < 50 || fanPercent > 100)) {
+  if (fanPercent !== null && (!Number.isInteger(fanPercent) || fanPercent < 35 || fanPercent > 100)) {
     return null;
   }
 
@@ -212,6 +223,7 @@ function updateScannerEstimate() {
   const payload = readScannerConfigPayload();
   if (!payload) {
     el.textContent = '';
+    el.classList.remove('scanner-estimate-warning');
     return;
   }
   const freqSteps = Math.floor((payload.freq_max_mhz - payload.freq_min_mhz) / payload.freq_step_mhz) + 1;
@@ -220,10 +232,16 @@ function updateScannerEstimate() {
     : 1;
   const totalSteps = freqSteps * voltSteps;
   const totalSecs = totalSteps * payload.step_duration_secs;
-  el.textContent = t('scannerEstimate', {
-    steps: displayValue(totalSteps),
-    duration: formatDurationSeconds(totalSecs)
-  });
+  if (totalSteps > 128) {
+    el.classList.add('scanner-estimate-warning');
+    el.textContent = t('scannerTooManySteps', { steps: displayValue(totalSteps) });
+  } else {
+    el.classList.remove('scanner-estimate-warning');
+    el.textContent = t('scannerEstimate', {
+      steps: displayValue(totalSteps),
+      duration: formatDurationSeconds(totalSecs)
+    });
+  }
 }
 
 function isBestStep(step, best) {

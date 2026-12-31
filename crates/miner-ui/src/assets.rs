@@ -18,6 +18,7 @@ pub const SCHEDULE: &str = "/overview/schedule";
 pub const HARDWARE: &str = "/overview/hardware";
 pub const COOLING: &str = "/overview/cooling";
 pub const SCANNER: &str = "/overview/scanner";
+pub const STABILIZATION: &str = "/overview/stabilization";
 pub const DEBUG: &str = "/overview/debug";
 pub const SYSTEM: &str = "/overview/system";
 pub const USERS: &str = "/overview/users";
@@ -34,6 +35,7 @@ pub fn is_view(path: &str) -> bool {
             | HARDWARE
             | COOLING
             | SCANNER
+            | STABILIZATION
             | DEBUG
             | SYSTEM
             | USERS
@@ -70,6 +72,10 @@ pub fn get(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/scanner.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../ui/web/scanner.js"),
+        ),
+        "/stabilization.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../ui/web/stabilization.js"),
         ),
         "/services.js" => (
             "text/javascript; charset=utf-8",
@@ -152,6 +158,7 @@ struct Overview {
     hardware: bool,
     cooling: bool,
     scanner: bool,
+    stabilization: bool,
     debug: bool,
     hardware_group: bool,
     system: bool,
@@ -176,6 +183,7 @@ struct Overview {
     hardware_link: String,
     cooling_link: String,
     scanner_link: String,
+    stabilization_link: String,
     debug_link: String,
     system_link: String,
     users_link: String,
@@ -194,6 +202,11 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         HARDWARE => ("hardware", "hardware", "hardwareDescription"),
         COOLING => ("cooling", "coolingTitle", "coolingDescription"),
         SCANNER => ("scanner", "scannerTitle", "scannerDescription"),
+        STABILIZATION => (
+            "stabilization",
+            "stabilizationTitle",
+            "stabilizationDescription",
+        ),
         DEBUG => ("debug", "debugTitle", "debugDescription"),
         SYSTEM => ("system", "system", "systemDescription"),
         USERS => ("users", "usersTitle", "usersDescription"),
@@ -216,8 +229,9 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         hardware: path == HARDWARE,
         cooling: path == COOLING,
         scanner: path == SCANNER,
+        stabilization: path == STABILIZATION,
         debug: path == DEBUG,
-        hardware_group: matches!(path, HARDWARE | COOLING | SCANNER | DEBUG),
+        hardware_group: matches!(path, HARDWARE | COOLING | SCANNER | STABILIZATION | DEBUG),
         system: path == SYSTEM,
         users: path == USERS,
         system_group: matches!(path, SYSTEM | USERS),
@@ -240,6 +254,7 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         hardware_link: format!("{HARDWARE}{query}"),
         cooling_link: format!("{COOLING}{query}"),
         scanner_link: format!("{SCANNER}{query}"),
+        stabilization_link: format!("{STABILIZATION}{query}"),
         debug_link: format!("{DEBUG}{query}"),
         system_link: format!("{SYSTEM}{query}"),
         users_link: format!("{USERS}{query}"),

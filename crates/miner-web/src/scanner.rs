@@ -5,7 +5,7 @@
 use crate::{
     agent_client::{
         demo_guest_host_from_env, is_json_content_type, parse_basic_auth, parse_loopback_origin,
-        AgentError, AllowedOrigin, BoardAgentClient,
+        AgentError, AllowedOrigin, BoardAgentClient, PostJsonOutcome,
     },
     error_response, error_response_with,
     http::{Request, ResponseOptions},
@@ -225,17 +225,31 @@ impl ScannerProxy {
         let Some(upstream) = &self.upstream else {
             return write_error(AgentError::Unavailable, stream, head, false);
         };
-        let result = match route {
-            Route::Status => upstream.get_status(request),
-            Route::Start => upstream.start_scan(request),
-            Route::Stop => upstream.stop_scan(request),
-            Route::Reports => upstream.list_reports(request),
-            Route::Report(id) => upstream.get_report(request, id),
-            Route::Apply => upstream.apply_best(request),
-        };
-        match result {
-            Ok(body) => json_response(stream, 200, &body, head, None),
-            Err(error) => write_error(error, stream, head, challenge_on_auth),
+        match route {
+            Route::Start => match upstream.start_scan(request) {
+                Ok(PostJsonOutcome::Ok(body)) => json_response(stream, 200, &body, head, None),
+                Ok(PostJsonOutcome::BadRequest(Some(message))) => {
+                    json_response(stream, 400, &json!({ "error": message }), head, None)
+                }
+                Ok(PostJsonOutcome::BadRequest(None)) => {
+                    write_error(AgentError::Invalid, stream, head, challenge_on_auth)
+                }
+                Err(error) => write_error(error, stream, head, challenge_on_auth),
+            },
+            _ => {
+                let result = match route {
+                    Route::Status => upstream.get_status(request),
+                    Route::Stop => upstream.stop_scan(request),
+                    Route::Reports => upstream.list_reports(request),
+                    Route::Report(id) => upstream.get_report(request, id),
+                    Route::Apply => upstream.apply_best(request),
+                    Route::Start => unreachable!(),
+                };
+                match result {
+                    Ok(body) => json_response(stream, 200, &body, head, None),
+                    Err(error) => write_error(error, stream, head, challenge_on_auth),
+                }
+            }
         }
     }
 }
@@ -267,7 +281,7 @@ impl Upstream {
             .get_json(&format!("/api/scanner/reports/{id}"), &auth)
     }
 
-    fn start_scan(&self, request: &Request) -> Result<Value, AgentError> {
+    fn start_scan(&self, request: &Request) -> Result<PostJsonOutcome, AgentError> {
         if !self.browser_origin.permits(request) {
             return Err(AgentError::Forbidden);
         }
@@ -312,7 +326,7 @@ impl Upstream {
         let payload: Value =
             serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
         self.agent
-            .post_json("/api/scanner/start", &auth, &csrf, &payload)
+            .post_json_passthrough_bad_request("/api/scanner/start", &auth, &csrf, &payload)
     }
 
     fn stop_scan(&self, request: &Request) -> Result<Value, AgentError> {
@@ -794,5 +808,134 @@ mod tests {
             ),
         );
         assert_eq!(st, 400);
+    }
+
+    #[test]
+    fn start_scan_allows_1mhz_step_and_forwards_clean_400_error_messages() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            // 3 start attempts => 3 CSRF + 3 POST = 6 requests
+            for _ in 0..6 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                let (status, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => {
+                        (200, json!({"request_token": "tok-1mhz"}).to_string())
+                    }
+                    ("POST", "/api/scanner/start") => {
+                        let parsed: Value = serde_json::from_slice(&req.body).unwrap();
+                        let min = parsed["freq_min_mhz"].as_u64().unwrap_or(0);
+                        let max = parsed["freq_max_mhz"].as_u64().unwrap_or(0);
+                        let step = parsed["freq_step_mhz"].as_u64().unwrap_or(1);
+                        let steps = (max.saturating_sub(min)) / step + 1;
+                        if steps > 128 && min == 600 {
+                            (
+                                400,
+                                json!({"error": "Too many scan steps (201, max 128)"}).to_string(),
+                            )
+                        } else if steps > 128 {
+                            (
+                                400,
+                                json!({"error": "Internal failure at http://127.0.0.1:8080/etc/secret"})
+                                    .to_string(),
+                            )
+                        } else {
+                            (
+                                200,
+                                json!({"state": "running", "config": parsed}).to_string(),
+                            )
+                        }
+                    }
+                    _ => (404, json!({"error": "not found"}).to_string()),
+                };
+                let line = if status == 200 {
+                    "200 OK"
+                } else {
+                    "400 Bad Request"
+                };
+                let resp = format!(
+                    "HTTP/1.1 {line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let proxy = ScannerProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::Exact("http://miner.local".to_owned()),
+            None,
+        );
+
+        // 1 MHz step with valid count succeeds
+        let ok_payload = json!({
+            "freq_min_mhz": 790,
+            "freq_max_mhz": 800,
+            "freq_step_mhz": 1,
+            "step_duration_secs": 15,
+            "max_temp_c": 80.0,
+            "boards": [true, true, true],
+            "fan_percent": null
+        })
+        .to_string();
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/start HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{ok_payload}",
+                ok_payload.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["state"], "running");
+        assert_eq!(parsed["config"]["freq_step_mhz"], 1);
+
+        // Upstream 400 clean validation message is forwarded
+        let too_many = json!({
+            "freq_min_mhz": 600,
+            "freq_max_mhz": 800,
+            "freq_step_mhz": 1,
+            "step_duration_secs": 15,
+            "max_temp_c": 80.0,
+            "boards": [true, true, true],
+            "fan_percent": null
+        })
+        .to_string();
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/start HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{too_many}",
+                too_many.len()
+            ),
+        );
+        assert_eq!(st, 400);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["error"], "Too many scan steps (201, max 128)");
+
+        // Upstream 400 containing internal URL/path is stripped to generic error
+        let leaky = json!({
+            "freq_min_mhz": 601,
+            "freq_max_mhz": 801,
+            "freq_step_mhz": 1,
+            "step_duration_secs": 15,
+            "max_temp_c": 80.0,
+            "boards": [true, true, true],
+            "fan_percent": null
+        })
+        .to_string();
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/start HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{leaky}",
+                leaky.len()
+            ),
+        );
+        assert_eq!(st, 400);
+        assert!(!body.contains("127.0.0.1"));
+        assert!(!body.contains("/etc/secret"));
+
+        handle.join().unwrap();
     }
 }

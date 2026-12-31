@@ -18,6 +18,7 @@
   <script src="/history.js" defer></script>
   <script src="/operating.js" defer></script>
   <script src="/scanner.js" defer></script>
+  <script src="/stabilization.js" defer></script>
   <script src="/services.js" defer></script>
   <script src="/debug.js" defer></script>
   <script src="/app.js" defer></script>
@@ -84,6 +85,7 @@
         <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
         <a href="{{ cooling_link }}" id="cooling-nav-link" data-goto="cooling" data-nav-route="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
         <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
+        <a href="{{ stabilization_link }}" id="stabilization-nav-link" data-goto="stabilization" data-nav-route="stabilization"{% if stabilization %} aria-current="page"{% endif %}>{{ catalog.get("stabilizationNav") }}</a>
         <a href="{{ debug_link }}" id="debug-nav-link" data-goto="debug" data-nav-route="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
       </div>
     </div>
@@ -148,6 +150,7 @@
           <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
           <a href="{{ cooling_link }}" data-goto="cooling" data-nav-route="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
           <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
+          <a href="{{ stabilization_link }}" data-goto="stabilization" data-nav-route="stabilization"{% if stabilization %} aria-current="page"{% endif %}>{{ catalog.get("stabilizationNav") }}</a>
           <a href="{{ debug_link }}" data-goto="debug" data-nav-route="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
         </div>
         <div class="una-nav-links" id="mobile-menu-system" data-mobile-menu-group="system" hidden>
@@ -237,6 +240,7 @@
       <a href="{{ hardware_link }}" id="tab-hardware" data-goto="hardware" data-subtab="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
       <a href="{{ cooling_link }}" id="tab-cooling" data-goto="cooling" data-subtab="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
       <a href="{{ scanner_link }}" id="tab-scanner" data-goto="scanner" data-subtab="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
+      <a href="{{ stabilization_link }}" id="tab-stabilization" data-goto="stabilization" data-subtab="stabilization"{% if stabilization %} aria-current="page"{% endif %}>{{ catalog.get("stabilizationNav") }}</a>
       <a href="{{ debug_link }}" id="tab-debug" data-goto="debug" data-subtab="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
     </nav>
     <nav class="settings-tabs" id="system-tabs" data-settings-group="system" aria-label="{{ catalog.get("system") }}"{% if !system_group %} hidden{% endif %}>
@@ -465,7 +469,10 @@
             <h2 id="profile-cards-title">{{ catalog.get("profileList") }}</h2>
             <p id="op-settings-message" role="status" aria-live="polite"></p>
           </div>
-          <button type="button" class="primary-button btn-sm" id="op-new-profile-btn" hidden>+ {{ catalog.get("profileNewButton") }}</button>
+          <div class="profile-workspace-actions">
+            <a class="secondary-button btn-sm" id="profiles-stabilization-link" href="{{ stabilization_link }}" data-goto="stabilization">{{ catalog.get("profilesStabilizationLink") }}</a>
+            <button type="button" class="primary-button btn-sm" id="op-new-profile-btn" hidden>+ {{ catalog.get("profileNewButton") }}</button>
+          </div>
         </div>
         <div class="settings-body"><ul id="op-profile-list" class="profile-list"></ul></div>
       </article>
@@ -1181,20 +1188,23 @@
             <form id="scanner-config-form" novalidate>
               <div class="settings-fields">
                 <label>{{ catalog.get("scannerFreqMin") }}
-                  <input id="scanner-freq-min" type="number" min="100" max="2000" step="5" value="600">
+                  <input id="scanner-freq-min" type="number" min="100" max="2000" step="1" value="600">
                 </label>
                 <label>{{ catalog.get("scannerFreqMax") }}
-                  <input id="scanner-freq-max" type="number" min="100" max="2000" step="5" value="800">
+                  <input id="scanner-freq-max" type="number" min="100" max="2000" step="1" value="800">
                 </label>
                 <label>{{ catalog.get("scannerFreqStep") }}
-                  <input id="scanner-freq-step" type="number" min="5" max="200" step="5" value="25">
+                  <input id="scanner-freq-step" type="number" min="1" max="200" step="1" value="25">
                   <span class="pill-group" data-pill-target="scanner-freq-step">
+                    <button type="button" class="pill-btn" data-pill-value="1">1</button>
+                    <button type="button" class="pill-btn" data-pill-value="5">5</button>
+                    <button type="button" class="pill-btn" data-pill-value="10">10</button>
                     <button type="button" class="pill-btn" data-pill-value="25">25</button>
                     <button type="button" class="pill-btn" data-pill-value="50">50</button>
                   </span>
                 </label>
                 <label>{{ catalog.get("scannerStepDuration") }}
-                  <input id="scanner-step-duration" type="number" min="10" max="3600" step="10" value="60">
+                  <input id="scanner-step-duration" type="number" min="15" max="3600" step="5" value="60">
                   <span class="pill-group" data-pill-target="scanner-step-duration">
                     <button type="button" class="pill-btn" data-pill-value="30">30s</button>
                     <button type="button" class="pill-btn" data-pill-value="60">60s</button>
@@ -1209,7 +1219,7 @@
                   <span class="field-label">{{ catalog.get("scannerFanOverride") }}</span>
                   <div class="scanner-fan-controls">
                     <label class="checkbox-inline"><input id="scanner-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
-                    <input id="scanner-fan-percent" type="number" min="50" max="100" step="5" value="80" disabled>
+                    <input id="scanner-fan-percent" type="number" min="35" max="100" step="5" value="80" disabled>
                   </div>
                 </div>
               </div>
@@ -1234,7 +1244,7 @@
               <p class="muted scanner-voltage-note" id="scanner-voltage-fixed-note" hidden>{{ catalog.get("scannerVoltageFixedNote") }}</p>
               <p class="muted" id="scanner-estimate"></p>
               <div class="form-actions">
-                <button type="submit" class="secondary-button" id="scanner-start-btn">{{ catalog.get("scannerStart") }}</button>
+                <button type="submit" class="primary-button" id="scanner-start-btn">{{ catalog.get("scannerStart") }}</button>
                 <button type="button" class="secondary-button danger-button" id="scanner-stop-btn" hidden>{{ catalog.get("scannerStop") }}</button>
                 <p id="scanner-action-message" role="status" aria-live="polite"></p>
               </div>
@@ -1336,6 +1346,169 @@
                   </tr>
                 </thead>
                 <tbody id="scanner-report-detail-steps"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section class="view settings-panel stabilization-view{% if stabilization %} active{% endif %}" id="view-stabilization" aria-labelledby="page-title" aria-busy="true">
+      <article class="panel settings-card" id="stab-auth-card" aria-labelledby="stab-auth-title" hidden>
+        <div class="panel-heading"><h2 id="stab-auth-title">{{ catalog.get("stabilizationTitle") }}</h2></div>
+        <div class="settings-body">
+          <p class="muted">{{ catalog.get("stabSignInHint") }}</p>
+          <div class="form-actions">
+            <button type="button" class="secondary-button" id="stab-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
+            <p id="stab-auth-message" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </article>
+      <p class="board-connect-note" id="stab-unavailable" hidden>{{ catalog.get("stabUnavailable") }}</p>
+      <div id="stab-workspace" class="settings-stack" hidden>
+        <div class="panel stab-header-bar" id="stab-header-bar">
+          <div class="stab-breadcrumbs">
+            <a class="secondary-button btn-sm" href="{{ hardware_link }}" data-goto="hardware">{{ catalog.get("stabBackHardware") }}</a>
+            <a class="secondary-button btn-sm" href="{{ profiles_link }}" data-goto="profiles">{{ catalog.get("stabBackProfiles") }}</a>
+          </div>
+          <div class="stab-header-controls">
+            <label class="stab-profile-picker">
+              <span class="muted">{{ catalog.get("stabProfileLabel") }}</span>
+              <select id="stab-profile-select"></select>
+            </label>
+            <span class="tag" id="stab-mining-pill">—</span>
+          </div>
+        </div>
+        <article class="panel settings-card" id="stab-template-card" aria-labelledby="stab-template-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="stab-template-title">{{ catalog.get("stabTemplateTitle") }}</h2>
+              <p class="muted" id="stab-emergency-note"></p>
+            </div>
+            <label class="checkbox-inline stab-master-toggle">
+              <input id="stab-enabled" type="checkbox" checked>
+              <span>{{ catalog.get("stabEnabledLabel") }}</span>
+            </label>
+          </div>
+          <div class="settings-body">
+            <div class="settings-fields">
+              <label>{{ catalog.get("stabRecoverBelowLabel") }}
+                <input id="stab-recover-below" type="number" min="40" max="95" step="1" value="80">
+              </label>
+              <label>{{ catalog.get("stabThrottleFromLabel") }}
+                <input id="stab-throttle-from" type="number" min="50" max="98" step="1" value="85">
+              </label>
+              <label>{{ catalog.get("stabFastThrottleFromLabel") }}
+                <input id="stab-fast-throttle-from" type="number" min="55" max="99" step="1" value="90">
+              </label>
+              <label>{{ catalog.get("stabStepDownMhzLabel") }}
+                <input id="stab-step-down-mhz" type="number" min="1" max="200" step="1" value="10">
+              </label>
+              <label>{{ catalog.get("stabStepDownIntervalLabel") }}
+                <input id="stab-step-down-interval" type="number" min="1" max="600" step="1" value="15">
+              </label>
+              <label>{{ catalog.get("stabFastHeatStopLabel") }}
+                <input id="stab-fast-heat-stop" type="number" min="1" max="600" step="1" value="15">
+              </label>
+              <label>{{ catalog.get("stabRecoverHoldLabel") }}
+                <input id="stab-recover-hold" type="number" min="5" max="3600" step="5" value="120">
+              </label>
+              <label>{{ catalog.get("stabRecoverStepMhzLabel") }}
+                <input id="stab-recover-step-mhz" type="number" min="1" max="200" step="1" value="25">
+              </label>
+              <label>{{ catalog.get("stabMinFreqLabel") }}
+                <input id="stab-min-freq" type="number" min="100" max="1500" step="5" value="500">
+              </label>
+            </div>
+            <div class="stab-ladder-box" id="stab-global-ladder-section">
+              <span class="field-label">{{ catalog.get("stabSafeFreqsTitle") }}</span>
+              <div class="stab-freq-chips" id="stab-global-ladder-chips"></div>
+              <div class="stab-ladder-controls">
+                <input id="stab-global-ladder-input" type="text" inputmode="numeric" autocomplete="off" placeholder="850, 825, 800, 750">
+                <button type="button" class="secondary-button btn-sm" id="stab-global-ladder-add">+ {{ catalog.get("stabAddFreqBtn") }}</button>
+                <button type="button" class="secondary-button btn-sm" id="stab-global-ladder-scanner" disabled>{{ catalog.get("stabFromScannerBtn") }}</button>
+                <button type="button" class="text-button btn-sm" id="stab-global-ladder-clear">{{ catalog.get("stabClearLadderBtn") }}</button>
+              </div>
+              <p class="field-hint">{{ catalog.get("stabSafeFreqsHint") }}</p>
+            </div>
+            <label class="checkbox-inline stab-neighbors-toggle">
+              <input id="stab-neighbors" type="checkbox" checked>
+              <span>{{ catalog.get("stabNeighborsLabel") }}</span>
+            </label>
+          </div>
+        </article>
+        <article class="panel settings-card" id="stab-boards-card" aria-labelledby="stab-boards-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="stab-boards-title">{{ catalog.get("stabBoardsTitle") }}</h2>
+              <p class="muted">{{ catalog.get("stabBoardsHint") }}</p>
+            </div>
+          </div>
+          <div class="settings-body">
+            <div id="stab-boards-list" class="stab-boards-list"></div>
+          </div>
+        </article>
+        <div class="panel stab-save-bar" id="stab-save-bar">
+          <button type="button" class="primary-button" id="stab-save-btn">{{ catalog.get("stabSaveBtn") }}</button>
+          <span class="tag tag-warning" id="stab-dirty-badge" hidden>{{ catalog.get("stabUnsavedBadge") }}</span>
+          <p id="stab-save-message" role="status" aria-live="polite"></p>
+        </div>
+        <article class="panel settings-card" id="stab-chips-card" aria-labelledby="stab-chips-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="stab-chips-title">{{ catalog.get("stabChipsTitle") }}</h2>
+              <p class="muted" id="stab-counters"></p>
+            </div>
+            <span class="tag" id="stab-status-pill">—</span>
+          </div>
+          <div class="settings-body">
+            <details class="setup-guide" id="stab-how-guide">
+              <summary class="setup-guide-summary">{{ catalog.get("stabGuideSummary") }}</summary>
+              <div class="setup-guide-body">
+                <ul class="setup-guide-steps">
+                  <li><strong>{{ catalog.get("stabGuideSoftTitle") }}</strong> {{ catalog.get("stabGuideSoftBody") }}</li>
+                  <li><strong>{{ catalog.get("stabGuideFastTitle") }}</strong> {{ catalog.get("stabGuideFastBody") }}</li>
+                  <li><strong>{{ catalog.get("stabGuideLadderTitle") }}</strong> {{ catalog.get("stabGuideLadderBody") }}</li>
+                  <li><strong>{{ catalog.get("stabGuideNeighborsTitle") }}</strong> {{ catalog.get("stabGuideNeighborsBody") }}</li>
+                  <li><strong>{{ catalog.get("stabGuideRecoveryTitle") }}</strong> {{ catalog.get("stabGuideRecoveryBody") }}</li>
+                  <li><strong>{{ catalog.get("stabGuideCutoffTitle") }}</strong> {{ catalog.get("stabGuideCutoffBody") }}</li>
+                </ul>
+              </div>
+            </details>
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="stab-chips-title">
+              <table id="stab-chips-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("stabColChip") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("stabColOriginalFreq") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("stabColPllFreq") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("stabColTemp") }}</th>
+                    <th scope="col">{{ catalog.get("stabColLadderMode") }}</th>
+                    <th scope="col">{{ catalog.get("stabColState") }}</th>
+                  </tr>
+                </thead>
+                <tbody id="stab-chips-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="panel settings-card" id="stab-events-card" aria-labelledby="stab-events-title">
+          <div class="panel-heading">
+            <h2 id="stab-events-title">{{ catalog.get("stabEventsTitle") }}</h2>
+          </div>
+          <div class="settings-body">
+            <p class="muted" id="stab-events-empty" hidden>{{ catalog.get("stabEventsEmpty") }}</p>
+            <div class="table-scroll" id="stab-events-wrap" tabindex="0" role="region" aria-labelledby="stab-events-title" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("stabColTime") }}</th>
+                    <th scope="col">{{ catalog.get("stabColChip") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("stabColTemp") }}</th>
+                    <th scope="col">{{ catalog.get("stabColTransition") }}</th>
+                    <th scope="col">{{ catalog.get("stabColEvent") }}</th>
+                  </tr>
+                </thead>
+                <tbody id="stab-events-body"></tbody>
               </table>
             </div>
           </div>

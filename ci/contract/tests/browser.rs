@@ -877,3 +877,180 @@ fn profile_scheduler_ui_loads_validates_and_saves_rules_while_mining() {
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn stabilization_and_scanner_1mhz_ui_work_with_per_board_ladders_and_400_passthrough() {
+    let ru_checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      async function contract() {
+        // 1. Stabilization view: load, inspect live status, edit per-board overrides, protect dirty state on poll, save while mining
+        harnessMain.dataset.view = 'stabilization';
+        let postedStab = null;
+        let pollCount = 0;
+        const stabPayload = () => ({
+          available: true,
+          mining_active: true,
+          active_profile_name: '1',
+          selected_profile_name: '1',
+          emergency_chip_c: 100,
+          emergency_pcb_c: 80,
+          board_count: 3,
+          profiles: [
+            {
+              name: '1',
+              frequency_mhz: 850,
+              board_mhz: [840, null, null],
+              stabilization: {
+                enabled: true,
+                recover_below_c: 80,
+                throttle_from_c: 85,
+                fast_throttle_from_c: 90,
+                step_down_mhz: 10,
+                step_down_interval_secs: 15,
+                fast_heat_stop_secs: 15,
+                recover_hold_secs: 120,
+                recover_step_mhz: 25,
+                min_freq_mhz: 500,
+                throttle_neighbors_on_sustained_heat: true,
+                safe_frequencies_mhz: [850, 825],
+                board_overrides: {}
+              }
+            }
+          ],
+          scanner_working_freqs: {
+            global: [850, 845, 840],
+            '1': [840, 815, 780],
+            '2': [845, 840],
+            '3': [850, 825]
+          },
+          status: {
+            running: true,
+            reductions: pollCount,
+            restorations: 1,
+            chips: [
+              {
+                board: 1,
+                chip: 1,
+                chip_addr: 0,
+                original_mhz: 850,
+                target_mhz: 825,
+                pll_mhz: 825,
+                temperature_c: 86.5,
+                phase: 'throttling',
+                reason: 'soft_temp',
+                safe_ladder_active: true,
+                last_change_unix: 1798738000
+              }
+            ],
+            events: [
+              {
+                timestamp_unix: 1798737900,
+                board: 1,
+                chip: 1,
+                temp_c: 86.0,
+                from_mhz: 850,
+                to_mhz: 825,
+                kind: 'throttle',
+                reason: 'soft_temp'
+              },
+              {
+                timestamp_unix: 1798738050,
+                board: 1,
+                chip: 1,
+                temp_c: 78.5,
+                from_mhz: 825,
+                to_mhz: 850,
+                kind: 'recover',
+                reason: 'cool_recover'
+              }
+            ]
+          }
+        });
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href.startsWith('/api/v1/stabilization') && opts?.method === 'POST') {
+            postedStab = JSON.parse(opts.body);
+            const next = stabPayload();
+            next.live_applied = true;
+            next.profiles[0].stabilization = postedStab.stabilization;
+            return { ok: true, status: 200, json: async () => next };
+          }
+          if (href.startsWith('/api/v1/stabilization')) {
+            pollCount += 1;
+            return { ok: true, status: 200, json: async () => stabPayload() };
+          }
+          if (href === '/api/v1/scanner/status') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                state: 'idle',
+                capabilities: { family: 'z15e', board_count: 3, freq_min_mhz: 400, freq_max_mhz: 900, voltage_supported: false }
+              })
+            };
+          }
+          if (href === '/api/v1/scanner/start' && opts?.method === 'POST') {
+            return {
+              ok: false,
+              status: 400,
+              json: async () => ({ error: 'Too many scan steps (201, max 128)' })
+            };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        await loadStabilization(false);
+        eq(get('stab-workspace').hidden, false, 'stabilization workspace visible');
+        eq(get('stab-emergency-note').textContent.includes('100'), true, 'chip cutoff rendered');
+        eq(get('stab-emergency-note').textContent.includes('80'), true, 'pcb cutoff rendered');
+        eq(get('stab-mining-pill').textContent, t('stabMiningActive'), 'mining pill active');
+        eq(get('stab-chips-body').children.length, 1, 'chip row rendered');
+        eq(get('stab-events-body').children.length, 2, '2 event rows rendered');
+        eq(get('stab-events-body').children[0].children[4].textContent.includes(t('stabEventRecover')), true, 'newest event first');
+
+        // Enable custom override for Board 1 and import from scanner
+        const b1Toggle = get('stab-board-override-1');
+        b1Toggle.checked = true;
+        b1Toggle.dispatch('change');
+        get('stab-board-scanner-1').click();
+        const b1Throttle = get('stab-board-1-throttle_from_c');
+        b1Throttle.value = '83';
+        b1Throttle.dispatch('input');
+        eq(stabDirty, true, 'form marked dirty after edit');
+        eq(get('stab-board-badge-1').textContent.includes('840'), true, 'board 1 summary shows ladder');
+
+        // Background 5s poll updates live counters without clobbering dirty edits
+        await loadStabilization(false);
+        eq(get('stab-counters').textContent.includes('2'), true, 'live counter updated on poll');
+        eq(stabDraft.board_overrides['1'].throttle_from_c, 83, 'dirty board override preserved on poll');
+
+        // Save while mining
+        await saveStabilization();
+        eq(postedStab.profile_name, '1', 'saved profile_name');
+        eq(postedStab.stabilization.board_overrides['1'].throttle_from_c, 83, 'saved board 1 throttle_from_c');
+        eq(postedStab.stabilization.board_overrides['1'].safe_frequencies_mhz.join(','), '840,815,780', 'saved board 1 scanner ladder');
+        eq(get('stab-save-message').textContent, t('stabSavedLive'), 'live saved message shown');
+        eq(stabDirty, false, 'dirty flag cleared after save');
+
+        // 2. Scanner 1 MHz UX, >128 steps warning, and 400 error message passthrough
+        harnessMain.dataset.view = 'scanner';
+        await loadScannerStatus(false);
+        get('scanner-freq-min').value = '600';
+        get('scanner-freq-max').value = '800';
+        get('scanner-freq-step').value = '1';
+        get('scanner-step-duration').value = '15';
+        get('scanner-max-temp').value = '80';
+        get('scanner-fan-auto').checked = true;
+        updateScannerEstimate();
+        eq(get('scanner-estimate').textContent.includes('201'), true, 'estimate warns on >128 steps');
+        eq(get('scanner-estimate').classList.contains('scanner-estimate-warning'), true, 'warning class applied');
+
+        await startScanner({ preventDefault() {} });
+        eq(get('scanner-action-message').textContent, 'Too many scan steps (201, max 128)', 'scanner 400 error message passed through');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}
