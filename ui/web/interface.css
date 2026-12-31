@@ -292,6 +292,7 @@
 }
 .scanner-fan-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -352,6 +353,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
+  min-width: 0;
   font-size: 12px;
   color: var(--theme-muted, var(--subtle));
 }
@@ -1670,15 +1672,54 @@
   .quick-controls-strip {
     padding: 12px 14px;
   }
-  .una-shortcut[data-goto="overview"] { grid-column: 1; }
-  .una-shortcut[data-goto="profiles"] { grid-column: 2; }
-  .una-toggle { grid-column: 3; }
-  .una-shortcut[data-goto="hardware"] { grid-column: 4; }
-  .una-shortcut[data-goto="system"] { grid-column: 5; }
+  .una-shortcut[data-goto="overview"],
+  .una-shortcut[data-mobile-group="overview"] { grid-column: 1; }
+  .una-shortcut[data-goto="profiles"],
+  .una-shortcut[data-mobile-group="profiles"] { grid-column: 2; }
+  .una-toggle,
+  .una-toggle[data-mobile-group="components"] { grid-column: 3; }
+  .una-shortcut[data-goto="hardware"],
+  .una-shortcut[data-mobile-group="hardware"] { grid-column: 4; }
+  .una-shortcut[data-goto="system"],
+  .una-shortcut[data-mobile-group="system"] { grid-column: 5; }
+  .una-navigation {
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100vw;
+    box-sizing: border-box;
+    overflow: visible;
+  }
+  .una-shortcuts {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 60px repeat(2, minmax(0, 1fr));
+  }
+  .una-menu {
+    max-width: calc(100vw - 20px);
+    box-sizing: border-box;
+  }
   .una-shortcut > span {
     white-space: normal;
     text-align: center;
     overflow-wrap: anywhere;
+  }
+  .una-shortcut-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    max-width: 100%;
+    line-height: 1.15;
+  }
+  .mobile-group-caret {
+    width: 11px !important;
+    height: 11px !important;
+    opacity: 0.7;
+    transition: transform 0.15s ease;
+    flex-shrink: 0;
+  }
+  .una-shortcut[aria-expanded="true"] .mobile-group-caret {
+    transform: rotate(180deg);
   }
   .chart-panel .segmented button,
   .history-window select {
@@ -1692,5 +1733,226 @@
   }
   .chip-popover::before {
     display: none;
+  }
+}
+
+/* Mobile & Viewport Overflow Guard (clip preserves desktop sticky sidebar) */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+main,
+.content,
+.view,
+.settings-panel,
+.settings-card,
+.settings-body,
+.scanner-view,
+#scanner-workspace {
+  min-width: 0;
+  max-width: 100%;
+}
+.table-scroll {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile Dropdown Menu Header */
+.settings-tabs a[aria-current="page"] {
+  color: var(--accent-ink);
+  background: var(--accent-surface);
+  font-weight: 600;
+}
+.una-menu-head {
+  padding: 4px 10px 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--subtle);
+}
+.una-menu-head strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Profiles Full Editor & Rich Profile Cards */
+.profile-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 4px;
+}
+.profile-autostart-toggle {
+  font-size: 12px;
+  color: var(--ink);
+}
+.profile-editor-row {
+  gap: 10px;
+}
+.profile-editor-row.is-selected {
+  border-color: var(--theme-good-line, #506d65);
+}
+.profile-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.profile-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--subtle);
+  font-size: 11px;
+}
+.profile-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.profile-selected-pill {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+.profile-freq-slider-block {
+  margin-bottom: 18px;
+}
+.profile-freq-slider-block input[type="range"] {
+  margin: 4px 0;
+}
+.profile-freq-picks {
+  margin-top: 10px;
+}
+.profile-overrides-block {
+  margin: 18px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.profile-overrides-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+.profile-boards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.profile-board-box {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  min-width: 0;
+}
+.profile-board-box legend {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.profile-board-box > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--subtle);
+}
+.profile-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.profile-chip-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--subtle);
+  min-width: 0;
+}
+.profile-optional-fields {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 3-Mode Pool Connection Builder */
+.pool-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.pool-mode-tabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 4px;
+  gap: 4px;
+}
+.pool-mode-tabs button {
+  padding: 7px 14px;
+  font-size: 12px;
+  min-block-size: 34px;
+}
+.pool-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  min-width: 0;
+}
+.pool-builder-fields {
+  margin-bottom: 0 !important;
+}
+.pool-builder-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-input);
+  background: var(--surface);
+  font-size: 12px;
+  min-width: 0;
+}
+.pool-builder-preview code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--accent-ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+@media (max-width: 430px) {
+  .profile-chip-grid {
+    gap: 6px;
+  }
+  .pool-mode-panel {
+    padding: 12px;
   }
 }

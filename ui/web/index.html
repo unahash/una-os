@@ -109,22 +109,37 @@
     </div>
     <nav class="una-navigation" aria-label="{{ catalog.get("unaNavigation") }}">
       <div class="una-shortcuts">
-        <a class="una-shortcut{% if summary %} active{% endif %}" data-shortcut href="{{ summary_link }}" data-goto="overview"{% if summary %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#grid"/></svg><span>{{ catalog.get("overview") }}</span></a>
-        <a class="una-shortcut{% if profiles %} active{% endif %}" id="profiles-shortcut" data-shortcut href="{{ profiles_link }}" data-goto="profiles"{% if profiles %} aria-current="page"{% else %} hidden{% endif %}><svg aria-hidden="true"><use href="#profiles-icon"/></svg><span>{{ catalog.get("profiles") }}</span></a>
-        <button type="button" class="una-toggle{% if components %} active{% endif %}" id="una-toggle" aria-label="{{ catalog.get("unaNavigation") }}" aria-expanded="false" aria-controls="una-menu"><svg viewBox="0 0 70 35" aria-hidden="true"><use href="#una-wordmark"/></svg></button>
-        <a class="una-shortcut{% if hardware_group %} active{% endif %}" data-shortcut href="{{ hardware_link }}" data-goto="hardware"{% if hardware %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#sliders"/></svg><span>{{ catalog.get("hardware") }}</span></a>
-        <a class="una-shortcut{% if system_group %} active{% endif %}" data-shortcut href="{{ system_link }}" data-goto="system"{% if system %} aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#terminal"/></svg><span>{{ catalog.get("system") }}</span></a>
+        <button type="button" class="una-shortcut{% if overview %} active{% endif %}" data-mobile-group="overview" aria-expanded="false" aria-controls="una-menu"><svg aria-hidden="true"><use href="#grid"/></svg><span class="una-shortcut-label">{{ catalog.get("overview") }}<svg class="mobile-group-caret" aria-hidden="true"><use href="#chevron"/></svg></span></button>
+        <button type="button" class="una-shortcut{% if operating %} active{% endif %}" id="profiles-shortcut" data-mobile-group="profiles" aria-expanded="false" aria-controls="una-menu"{% if !operating %} hidden{% endif %}><svg aria-hidden="true"><use href="#profiles-icon"/></svg><span class="una-shortcut-label">{{ catalog.get("profiles") }}<svg class="mobile-group-caret" aria-hidden="true"><use href="#chevron"/></svg></span></button>
+        <button type="button" class="una-toggle{% if components %} active{% endif %}" id="una-toggle" data-mobile-group="components" aria-label="{{ catalog.get("unaNavigation") }}" aria-expanded="false" aria-controls="una-menu"><svg viewBox="0 0 70 35" aria-hidden="true"><use href="#una-wordmark"/></svg></button>
+        <button type="button" class="una-shortcut{% if hardware_group %} active{% endif %}" data-mobile-group="hardware" aria-expanded="false" aria-controls="una-menu"><svg aria-hidden="true"><use href="#sliders"/></svg><span class="una-shortcut-label">{{ catalog.get("hardware") }}<svg class="mobile-group-caret" aria-hidden="true"><use href="#chevron"/></svg></span></button>
+        <button type="button" class="una-shortcut{% if system_group %} active{% endif %}" data-mobile-group="system" aria-expanded="false" aria-controls="una-menu"><svg aria-hidden="true"><use href="#terminal"/></svg><span class="una-shortcut-label">{{ catalog.get("system") }}<svg class="mobile-group-caret" aria-hidden="true"><use href="#chevron"/></svg></span></button>
       </div>
       <div class="una-menu" id="una-menu" hidden>
-        <div class="una-nav-links">
+        <div class="una-menu-head">
+          <strong id="una-menu-title">{{ catalog.get("unaNavigation") }}</strong>
+        </div>
+        <div class="una-nav-links" id="mobile-menu-overview" data-mobile-menu-group="overview" hidden>
+          <a href="{{ summary_link }}" data-goto="overview" data-nav-route="overview"{% if summary %} aria-current="page"{% endif %}>{{ catalog.get("summary") }}</a>
+          <a href="{{ hashboards_link }}" data-goto="boards" data-nav-route="boards"{% if hashboards %} aria-current="page"{% endif %}>{{ catalog.get("hashboards") }}</a>
+        </div>
+        <div class="una-nav-links" id="mobile-menu-profiles" data-mobile-menu-group="profiles" hidden>
+          <a href="{{ profiles_link }}" id="profiles-mobile-link" data-goto="profiles" data-nav-route="profiles"{% if profiles %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("profileList") }}</a>
+          <a href="{{ pools_link }}" id="pools-shortcut" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
+        </div>
+        <div class="una-nav-links" id="mobile-menu-components" data-mobile-menu-group="components" hidden>
           <a href="{{ components_link }}" data-goto="components" data-nav-route="components" data-una-tab="overview">{{ catalog.get("unaNavOverview") }}</a>
           <a href="{{ components_catalog_link }}" data-goto="components" data-nav-route="components" data-una-tab="catalog">{{ catalog.get("unaNavCatalog") }}</a>
           <a href="{{ components_updates_link }}" data-goto="components" data-nav-route="components" data-una-tab="updates">{{ catalog.get("unaNavUpdates") }}</a>
           <a href="{{ components_ssh_link }}" data-goto="components" data-nav-route="components" data-una-tab="ssh">SSH</a>
-          <a href="{{ hashboards_link }}" data-goto="boards" data-nav-route="boards"{% if hashboards %} aria-current="page"{% endif %}>{{ catalog.get("hashboards") }}</a>
-          <a href="{{ pools_link }}" id="pools-shortcut" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
+        </div>
+        <div class="una-nav-links" id="mobile-menu-hardware" data-mobile-menu-group="hardware" hidden>
+          <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
           <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
           <a href="{{ debug_link }}" data-goto="debug" data-nav-route="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
+        </div>
+        <div class="una-nav-links" id="mobile-menu-system" data-mobile-menu-group="system" hidden>
+          <a href="{{ system_link }}" data-goto="system" data-nav-route="system"{% if system %} aria-current="page"{% endif %}>{{ catalog.get("device") }}</a>
           <a href="{{ users_link }}" data-goto="users" data-nav-route="users"{% if users %} aria-current="page"{% endif %}>{{ catalog.get("usersNav") }}</a>
         </div>
       </div>
@@ -201,6 +216,19 @@
       <a href="{{ summary_link }}" id="tab-overview" role="tab" data-view="overview" aria-controls="view-overview" aria-selected="{{ summary }}" tabindex="{% if summary %}0{% else %}-1{% endif %}">{{ catalog.get("summary") }}</a>
       <a href="{{ hashboards_link }}" id="tab-boards" role="tab" data-view="boards" aria-controls="view-boards" aria-selected="{{ hashboards }}" tabindex="{% if hashboards %}0{% else %}-1{% endif %}">{{ catalog.get("hashboards") }}</a>
     </div>
+    <nav class="settings-tabs" id="profiles-tabs" data-settings-group="profiles" aria-label="{{ catalog.get("profiles") }}"{% if !operating %} hidden{% endif %}>
+      <a href="{{ profiles_link }}" id="tab-profiles" data-goto="profiles" data-subtab="profiles"{% if profiles %} aria-current="page"{% endif %}>{{ catalog.get("profiles") }}</a>
+      <a href="{{ pools_link }}" id="tab-pools" data-goto="pools" data-subtab="pools"{% if pools %} aria-current="page"{% endif %}>{{ catalog.get("pools") }}</a>
+    </nav>
+    <nav class="settings-tabs" id="hardware-tabs" data-settings-group="hardware" aria-label="{{ catalog.get("hardware") }}"{% if !hardware_group %} hidden{% endif %}>
+      <a href="{{ hardware_link }}" id="tab-hardware" data-goto="hardware" data-subtab="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
+      <a href="{{ scanner_link }}" id="tab-scanner" data-goto="scanner" data-subtab="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
+      <a href="{{ debug_link }}" id="tab-debug" data-goto="debug" data-subtab="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
+    </nav>
+    <nav class="settings-tabs" id="system-tabs" data-settings-group="system" aria-label="{{ catalog.get("system") }}"{% if !system_group %} hidden{% endif %}>
+      <a href="{{ system_link }}" id="tab-system" data-goto="system" data-subtab="system"{% if system %} aria-current="page"{% endif %}>{{ catalog.get("device") }}</a>
+      <a href="{{ users_link }}" id="tab-users" data-goto="users" data-subtab="users"{% if users %} aria-current="page"{% endif %}>{{ catalog.get("usersNav") }}</a>
+    </nav>
     <section class="view{% if summary %} active{% endif %}" id="view-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" aria-busy="true">
       <div class="overview-error-banner" id="overview-error-banner" role="alert" hidden>
         <div class="overview-error-copy">
@@ -350,7 +378,6 @@
               <div><dt>{{ catalog.get("profileFrequency") }}</dt><dd id="chip-popover-freq" class="tabular-nums">—</dd></div>
               <div><dt>{{ catalog.get("chipSolutionsSinceStart") }}</dt><dd id="chip-popover-valid" class="tabular-nums">—</dd></div>
               <div><dt>{{ catalog.get("chipSolutionsPerHour") }}</dt><dd id="chip-popover-hour" class="tabular-nums">—</dd></div>
-              <div><dt>{{ catalog.get("scannerColHwErrors") }}</dt><dd id="chip-popover-hw" class="tabular-nums">—</dd></div>
             </dl>
           </article>
         </div>
@@ -395,11 +422,22 @@
         </div>
       </article>
       <div class="panel profile-status-grid profile-strip" id="profile-status" hidden>
-        <div><span class="muted">{{ catalog.get("poolNow") }}</span><strong id="op-running">—</strong><p class="muted" id="op-running-details"></p></div>
+        <div>
+          <span class="muted">{{ catalog.get("poolNow") }}</span>
+          <strong id="op-running">—</strong>
+          <p class="muted" id="op-running-details"></p>
+          <p class="field-hint" id="op-mining-hint" hidden>{{ catalog.get("profileMiningRestartHint") }}</p>
+        </div>
         <div>
           <label class="muted" for="op-next-profile">{{ catalog.get("profileNext") }}</label>
           <select id="op-next-profile" disabled hidden><option value="">—</option></select>
-          <button type="button" class="secondary-button" id="op-apply-profile" hidden></button>
+          <div class="profile-quick-actions">
+            <button type="button" class="secondary-button" id="op-apply-profile" hidden></button>
+            <label class="checkbox-inline profile-autostart-toggle" id="op-boot-autostart-wrap" hidden>
+              <input id="op-boot-autostart" type="checkbox">
+              <span>{{ catalog.get("profileBootAutostart") }}</span>
+            </label>
+          </div>
           <p class="muted" id="op-profile-change-status" aria-live="polite"></p>
           <p id="op-profile-message" role="status"></p>
           <strong id="op-active"></strong>
@@ -407,8 +445,108 @@
         <div id="op-scenario" hidden><span class="muted">{{ catalog.get("profileScenario") }}</span><strong id="op-scenario-seed"></strong><p class="muted" id="op-scenario-tick"></p></div>
       </div>
       <article class="panel settings-card" id="op-profile-workspace" aria-labelledby="profile-cards-title" hidden>
-        <div class="panel-heading"><h2 id="profile-cards-title">{{ catalog.get("profileList") }}</h2></div>
+        <div class="panel-heading">
+          <div>
+            <h2 id="profile-cards-title">{{ catalog.get("profileList") }}</h2>
+            <p id="op-settings-message" role="status" aria-live="polite"></p>
+          </div>
+          <button type="button" class="primary-button btn-sm" id="op-new-profile-btn" hidden>+ {{ catalog.get("profileNewButton") }}</button>
+        </div>
         <div class="settings-body"><ul id="op-profile-list" class="profile-list"></ul></div>
+      </article>
+      <article class="panel settings-card" id="profile-editor-card" aria-labelledby="profile-editor-title" hidden>
+        <div class="panel-heading">
+          <h2 id="profile-editor-title">{{ catalog.get("profileEditorNewTitle") }}</h2>
+        </div>
+        <div class="settings-body">
+          <form id="profile-editor-form" novalidate>
+            <div class="settings-fields profile-editor-top-fields">
+              <label>{{ catalog.get("profileEditorNameLabel") }}
+                <input id="profile-edit-name" type="text" maxlength="64" autocomplete="off" placeholder="{{ catalog.get("profileEditorNamePlaceholder") }}" required>
+              </label>
+              <label>{{ catalog.get("profileEditorBaseFreqLabel") }}
+                <input id="profile-edit-freq" type="number" min="400" max="894" step="5" value="700" required>
+              </label>
+            </div>
+            <div class="profile-freq-slider-block">
+              <input id="profile-edit-freq-range" type="range" min="400" max="894" step="5" value="700" aria-label="{{ catalog.get("profileEditorBaseFreqLabel") }}">
+              <div class="range-labels"><span>400 MHz</span><span>650 MHz</span><span>894 MHz</span></div>
+              <div class="pill-group profile-freq-picks">
+                <button type="button" class="pill-btn" data-profile-freq-pick="500">500 MHz</button>
+                <button type="button" class="pill-btn" data-profile-freq-pick="600">600 MHz</button>
+                <button type="button" class="pill-btn" data-profile-freq-pick="700">700 MHz</button>
+                <button type="button" class="pill-btn" data-profile-freq-pick="800">800 MHz</button>
+                <button type="button" class="pill-btn" data-profile-freq-pick="825">825 MHz</button>
+                <button type="button" class="pill-btn" data-profile-freq-pick="850">850 MHz</button>
+              </div>
+            </div>
+            <div class="profile-overrides-block">
+              <div class="profile-overrides-head">
+                <div>
+                  <h3>{{ catalog.get("profileOverridesTitle") }}</h3>
+                  <p class="field-hint">{{ catalog.get("profileOverridesHint") }}</p>
+                </div>
+                <button type="button" class="secondary-button btn-sm" id="profile-edit-reset-overrides">{{ catalog.get("profileResetOverrides") }}</button>
+              </div>
+              <div class="profile-boards-grid">
+                <fieldset class="profile-board-box">
+                  <legend>{{ catalog.get("profileBoard1") }}</legend>
+                  <label>{{ catalog.get("profileBoardFreqLabel") }}
+                    <input id="profile-edit-board-0" type="number" min="400" max="894" step="5" placeholder="700">
+                  </label>
+                  <div class="profile-chip-grid">
+                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-0-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-0-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-0-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                  </div>
+                </fieldset>
+                <fieldset class="profile-board-box">
+                  <legend>{{ catalog.get("profileBoard2") }}</legend>
+                  <label>{{ catalog.get("profileBoardFreqLabel") }}
+                    <input id="profile-edit-board-1" type="number" min="400" max="894" step="5" placeholder="700">
+                  </label>
+                  <div class="profile-chip-grid">
+                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-1-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-1-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-1-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                  </div>
+                </fieldset>
+                <fieldset class="profile-board-box">
+                  <legend>{{ catalog.get("profileBoard3") }}</legend>
+                  <label>{{ catalog.get("profileBoardFreqLabel") }}
+                    <input id="profile-edit-board-2" type="number" min="400" max="894" step="5" placeholder="700">
+                  </label>
+                  <div class="profile-chip-grid">
+                    <label>{{ catalog.get("profileChipShort1") }}<input id="profile-edit-chip-2-0" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort2") }}<input id="profile-edit-chip-2-1" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                    <label>{{ catalog.get("profileChipShort3") }}<input id="profile-edit-chip-2-2" type="number" min="400" max="894" step="5" placeholder="700"></label>
+                  </div>
+                </fieldset>
+              </div>
+            </div>
+            <div class="settings-fields profile-optional-fields">
+              <div class="scanner-fan-field">
+                <span class="field-label">{{ catalog.get("profileFanOverrideLabel") }}</span>
+                <div class="scanner-fan-controls">
+                  <label class="checkbox-inline"><input id="profile-edit-fan-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                  <input id="profile-edit-fan-percent" type="number" min="30" max="100" step="5" value="80" disabled>
+                </div>
+              </div>
+              <div class="scanner-fan-field" id="profile-edit-voltage-row" hidden>
+                <span class="field-label">{{ catalog.get("profileVoltageOverrideLabel") }}</span>
+                <div class="scanner-fan-controls">
+                  <label class="checkbox-inline"><input id="profile-edit-voltage-auto" type="checkbox" checked> {{ catalog.get("scannerFanAuto") }}</label>
+                  <input id="profile-edit-voltage-mv" type="number" min="400" max="1500" step="10" value="750" disabled>
+                </div>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="primary-button" id="profile-edit-save">{{ catalog.get("profileSaveButton") }}</button>
+              <button type="button" class="secondary-button" id="profile-edit-cancel">{{ catalog.get("cancelAction") }}</button>
+              <p id="profile-editor-message" role="status" aria-live="polite"></p>
+            </div>
+          </form>
+        </div>
       </article>
     </section>
     <section class="view settings-panel pool-view{% if pools %} active{% endif %}" id="view-pools" aria-labelledby="page-title" aria-busy="true">
@@ -487,27 +625,115 @@
       <article class="panel settings-card" id="pools-config-card" aria-labelledby="pools-config-title" hidden>
         <div class="panel-heading"><h2 id="pools-config-title">{{ catalog.get("poolsConfigTitle") }}</h2></div>
         <div class="settings-body">
-          <div class="pool-template-bar">
-            <label for="pool-template-select">{{ catalog.get("poolTemplateLabel") }}</label>
-            <div class="pool-template-controls">
-              <select id="pool-template-select">
-                <option value="custom">{{ catalog.get("poolTemplateCustom") }}</option>
-                <option value="una">UNA Pool (RU / EU / US)</option>
-                <option value="kryptex">Kryptex ZEC (RU / EU / Global)</option>
-                <option value="viabtc">ViaBTC ZEC</option>
-                <option value="f2pool">F2Pool ZEC</option>
-                <option value="2miners">2Miners ZEC</option>
-              </select>
-              <button type="button" class="secondary-button" id="pool-template-apply">{{ catalog.get("poolTemplateApply") }}</button>
+          <div class="pool-builder">
+            <div class="segmented pool-mode-tabs" role="group" aria-label="{{ catalog.get("poolModeLabel") }}">
+              <button type="button" id="pool-mode-tab-direct" class="active" aria-selected="true">{{ catalog.get("poolModeDirect") }}</button>
+              <button type="button" id="pool-mode-tab-una-pool" aria-selected="false">{{ catalog.get("poolModeUnaPool") }}</button>
+              <button type="button" id="pool-mode-tab-una-proxy" aria-selected="false">{{ catalog.get("poolModeUnaProxy") }}</button>
             </div>
-            <p class="muted" id="pool-template-message" role="status" aria-live="polite"></p>
+            <div class="pool-mode-panel" id="pool-mode-direct">
+              <div class="settings-fields pool-builder-fields">
+                <label>{{ catalog.get("poolTemplateLabel") }}
+                  <select id="pool-template-select">
+                    <option value="custom">{{ catalog.get("poolTemplateCustom") }}</option>
+                    <option value="kryptex">Kryptex ZEC (RU / EU / Global)</option>
+                    <option value="viabtc">ViaBTC ZEC</option>
+                    <option value="f2pool">F2Pool ZEC</option>
+                    <option value="2miners">2Miners ZEC</option>
+                    <option value="2miners-solo">2Miners ZEC SOLO</option>
+                    <option value="luxor">Luxor ZEC</option>
+                    <option value="antpool">AntPool ZEC</option>
+                    <option value="nicehash">NiceHash Equihash</option>
+                  </select>
+                </label>
+                <label>{{ catalog.get("poolDirectWorkerLabel") }}
+                  <input id="pool-direct-worker" type="text" autocomplete="off" spellcheck="false" placeholder="t1Wallet.z15e">
+                </label>
+              </div>
+              <div class="pool-template-controls">
+                <button type="button" class="secondary-button" id="pool-template-apply">{{ catalog.get("poolTemplateApply") }}</button>
+                <p class="muted" id="pool-template-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+            <div class="pool-mode-panel" id="pool-mode-una-pool" hidden>
+              <p class="field-hint">{{ catalog.get("poolUnaPoolDesc") }}</p>
+              <div class="settings-fields pool-builder-fields">
+                <label>{{ catalog.get("poolUnaRegionLabel") }}
+                  <select id="una-pool-region">
+                    <option value="ru">RU (ru-pool.unahash.com:3333)</option>
+                    <option value="eu">EU (eu-pool.unahash.com:3333)</option>
+                    <option value="us">US (us-pool.unahash.com:3333)</option>
+                  </select>
+                </label>
+                <label>{{ catalog.get("poolUnaPayoutLabel") }}
+                  <select id="una-pool-payout">
+                    <option value="solo">{{ catalog.get("poolUnaPayoutSolo") }}</option>
+                    <option value="pplns">{{ catalog.get("poolUnaPayoutPplns") }}</option>
+                  </select>
+                </label>
+                <label>{{ catalog.get("poolUnaAddressLabel") }}
+                  <input id="una-pool-address" type="text" autocomplete="off" spellcheck="false" placeholder="t1...">
+                </label>
+                <label>{{ catalog.get("poolUnaWorkerNameLabel") }}
+                  <input id="una-pool-worker" type="text" autocomplete="off" spellcheck="false" value="z15e" placeholder="z15e">
+                </label>
+              </div>
+              <div class="pool-builder-preview">
+                <span class="muted">{{ catalog.get("poolPreviewLabel") }}</span>
+                <code id="una-pool-preview"></code>
+              </div>
+              <div class="pool-template-controls">
+                <button type="button" class="secondary-button" id="una-pool-apply">{{ catalog.get("poolBuilderFillSlots") }}</button>
+                <p class="muted" id="una-pool-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+            <div class="pool-mode-panel" id="pool-mode-una-proxy" hidden>
+              <p class="field-hint">{{ catalog.get("poolUnaProxyDesc") }}</p>
+              <div class="settings-fields pool-builder-fields">
+                <label>{{ catalog.get("poolUnaRegionLabel") }}
+                  <select id="una-proxy-region">
+                    <option value="ru">RU (ru-pool.unahash.com:3333)</option>
+                    <option value="eu">EU (eu-pool.unahash.com:3333)</option>
+                    <option value="us">US (us-pool.unahash.com:3333)</option>
+                  </select>
+                </label>
+                <label>{{ catalog.get("poolProxyUpstreamLabel") }}
+                  <select id="una-proxy-upstream">
+                    <option value="viabtc">ViaBTC</option>
+                    <option value="kryptex">Kryptex</option>
+                    <option value="f2pool">F2Pool</option>
+                    <option value="luxor">Luxor</option>
+                    <option value="2miners">2Miners ZEC</option>
+                    <option value="2miners-solo">2Miners ZEC SOLO</option>
+                    <option value="kupool">KuPool</option>
+                    <option value="mining-dutch">Mining-Dutch</option>
+                    <option value="grandpool">GrandPool</option>
+                    <option value="solominers">SoloMiners ZEC</option>
+                  </select>
+                </label>
+                <label>{{ catalog.get("poolProxyAccountLabel") }}
+                  <input id="una-proxy-account" type="text" autocomplete="off" spellcheck="false" placeholder="account / t1...">
+                </label>
+                <label>{{ catalog.get("poolUnaWorkerNameLabel") }}
+                  <input id="una-proxy-worker" type="text" autocomplete="off" spellcheck="false" value="z15e" placeholder="z15e">
+                </label>
+              </div>
+              <div class="pool-builder-preview">
+                <span class="muted">{{ catalog.get("poolPreviewLabel") }}</span>
+                <code id="una-proxy-preview"></code>
+              </div>
+              <div class="pool-template-controls">
+                <button type="button" class="secondary-button" id="una-proxy-apply">{{ catalog.get("poolBuilderFillSlots") }}</button>
+                <p class="muted" id="una-proxy-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
           </div>
           <form id="pools-config-form" novalidate>
             <div class="pool-settings-grid">
               <fieldset class="pool-editor">
                 <legend>{{ catalog.get("poolPrimary") }}</legend>
                 <div class="settings-fields">
-                  <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-0" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://zec-ru.unapools.com:3333"></label>
+                  <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-0" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://ru-pool.unahash.com:3333"></label>
                   <label>{{ catalog.get("poolWorkerLabel") }}<input id="pool-worker-0" type="text" autocomplete="off" spellcheck="false" placeholder="t1Wallet.rig1"></label>
                   <label>{{ catalog.get("poolPasswordLabel") }}<input id="pool-password-0" type="password" autocomplete="off" placeholder="x"></label>
                 </div>

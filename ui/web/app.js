@@ -677,6 +677,9 @@ function refresh() {
       || (!operatingAvailable && !operatingAuthRequired)) {
     void loadOperating();
   }
+  if (main.dataset.view === 'profiles' && !main.dataset.demoOperating && typeof loadOperatingSettings === 'function') {
+    void loadOperatingSettings();
+  }
   if (main.dataset.view === 'pools' || main.dataset.view === 'summary'
       || (!poolConfigAvailable && !poolConfigAuthRequired)) {
     void loadPoolConfig();
@@ -732,10 +735,11 @@ function restoreView() {
   main.dataset.view = name;
   headerDevice.open = false;
   for (const view of Object.values(views)) view.section.classList.toggle('active', view === activeView);
-  for (const link of document.querySelectorAll('a[data-view], a[data-shortcut], a[data-nav-route]')) {
+  for (const link of document.querySelectorAll('a[data-view], a[data-shortcut], a[data-nav-route], a[data-subtab]')) {
     if (link.dataset.unaTab) continue;
     const tab = link.dataset.view !== undefined;
-    const active = viewNames[link.dataset.view ?? link.dataset.goto] === name;
+    const targetKey = link.dataset.view ?? link.dataset.subtab ?? link.dataset.goto;
+    const active = viewNames[targetKey] === name;
     link.classList.toggle('active', active);
     if (tab) {
       link.setAttribute('aria-selected', String(active));
@@ -753,12 +757,19 @@ function restoreView() {
   }
   const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
+  if ($('profiles-tabs')) $('profiles-tabs').hidden = group !== 'profiles';
+  if ($('hardware-tabs')) $('hardware-tabs').hidden = group !== 'hardware';
+  if ($('system-tabs')) $('system-tabs').hidden = group !== 'system';
   for (const [groupName, navigation] of Object.entries(navigationGroups)) {
     navigation.toggle.classList.toggle('active', groupName === group);
   }
   if (group !== 'overview') showNavigation(navigationGroups[group], true);
   if (name !== 'scanner' && typeof scheduleScannerFastPoll === 'function') scheduleScannerFastPoll(false);
-  mobileToggle.classList.toggle('active', name === 'components');
+  mobileToggle.classList.toggle('active', group === 'components');
+  for (const btn of document.querySelectorAll('[data-mobile-group]')) {
+    if (!btn.dataset?.mobileGroup) continue;
+    btn.classList.toggle('active', btn.dataset.mobileGroup === group);
+  }
   renderOperatingNavigation();
   text('page-title', activeView.title);
   text('page-description', activeView.description);
@@ -772,9 +783,12 @@ function renderOperatingNavigation() {
   const pools = poolConfigAvailable || poolConfigAuthRequired || installedViews.pools || main.dataset.view === 'pools';
   $('operating-navigation').hidden = !profiles && !pools;
   $('profiles-nav-link').hidden = !profiles;
-  $('profiles-shortcut').hidden = !profiles;
+  $('profiles-shortcut').hidden = !profiles && !pools;
+  if ($('profiles-mobile-link')) $('profiles-mobile-link').hidden = !profiles;
   $('pools-nav-link').hidden = !pools;
   $('pools-shortcut').hidden = !pools;
+  if ($('tab-profiles')) $('tab-profiles').hidden = !profiles;
+  if ($('tab-pools')) $('tab-pools').hidden = !pools;
 }
 
 function showNavigation({ toggle, links }, open) {
@@ -796,26 +810,81 @@ $('section-navigation').addEventListener('keydown', event => {
 });
 
 const mobileNav = { toggle: mobileToggle, links: mobileMenu };
-mobileToggle.addEventListener('click', () => {
-  const open = mobileMenu.hidden;
-  showNavigation(mobileNav, open);
-  if (open) mobileMenu.querySelector('a').focus({ preventScroll: true });
-});
+const mobileGroupTitles = {
+  overview: 'overview',
+  profiles: 'profiles',
+  components: 'unaNavigation',
+  hardware: 'hardware',
+  system: 'system'
+};
+let activeMobileGroup = null;
+let activeMobileTrigger = mobileToggle;
+
+function closeMobileMenu(restoreFocus = false) {
+  const trigger = activeMobileTrigger;
+  activeMobileGroup = null;
+  mobileMenu.hidden = true;
+  mobileToggle.setAttribute('aria-expanded', 'false');
+  for (const btn of document.querySelectorAll('[data-mobile-group]')) {
+    if (!btn.dataset?.mobileGroup) continue;
+    btn.setAttribute('aria-expanded', 'false');
+  }
+  if (restoreFocus && trigger?.focus) trigger.focus({ preventScroll: true });
+}
+
+function openMobileGroupMenu(groupName, trigger) {
+  if (!groupName || (activeMobileGroup === groupName && !mobileMenu.hidden)) {
+    closeMobileMenu(false);
+    return;
+  }
+  activeMobileGroup = groupName;
+  activeMobileTrigger = trigger || mobileToggle;
+  const titleKey = mobileGroupTitles[groupName];
+  if ($('una-menu-title') && titleKey) text('una-menu-title', t(titleKey));
+  for (const section of document.querySelectorAll('[data-mobile-menu-group]')) {
+    if (!section.dataset?.mobileMenuGroup) continue;
+    section.hidden = section.dataset.mobileMenuGroup !== groupName;
+  }
+  for (const btn of document.querySelectorAll('[data-mobile-group]')) {
+    if (!btn.dataset?.mobileGroup) continue;
+    btn.setAttribute('aria-expanded', String(btn.dataset.mobileGroup === groupName));
+  }
+  mobileMenu.hidden = false;
+  mobileMenu.dataset.activeGroup = groupName;
+  const activeSection = $(`mobile-menu-${groupName}`);
+  const firstLink = activeSection?.querySelector?.('a:not([hidden])') || mobileMenu.querySelector('a');
+  firstLink?.focus?.({ preventScroll: true });
+}
+
+for (const btn of document.querySelectorAll('[data-mobile-group]')) {
+  if (!btn.dataset?.mobileGroup) continue;
+  btn.addEventListener('click', event => {
+    event.stopPropagation?.();
+    openMobileGroupMenu(btn.dataset.mobileGroup, btn);
+  });
+}
+if (!mobileToggle.dataset?.mobileGroup) {
+  mobileToggle.addEventListener('click', event => {
+    event.stopPropagation?.();
+    openMobileGroupMenu('components', mobileToggle);
+  });
+}
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || mobileMenu.hidden) return;
   event.preventDefault();
-  showNavigation(mobileNav, false);
-  mobileToggle.focus({ preventScroll: true });
+  closeMobileMenu(true);
 });
 document.addEventListener('click', event => {
   if (!headerDevice.contains(event.target)) headerDevice.open = false;
-  if (!mobileToggle.contains(event.target) && !mobileMenu.contains(event.target)) showNavigation(mobileNav, false);
+  if (!mobileMenu.hidden && !mobileToggle.contains(event.target) && !mobileMenu.contains(event.target)) {
+    closeMobileMenu(false);
+  }
   const link = event.target.closest('a[data-view], a[data-goto]');
   if (!link || event.defaultPrevented || event.button !== 0
       || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   const focused = document.activeElement;
-  showNavigation(mobileNav, false);
+  closeMobileMenu(false);
   if (link.href !== location.href) history.pushState(null, '', link.href);
   restoreView();
   if (focused?.closest('[hidden], .view:not(.active)')) $('page-title').focus({ preventScroll: true });
@@ -918,24 +987,35 @@ function collectActiveAlerts() {
     });
   }
   if (authStatus?.last_error && typeof authStatus.last_error === 'string' && authStatus.last_error.trim()) {
-    pushAlert({
-      id: 'last-error',
-      severity: 'danger',
-      title: t('overviewErrorTitle'),
-      message: authStatus.last_error.trim(),
-      href: '/overview/hardware',
-      goto: 'hardware'
-    });
+    const localizedErr = localizeWarningReason(
+      authStatus?.last_error_code ? [{ code: authStatus.last_error_code, params: authStatus.last_error_params }] : null,
+      authStatus.last_error.trim()
+    );
+    if (localizedErr) {
+      pushAlert({
+        id: 'last-error',
+        severity: 'danger',
+        title: t('overviewErrorTitle'),
+        message: localizedErr,
+        href: '/overview/hardware',
+        goto: 'hardware'
+      });
+    }
   }
   if (Array.isArray(authStatus?.alerts)) {
     for (const alert of authStatus.alerts) {
-      const msg = typeof alert === 'string' ? alert : (alert?.message || alert?.detail || alert?.title || '');
-      if (!msg) continue;
+      const rawMsg = typeof alert === 'string' ? alert : (alert?.message || alert?.detail || alert?.title || '');
+      const codes = typeof alert === 'object' && alert !== null
+        ? (alert.warning_codes ?? (alert.code ? [alert] : null)) : null;
+      const localizedMsg = localizeWarningReason(codes, rawMsg);
+      if (!localizedMsg) continue;
+      const rawTitle = typeof alert === 'object' && alert !== null ? alert.title : '';
+      const localizedTitle = rawTitle ? localizeWarningReason(null, rawTitle) : t('alertsHardwareTitle');
       pushAlert({
-        id: alert?.id || msg,
+        id: alert?.id || localizedMsg,
         severity: alert?.severity === 'error' || alert?.severity === 'critical' ? 'danger' : 'warning',
-        title: alert?.title || t('alertsHardwareTitle'),
-        message: msg,
+        title: localizedTitle || t('alertsHardwareTitle'),
+        message: localizedMsg,
         href: '/overview/hashboards',
         goto: 'boards'
       });
@@ -997,6 +1077,7 @@ function renderHeaderAlerts() {
 
 function refreshAfterSignIn() {
   if (typeof loadOperating === 'function') void loadOperating(false);
+  if (typeof loadOperatingSettings === 'function') void loadOperatingSettings(false);
   if (typeof loadPoolConfig === 'function') void loadPoolConfig(false);
   if (typeof loadScannerStatus === 'function') {
     void loadScannerStatus(false).then(() => {

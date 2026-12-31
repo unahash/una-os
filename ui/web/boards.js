@@ -67,22 +67,24 @@ function analyzeChips(boards) {
 
       const backendStatus = chip.values?.status ?? chip.status;
       const backendWarning = chip.values?.warning ?? chip.warning ?? '';
+      const warningCodes = chip.values?.warning_codes ?? chip.warning_codes ?? null;
+      const hadWarningInput = hasWarningInput(warningCodes, backendWarning);
       let status;
-      let reason = typeof backendWarning === 'string' ? backendWarning.trim() : '';
+      let reason = localizeWarningReason(warningCodes, backendWarning);
 
       if (backendStatus === 'ok' || backendStatus === 'warning' || backendStatus === 'offline') {
-        status = backendStatus;
-        if (status === 'offline' && !reason) reason = t('chipStatusNoData');
+        if (backendStatus === 'warning' && hadWarningInput && !reason) {
+          status = 'ok';
+        } else {
+          status = backendStatus;
+          if (status === 'offline' && !reason) reason = t('chipStatusNoData');
+        }
       } else if (responding === false || (freq === 0 && validTotal === null)) {
         status = 'offline';
         reason = reason || t('chipStatusNoData');
       } else if (temp !== null && temp >= 80) {
         status = 'warning';
-        reason = reason || t('chipWarnTempHigh');
-      } else if (hwErrors !== null && hwErrors >= 30 && validTotal !== null
-          && (validTotal + hwErrors) > 0 && (hwErrors / (validTotal + hwErrors)) > 0.35) {
-        status = 'warning';
-        reason = reason || t('chipWarnHwErrors');
+        reason = reason || t('chipWarnTempHighVal', { temp: displayValue(Number(temp.toFixed(1))) });
       } else {
         status = 'ok';
       }
@@ -279,11 +281,6 @@ function showChipPopover(info, pill) {
   text('chip-popover-freq', info.freq !== null ? `${displayValue(info.freq)} MHz` : '—');
   text('chip-popover-valid', info.validTotal !== null ? displayValue(info.validTotal) : '—');
   text('chip-popover-hour', info.validHour !== null ? displayValue(info.validHour) : '—');
-  const hwEl = $('chip-popover-hw');
-  if (hwEl) {
-    hwEl.textContent = info.hwErrors !== null ? displayValue(info.hwErrors) : '—';
-    hwEl.classList.toggle('hw-err-text', info.status === 'warning' && info.hwErrors > 0);
-  }
 
   const grid = $('hashboard-schematic-grid');
   if (grid) {
@@ -462,21 +459,22 @@ function renderBoardTable(chipMap) {
     name.scope = 'row';
     row.append(name);
 
+    const addrText = info?.hwAddr != null ? `#${info.hwAddr}` : '—';
     const tempFmt = formatTempValue(info?.temp);
     const localFmt = formatTempValue(info?.localTemp);
     const freqText = info?.freq != null ? `${displayValue(info.freq)} MHz` : '—';
-    const validText = info?.validTotal != null ? displayValue(info.validTotal) : '—';
-    const hourText = info?.validHour != null ? displayValue(info.validHour) : '—';
-    const hwText = info?.hwErrors != null ? displayValue(info.hwErrors) : '—';
-    const isHwWarn = info?.status === 'warning' && info?.hwErrors > 0;
+    const validText = info?.validTotal != null ? displayValue(info.validTotal) : null;
+    const hourText = info?.validHour != null ? displayValue(info.validHour) : null;
+    const validHourText = validText !== null && hourText !== null
+      ? `${validText} / ${hourText}`
+      : (validText ?? hourText ?? '—');
 
     row.append(
+      element('td', 'num-cell', addrText),
+      element('td', 'num-cell', freqText),
       element('td', 'num-cell', tempFmt !== null ? `${tempFmt} °C` : '—'),
       element('td', 'num-cell', localFmt !== null ? `${localFmt} °C` : '—'),
-      element('td', 'num-cell', freqText),
-      element('td', 'num-cell', validText),
-      element('td', 'num-cell', hourText),
-      element('td', isHwWarn ? 'num-cell hw-err-cell' : 'num-cell', hwText)
+      element('td', 'num-cell', validHourText)
     );
 
     const statusCell = element('td', 'status-cell');
@@ -494,7 +492,7 @@ function renderBoardTable(chipMap) {
     row.append(statusCell);
     return row;
   }));
-  if (!chips.length) tableMessage(chipTable, 8, t('noChipData'));
+  if (!chips.length) tableMessage(chipTable, 7, t('noChipData'));
 
   $('board-pagination').hidden = last === 0;
   $('board-page-previous').disabled = boardPage === 0;
@@ -574,12 +572,11 @@ function renderHashboards(data, unavailable = false) {
     boardPage = 0;
     const headings = [
       { label: t('boardChip'), cls: '' },
+      { label: t('boardsColAddr'), cls: 'num-cell' },
+      { label: t('profileFrequency'), cls: 'num-cell' },
       { label: t('boardsColChipTemp'), cls: 'num-cell' },
       { label: t('boardsColLocalTemp'), cls: 'num-cell' },
-      { label: t('profileFrequency'), cls: 'num-cell' },
-      { label: t('boardsColSolutions'), cls: 'num-cell' },
-      { label: t('boardsColPerHour'), cls: 'num-cell' },
-      { label: t('scannerColHwErrors'), cls: 'num-cell' },
+      { label: t('boardsColValidHour'), cls: 'num-cell' },
       { label: t('scannerColStatus'), cls: 'status-col' }
     ];
     $('chip-table-heading').replaceChildren(...headings.map(({ label, cls }) => {

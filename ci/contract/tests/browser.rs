@@ -423,7 +423,7 @@ fn v1_parity_boards_status_pool_latency_model_and_cooldown_stop() {
         globalThis.fetch=async()=>({ok:true,status:200,json:async()=>hb});
         await load('hashboards');
         eq(get('hashboard-cards').hidden,true,'table hides duplicate board cards');
-        eq(get('chip-table-heading').children.length,8,'exact 8 columns without duplicates');
+        eq(get('chip-table-heading').children.length,7,'exact 7 columns without HW errors');
         eq(get('chip-table').children.length,3,'3 chip rows');
         eq(get('chip-table').children[0].children[0].textContent,'Board 1 · Chip 1','1-based chip 1');
         eq(get('chip-table').children[1].children[0].textContent,'Board 1 · Chip 2','1-based chip 2');
@@ -459,4 +459,163 @@ fn v1_parity_boards_status_pool_latency_model_and_cooldown_stop() {
       contract().then(()=>{globalThis.result='ok'},e=>{globalThis.result=String(e)});
     "#;
     run_browser_checks(checks);
+}
+
+#[test]
+fn localized_warnings_drop_hw_errors_and_pool_builders_and_profiles_editor_work() {
+    let ru_checks = r#"
+      globalThis.result='pending';
+      function eq(a,b,where){if(a!==b)throw new Error(where+': '+a+' !== '+b)}
+      async function contract(){
+        // 1. JSON-encoded warning_codes scalar string, native array, and legacy English fallback
+        const jsonScalar = JSON.stringify([
+          { code: 'output_below_peers', valid: 162, median: 313 },
+          { code: 'elevated_hw_errors', percent: 51 }
+        ]);
+        eq(
+          localizeWarningReason(jsonScalar, ''),
+          'Выход решений ниже соседей (162 при медиане 313)',
+          'json scalar warning_codes localized and hw errors dropped'
+        );
+        eq(
+          localizeWarningReason(null, 'Solution output below peers (162 vs median 313); Elevated HW errors (51%)'),
+          'Выход решений ниже соседей (162 при медиане 313)',
+          'legacy English warning localized and hw errors dropped'
+        );
+        eq(
+          localizeWarningReason([{ code: 'chip_temp_high', temp_c: 83.5 }], ''),
+          'Высокая температура чипа (83.5 °C)',
+          'native array chip_temp_high localized'
+        );
+        eq(
+          localizeWarningReason(null, 'Temperature delta +9.5 °C; No valid solutions'),
+          'Разброс температуры по плате (+9.5 °C); Нет валидных решений',
+          'delta and no solutions localized'
+        );
+        eq(
+          localizeWarningReason(null, 'Elevated HW errors (51%)'),
+          '',
+          'hw-error-only warning resolves to empty'
+        );
+
+        // 2. Hashboards analyzeChips drops HW-error-only warnings & localizes JSON-string warning_codes
+        const hb = {
+          adapter: { id: 'z15', name: 'Antminer Z15e' },
+          schema: { fields: [], chipFields: [] },
+          boards: [{
+            id: 'b0', label: 'Board 1', values: { temperature: 70, hashrate: 100000 },
+            chips: [
+              { id: 'c0', label: 'Chip 0', values: { status: 'warning', warning: 'Elevated HW errors (51%)', temperature: 65, frequency_mhz: 850, valid_solutions: 100, valid_hour: 50, hw_errors: 105 } },
+              { id: 'c64', label: 'Chip 64', values: { status: 'warning', warning_codes: jsonScalar, warning: 'Solution output below peers (162 vs median 313); Elevated HW errors (51%)', temperature: 68, frequency_mhz: 850, valid_solutions: 162, valid_hour: 40, hw_errors: 170 } }
+            ]
+          }]
+        };
+        globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => hb });
+        await load('hashboards');
+        const anomalies = getChipAnomalyAlerts();
+        eq(anomalies.length, 1, 'hw-error-only chip demoted to ok');
+        eq(anomalies[0].message, 'Выход решений ниже соседей (162 при медиане 313)', 'chip anomaly localized in Russian');
+        eq(anomalies[0].message.includes('Elevated HW'), false, 'zero English HW text');
+
+        // 3. collectActiveAlerts localizes backend alerts and last_error
+        authState = 'authenticated';
+        authStatus = {
+          last_error: 'Fan tachometer cutoff',
+          alerts: [
+            { id: 'a1', code: 'board_temp_delta', params: { delta_c: 12 }, severity: 'warning' },
+            { id: 'a2', message: 'Elevated HW errors (44%)', severity: 'warning' }
+          ]
+        };
+        const alerts = collectActiveAlerts();
+        eq(alerts.some(a => a.message === 'Остановка по защите вентиляторов'), true, 'last_error localized');
+        eq(alerts.some(a => a.message === 'Разброс температуры по плате (+12 °C)'), true, 'structured alert localized');
+        eq(alerts.some(a => a.message.includes('Elevated HW')), false, 'hw alert filtered out');
+
+        // 4. UNA Pool & UNA Proxy builders generate canonical unahash.com slots
+        get('una-pool-region').value = 'eu';
+        get('una-pool-payout').value = 'solo';
+        get('una-pool-address').value = 't1TestAddr123';
+        get('una-pool-worker').value = 'rig7';
+        applyUnaPoolBuilder();
+        eq(get('pool-url-0').value, 'stratum+tcp://eu-pool.unahash.com:3333', 'una pool primary EU');
+        eq(get('pool-url-1').value, 'stratum+tcp://ru-pool.unahash.com:3333', 'una pool failover 1 RU');
+        eq(get('pool-url-2').value, 'stratum+tcp://us-pool.unahash.com:3333', 'una pool failover 2 US');
+        eq(get('pool-worker-0').value, 'solo.t1TestAddr123.rig7', 'una pool solo login');
+        eq(get('pool-worker-2').value, 'solo.t1TestAddr123.rig7', 'una pool login copied to slot 3');
+
+        get('una-proxy-region').value = 'ru';
+        get('una-proxy-upstream').value = 'viabtc';
+        get('una-proxy-account').value = 'myacct';
+        get('una-proxy-worker').value = 'z15e';
+        applyUnaProxyBuilder();
+        eq(get('pool-url-0').value, 'stratum+tcp://ru-pool.unahash.com:3333', 'una proxy primary RU');
+        eq(get('pool-worker-0').value, 'proxy.viabtc.myacct.z15e', 'una proxy login');
+
+        // 5. Profiles full settings editor loads, toggles boot_autostart, and saves new profile
+        let postedSettings = null;
+        globalThis.fetch = async (url, opts) => {
+          if (url === '/api/v1/operating/settings' && opts?.method === 'POST') {
+            postedSettings = JSON.parse(opts.body);
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                revision: postedSettings.expected_revision + 1,
+                settings: postedSettings.settings,
+                profile_ids: { Eco: '0'.repeat(32), 'Perf 850': '1'.repeat(32) },
+                state: 'stopped',
+                voltage_available: false,
+                can_edit: true
+              })
+            };
+          }
+          if (url === '/api/v1/operating/settings') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                revision: 3,
+                settings: {
+                  templates: [{ name: 'Eco', frequency_mhz: 600, board_mhz: [null, null, null], chip_mhz: [[null, null, null], [null, null, null], [null, null, null]], fan_percent: null }],
+                  selected: 'Eco',
+                  boot_autostart: true,
+                  schedule: { enabled: false },
+                  on_mining_stopped: { enabled: false }
+                },
+                profile_ids: { Eco: '0'.repeat(32) },
+                state: 'stopped',
+                voltage_available: false,
+                can_edit: true
+              })
+            };
+          }
+          return { ok: true, status: 200, json: async () => ({ revision: 4, profiles: [], state: 'stopped', canSelect: true, canStart: true, canStop: false }) };
+        };
+        await loadOperatingSettings();
+        eq(get('op-boot-autostart').checked, true, 'autostart loaded');
+        eq(get('op-profile-list').children.length, 1, '1 template rendered');
+        openProfileEditor(null, false);
+        eq(get('profile-editor-card').hidden, false, 'editor opened');
+        eq(get('profile-edit-voltage-row').hidden, true, 'voltage hidden when unavailable');
+        get('profile-edit-name').value = 'Perf 850';
+        get('profile-edit-freq').value = '850';
+        get('profile-edit-board-1').value = '800';
+        get('profile-edit-fan-auto').checked = true;
+        await saveProfileFromEditor();
+        eq(postedSettings.expected_revision, 3, 'expected_revision sent');
+        eq(postedSettings.settings.templates.length, 2, 'new template appended');
+        eq(postedSettings.settings.templates[1].board_mhz[1], 800, 'board 2 override preserved');
+        eq(postedSettings.settings.schedule.enabled, false, 'schedule preserved on round-trip');
+        eq(get('profile-editor-card').hidden, true, 'editor closed after save');
+
+        // 6. Mobile dropdown submenus open per group and close on Escape
+        openMobileGroupMenu('hardware', get('una-toggle'));
+        eq(get('una-menu').hidden, false, 'mobile menu opened for hardware');
+        eq(get('una-menu-title').textContent, 'Оборудование', 'mobile menu title localized');
+        closeMobileMenu(false);
+        eq(get('una-menu').hidden, true, 'mobile menu closed');
+      }
+      contract().then(()=>{globalThis.result='ok'},e=>{globalThis.result=String(e)});
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
 }
