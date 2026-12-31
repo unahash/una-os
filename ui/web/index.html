@@ -40,6 +40,8 @@
 <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3.2 8.2-7 9-3.8-.8-7-4-7-9V6l7-3z"/><path d="m9 12 2 2 4-4"/></symbol>
 <symbol id="storage" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></symbol>
 <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="plug" viewBox="0 0 24 24"><path d="M12 22v-5m-3-9V3m6 5V3M7 8h10v4a5 5 0 0 1-10 0V8z"/></symbol>
+<symbol id="mcp" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7.3M8.7 13.3l6.6 3.4"/></symbol>
 <symbol id="una-wordmark" viewBox="0 0 70 35">
       <g transform="translate(1 6.5)" fill="none" stroke="currentColor" stroke-width="7.2">
         <path id="una-turn" d="M3 2v12c0 6 3.6 10 9.7 10s9.7-4 9.7-10V2"/>
@@ -304,7 +306,7 @@
         <article class="metric" id="energy-overview" aria-labelledby="energy-overview-title" hidden>
           <div class="metric-label"><span id="energy-overview-title">{{ catalog.get("electricity") }}</span><span class="metric-symbol" aria-hidden="true">ϟ</span></div>
           <div class="metric-value"><span id="energy-watts">—</span><small id="energy-watts-unit" hidden></small></div>
-          <div class="metric-note">{{ catalog.get("today") }} <strong id="energy-today">—</strong><span id="energy-today-unit" hidden></span></div>
+          <div class="metric-note">{{ catalog.get("today") }} <strong id="energy-today">—</strong><span id="energy-today-unit" hidden></span><span id="energy-eff-wrap" hidden><span class="note-divider">·</span><strong id="energy-efficiency">—</strong><span id="energy-efficiency-unit" hidden></span></span></div>
         </article>
         <article class="metric"><div class="metric-label">{{ catalog.get("uptime") }}</div><div class="metric-value time-value"><span id="uptime">—</span><small id="uptime-unit" hidden></small></div><div class="metric-note">{{ catalog.get("timeRemaining") }} <strong id="remaining">—</strong><span id="remaining-unit" hidden></span></div></article>
       </div>
@@ -1047,7 +1049,14 @@
               <h2 id="scanner-config-title">{{ catalog.get("scannerConfigTitle") }}</h2>
               <p id="scanner-capabilities-note"></p>
             </div>
-            <span class="tag" id="scanner-state-pill">{{ catalog.get("scannerStateIdle") }}</span>
+            <div class="scanner-head-pills">
+              <span class="tag tag-good" id="scanner-power-meter-pill" hidden></span>
+              <span class="tag" id="scanner-state-pill">{{ catalog.get("scannerStateIdle") }}</span>
+            </div>
+          </div>
+          <div class="scanner-power-hint-bar" id="scanner-power-hint-bar" hidden>
+            <span class="muted">{{ catalog.get("scannerPowerMeterMissingHint") }}</span>
+            <a class="text-button btn-sm" href="{{ components_catalog_link }}" data-goto="components" data-una-tab="catalog">{{ catalog.get("scannerPowerMeterConnectLink") }}</a>
           </div>
           <div class="settings-body">
             <form id="scanner-config-form" novalidate>
@@ -1120,7 +1129,8 @@
               <p id="scanner-progress-meta"></p>
             </div>
             <div class="scanner-live-actions">
-              <button type="button" class="secondary-button" id="scanner-live-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
+              <button type="button" class="primary-button btn-sm" id="scanner-live-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="scanner-live-apply-eco" hidden>{{ catalog.get("scannerApplyPowerSave") }}</button>
             </div>
           </div>
           <div class="settings-body">
@@ -1141,10 +1151,12 @@
                   <tr>
                     <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
                     <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColHashrate") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColTemp") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColPower") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
                     <th scope="col">{{ catalog.get("scannerColShares") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColHwErrors") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
                     <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
                   </tr>
                 </thead>
@@ -1180,10 +1192,11 @@
               <p id="scanner-report-detail-meta"></p>
             </div>
             <div class="scanner-detail-actions">
-              <button type="button" class="secondary-button" id="scanner-report-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
-              <button type="button" class="secondary-button" id="scanner-export-json">{{ catalog.get("scannerExportJson") }}</button>
-              <button type="button" class="secondary-button" id="scanner-export-csv">{{ catalog.get("scannerExportCsv") }}</button>
-              <button type="button" class="text-button" id="scanner-close-detail">{{ catalog.get("scannerCloseDetail") }}</button>
+              <button type="button" class="primary-button btn-sm" id="scanner-report-apply-best" hidden>{{ catalog.get("scannerApplyBest") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="scanner-report-apply-eco" hidden>{{ catalog.get("scannerApplyPowerSave") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="scanner-export-json">{{ catalog.get("scannerExportJson") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="scanner-export-csv">{{ catalog.get("scannerExportCsv") }}</button>
+              <button type="button" class="text-button btn-sm" id="scanner-close-detail">{{ catalog.get("scannerCloseDetail") }}</button>
             </div>
           </div>
           <div class="settings-body">
@@ -1194,10 +1207,12 @@
                   <tr>
                     <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
                     <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColHashrate") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColTemp") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColPower") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
                     <th scope="col">{{ catalog.get("scannerColShares") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColHwErrors") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
                     <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
                   </tr>
                 </thead>
@@ -1602,6 +1617,42 @@
                 </div>
                 <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaNavUpdates") }}</button>
               </li>
+              <li class="una-installed-row" id="una-ov-row-energy" hidden>
+                <span class="una-row-icon tone-mint"><svg aria-hidden="true"><use href="#plug"/></svg></span>
+                <div class="una-row-meta">
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("catalogEnergyTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-energy-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-energy-status">—</span>
+                  </div>
+                  <span class="muted" id="una-overview-energy-summary">{{ catalog.get("catalogEnergyDesc") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" id="una-ov-energy-config-btn">{{ catalog.get("unaActionConfigure") }}</button>
+              </li>
+              <li class="una-installed-row" id="una-ov-row-smartlife" hidden>
+                <span class="una-row-icon tone-amber"><svg aria-hidden="true"><use href="#plug"/></svg></span>
+                <div class="una-row-meta">
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("catalogSmartlifeTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-smartlife-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-smartlife-status">—</span>
+                  </div>
+                  <span class="muted" id="una-overview-smartlife-summary">{{ catalog.get("catalogSmartlifeDesc") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" id="una-ov-smartlife-config-btn">{{ catalog.get("unaActionConfigure") }}</button>
+              </li>
+              <li class="una-installed-row" id="una-ov-row-mcp" hidden>
+                <span class="una-row-icon tone-violet"><svg aria-hidden="true"><use href="#mcp"/></svg></span>
+                <div class="una-row-meta">
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("catalogMcpTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-mcp-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-mcp-status">—</span>
+                  </div>
+                  <span class="muted" id="una-overview-mcp-summary">{{ catalog.get("catalogMcpDesc") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" id="una-ov-mcp-config-btn">{{ catalog.get("unaActionConfigure") }}</button>
+              </li>
             </ul>
           </article>
           <section class="catalog-section" aria-labelledby="component-list-title">
@@ -1882,6 +1933,186 @@
             <div class="catalog-detail-endpoints" id="catalog-detail-endpoints"></div>
           </div>
           <div class="catalog-detail-actions" id="catalog-detail-actions"></div>
+        </dialog>
+        <dialog id="energy-config-dialog" class="market-dialog module-config-dialog" aria-labelledby="energy-config-title">
+          <div class="market-dialog-head">
+            <div class="catalog-detail-heading">
+              <span class="market-icon tone-mint"><svg aria-hidden="true"><use href="#plug"/></svg></span>
+              <div>
+                <span class="solution-kind">{{ catalog.get("catalogCatTelemetry") }}</span>
+                <div class="catalog-detail-title-row">
+                  <h3 id="energy-config-title">{{ catalog.get("catalogEnergyTitle") }}</h3>
+                  <span class="tag tag-dot" id="energy-status-pill">—</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="icon-button catalog-dialog-close" id="energy-config-close" aria-label="{{ catalog.get("catalogClose") }}">×</button>
+          </div>
+          <div class="module-live-strip" id="energy-live-strip">
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugModelLabel") }}</span><strong id="energy-live-model">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugPowerLabel") }}</span><strong class="tabular-nums" id="energy-live-power">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugVoltageCurrentLabel") }}</span><strong class="tabular-nums" id="energy-live-va">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugTodayLabel") }}</span><strong class="tabular-nums" id="energy-live-today">—</strong></div>
+          </div>
+          <div class="energy-discover-box">
+            <div class="energy-discover-head">
+              <button type="button" class="secondary-button btn-sm" id="energy-discover-btn">{{ catalog.get("energyDiscoverBtn") }}</button>
+              <span class="muted" id="energy-discover-status" role="status" aria-live="polite"></span>
+            </div>
+            <div class="energy-discovered-list" id="energy-discovered-list" hidden></div>
+          </div>
+          <form id="energy-config-form" class="module-config-form" novalidate>
+            <div class="settings-fields module-config-fields">
+              <label>{{ catalog.get("energyProtocolLabel") }}
+                <select id="energy-protocol">
+                  <option value="auto">{{ catalog.get("energyProtocolAuto") }}</option>
+                  <option value="tapo_klap">Tapo KLAP v2</option>
+                  <option value="kasa_tcp">Kasa TCP</option>
+                </select>
+              </label>
+              <label>{{ catalog.get("energyHostLabel") }}
+                <input id="energy-host" type="text" autocomplete="off" placeholder="198.51.100.20">
+              </label>
+              <label>{{ catalog.get("energyEmailLabel") }}
+                <input id="energy-email" type="email" autocomplete="off" placeholder="user@example.com">
+              </label>
+              <label>{{ catalog.get("energyPasswordLabel") }}
+                <input id="energy-password" type="password" autocomplete="new-password">
+              </label>
+              <label>{{ catalog.get("plugPollIntervalLabel") }}
+                <input id="energy-poll-interval" type="number" min="5" max="300" step="1" value="15">
+              </label>
+              <label>{{ catalog.get("energyPriceLabel") }}
+                <input id="energy-price-kwh" type="number" min="0" max="100" step="0.001" placeholder="0.08">
+              </label>
+            </div>
+            <p class="module-config-message" id="energy-config-message" role="status" aria-live="polite"></p>
+            <div class="catalog-detail-actions module-config-actions">
+              <button type="submit" class="primary-button btn-sm" id="energy-save-btn">{{ catalog.get("saveAction") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="energy-test-btn">{{ catalog.get("plugTestBtn") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="energy-toggle-btn">{{ catalog.get("catalogEnable") }}</button>
+              <button type="button" class="text-button btn-sm danger-text-btn" id="energy-uninstall-btn">{{ catalog.get("catalogUninstallBtn") }}</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="smartlife-config-dialog" class="market-dialog module-config-dialog" aria-labelledby="smartlife-config-title">
+          <div class="market-dialog-head">
+            <div class="catalog-detail-heading">
+              <span class="market-icon tone-amber"><svg aria-hidden="true"><use href="#plug"/></svg></span>
+              <div>
+                <span class="solution-kind">{{ catalog.get("catalogCatTelemetry") }}</span>
+                <div class="catalog-detail-title-row">
+                  <h3 id="smartlife-config-title">{{ catalog.get("catalogSmartlifeTitle") }}</h3>
+                  <span class="tag tag-dot" id="smartlife-status-pill">—</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="icon-button catalog-dialog-close" id="smartlife-config-close" aria-label="{{ catalog.get("catalogClose") }}">×</button>
+          </div>
+          <div class="module-live-strip" id="smartlife-live-strip">
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugPowerLabel") }}</span><strong class="tabular-nums" id="smartlife-live-power">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugVoltageCurrentLabel") }}</span><strong class="tabular-nums" id="smartlife-live-va">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("plugTodayLabel") }}</span><strong class="tabular-nums" id="smartlife-live-today">—</strong></div>
+            <div class="module-live-stat"><span class="muted">{{ catalog.get("smartlifeTempRelayLabel") }}</span><strong class="tabular-nums" id="smartlife-live-extra">—</strong></div>
+          </div>
+          <form id="smartlife-config-form" class="module-config-form" novalidate>
+            <div class="settings-fields module-config-fields">
+              <label>{{ catalog.get("smartlifeRegionLabel") }}
+                <select id="smartlife-region">
+                  <option value="eu">EU</option>
+                  <option value="us">US</option>
+                  <option value="cn">CN</option>
+                  <option value="in">IN</option>
+                  <option value="eu_west">EU-West</option>
+                </select>
+              </label>
+              <label>{{ catalog.get("smartlifeAccessIdLabel") }}
+                <input id="smartlife-client-id" type="text" autocomplete="off">
+              </label>
+              <label>{{ catalog.get("smartlifeAccessSecretLabel") }}
+                <input id="smartlife-client-secret" type="password" autocomplete="new-password">
+              </label>
+              <label>{{ catalog.get("smartlifeDeviceIdLabel") }}
+                <input id="smartlife-device-id" type="text" autocomplete="off">
+              </label>
+              <label>{{ catalog.get("plugPollIntervalLabel") }}
+                <input id="smartlife-poll-interval" type="number" min="10" max="300" step="1" value="30">
+              </label>
+            </div>
+            <p class="module-config-message" id="smartlife-config-message" role="status" aria-live="polite"></p>
+            <div class="catalog-detail-actions module-config-actions">
+              <button type="submit" class="primary-button btn-sm" id="smartlife-save-btn">{{ catalog.get("saveAction") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="smartlife-test-btn">{{ catalog.get("plugTestBtn") }}</button>
+              <button type="button" class="secondary-button btn-sm" id="smartlife-toggle-btn">{{ catalog.get("catalogEnable") }}</button>
+              <button type="button" class="text-button btn-sm danger-text-btn" id="smartlife-uninstall-btn">{{ catalog.get("catalogUninstallBtn") }}</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="mcp-config-dialog" class="market-dialog module-config-dialog" aria-labelledby="mcp-config-title">
+          <div class="market-dialog-head">
+            <div class="catalog-detail-heading">
+              <span class="market-icon tone-violet"><svg aria-hidden="true"><use href="#mcp"/></svg></span>
+              <div>
+                <span class="solution-kind">{{ catalog.get("catalogCatService") }}</span>
+                <div class="catalog-detail-title-row">
+                  <h3 id="mcp-config-title">{{ catalog.get("catalogMcpTitle") }}</h3>
+                  <span class="tag tag-dot" id="mcp-status-pill">—</span>
+                  <span class="tag tabular-nums" id="mcp-tools-pill">—</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="icon-button catalog-dialog-close" id="mcp-config-close" aria-label="{{ catalog.get("catalogClose") }}">×</button>
+          </div>
+          <div class="mcp-config-body">
+            <div class="mcp-field-row">
+              <span class="field-label">{{ catalog.get("mcpEndpointLabel") }}</span>
+              <div class="mcp-copy-row">
+                <code class="mcp-code-box" id="mcp-endpoint-url">http://localhost/mcp</code>
+                <button type="button" class="secondary-button btn-sm" id="mcp-copy-endpoint-btn">{{ catalog.get("mcpCopyBtn") }}</button>
+              </div>
+            </div>
+            <div class="mcp-field-row">
+              <span class="field-label">{{ catalog.get("mcpAccessModeLabel") }}</span>
+              <div class="mcp-mode-radios" role="radiogroup" aria-label="{{ catalog.get("mcpAccessModeLabel") }}">
+                <label class="mcp-radio-card">
+                  <input type="radio" name="mcp-access-mode" id="mcp-mode-ro" value="read_only" checked>
+                  <span>
+                    <strong>{{ catalog.get("mcpModeReadOnlyTitle") }}</strong>
+                    <small class="muted">{{ catalog.get("mcpModeReadOnlyDesc") }}</small>
+                  </span>
+                </label>
+                <label class="mcp-radio-card">
+                  <input type="radio" name="mcp-access-mode" id="mcp-mode-rw" value="read_write">
+                  <span>
+                    <strong>{{ catalog.get("mcpModeReadWriteTitle") }}</strong>
+                    <small class="muted">{{ catalog.get("mcpModeReadWriteDesc") }}</small>
+                  </span>
+                </label>
+              </div>
+              <p class="field-hint mcp-rw-warning" id="mcp-rw-warning" hidden>{{ catalog.get("mcpModeReadWriteWarning") }}</p>
+            </div>
+            <div class="mcp-field-row">
+              <span class="field-label">{{ catalog.get("mcpBearerTokenLabel") }}</span>
+              <div class="mcp-copy-row">
+                <code class="mcp-code-box tabular-nums" id="mcp-token-preview">••••••••••••••••</code>
+                <button type="button" class="secondary-button btn-sm" id="mcp-reveal-token-btn">{{ catalog.get("mcpRevealTokenBtn") }}</button>
+                <button type="button" class="secondary-button btn-sm" id="mcp-copy-token-btn">{{ catalog.get("mcpCopyTokenBtn") }}</button>
+                <button type="button" class="secondary-button btn-sm" id="mcp-rotate-token-btn">{{ catalog.get("mcpRotateTokenBtn") }}</button>
+              </div>
+            </div>
+            <div class="mcp-field-row">
+              <div class="mcp-snippet-head">
+                <span class="field-label">{{ catalog.get("mcpClientConfigLabel") }}</span>
+                <button type="button" class="secondary-button btn-sm" id="mcp-copy-snippet-btn">{{ catalog.get("mcpCopySnippetBtn") }}</button>
+              </div>
+              <pre class="mcp-snippet-pre"><code id="mcp-client-snippet"></code></pre>
+            </div>
+            <p class="module-config-message" id="mcp-config-message" role="status" aria-live="polite"></p>
+            <div class="catalog-detail-actions module-config-actions">
+              <button type="button" class="primary-button btn-sm" id="mcp-toggle-btn">{{ catalog.get("catalogEnable") }}</button>
+              <button type="button" class="text-button btn-sm danger-text-btn" id="mcp-uninstall-btn">{{ catalog.get("catalogUninstallBtn") }}</button>
+            </div>
+          </div>
         </dialog>
       </div>
     </section>

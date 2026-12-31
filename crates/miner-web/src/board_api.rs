@@ -20,6 +20,15 @@ pub const COOLING: &str = "/api/v1/cooling";
 pub const COOLING_PWM: &str = "/api/v1/cooling/pwm";
 pub const CATALOG_SOLUTIONS: &str = "/api/v1/catalog/solutions";
 pub const SERVICES_SSH: &str = "/api/v1/services/ssh";
+pub const SERVICES_MCP: &str = "/api/v1/services/mcp";
+pub const ENERGY_SETTINGS: &str = "/api/v1/energy/settings";
+pub const ENERGY_STATUS: &str = "/api/v1/energy/status";
+pub const ENERGY_DISCOVER: &str = "/api/v1/energy/discover";
+pub const ENERGY_TEST: &str = "/api/v1/energy/test";
+pub const SMARTLIFE_SETTINGS: &str = "/api/v1/smartlife/settings";
+pub const SMARTLIFE_STATUS: &str = "/api/v1/smartlife/status";
+pub const SMARTLIFE_TEST: &str = "/api/v1/smartlife/test";
+pub const MCP: &str = "/mcp";
 pub const TELEMETRY_HISTORY: &str = "/api/v1/telemetry/history";
 pub const METRICS: &str = "/metrics";
 pub const DEBUG_SNAPSHOT: &str = "/api/v1/debug/snapshot";
@@ -43,6 +52,15 @@ enum Route {
     CoolingPwm,
     CatalogSolutions,
     ServicesSsh,
+    ServicesMcp,
+    EnergySettings,
+    EnergyStatus,
+    EnergyDiscover,
+    EnergyTest,
+    SmartlifeSettings,
+    SmartlifeStatus,
+    SmartlifeTest,
+    Mcp,
     TelemetryHistory,
     Metrics,
     DebugSnapshot,
@@ -65,6 +83,15 @@ fn match_route(path: &str) -> Option<Route> {
         COOLING_PWM => Some(Route::CoolingPwm),
         CATALOG_SOLUTIONS => Some(Route::CatalogSolutions),
         SERVICES_SSH => Some(Route::ServicesSsh),
+        SERVICES_MCP => Some(Route::ServicesMcp),
+        ENERGY_SETTINGS => Some(Route::EnergySettings),
+        ENERGY_STATUS => Some(Route::EnergyStatus),
+        ENERGY_DISCOVER => Some(Route::EnergyDiscover),
+        ENERGY_TEST => Some(Route::EnergyTest),
+        SMARTLIFE_SETTINGS => Some(Route::SmartlifeSettings),
+        SMARTLIFE_STATUS => Some(Route::SmartlifeStatus),
+        SMARTLIFE_TEST => Some(Route::SmartlifeTest),
+        MCP => Some(Route::Mcp),
         TELEMETRY_HISTORY => Some(Route::TelemetryHistory),
         METRICS => Some(Route::Metrics),
         DEBUG_SNAPSHOT => Some(Route::DebugSnapshot),
@@ -132,6 +159,7 @@ fn write_raw_response(
         head,
         ResponseOptions {
             www_authenticate: Some(upstream.status == 401 && challenge_on_auth),
+            mcp_session_id: upstream.mcp_session_id.as_deref(),
             ..ResponseOptions::default()
         },
     )
@@ -177,7 +205,7 @@ impl BoardApiProxy {
     ) -> Self {
         Self {
             upstream: Some(Upstream {
-                agent: BoardAgentClient::new(agent_origin, guest_host, Duration::from_secs(10)),
+                agent: BoardAgentClient::new(agent_origin, guest_host, Duration::from_secs(20)),
                 browser_origin,
                 default_auth,
                 write_lock: Mutex::new(()),
@@ -229,6 +257,35 @@ impl BoardApiProxy {
                 request.method == "POST",
                 false,
             ),
+            Route::ServicesMcp => (
+                "/api/services/mcp".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::EnergySettings => (
+                "/api/energy/settings".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::EnergyStatus => ("/api/energy/status".to_owned(), "GET, HEAD", false, false),
+            Route::EnergyDiscover => ("/api/energy/discover".to_owned(), "POST", true, false),
+            Route::EnergyTest => ("/api/energy/test".to_owned(), "POST", true, false),
+            Route::SmartlifeSettings => (
+                "/api/smartlife/settings".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::SmartlifeStatus => (
+                "/api/smartlife/status".to_owned(),
+                "GET, HEAD",
+                false,
+                false,
+            ),
+            Route::SmartlifeTest => ("/api/smartlife/test".to_owned(), "POST", true, false),
+            Route::Mcp => ("/mcp".to_owned(), "GET, HEAD, POST", false, false),
             Route::TelemetryHistory => (
                 "/api/telemetry/history".to_owned(),
                 "GET, HEAD",
@@ -248,11 +305,22 @@ impl BoardApiProxy {
         let method_ok = match &route {
             Route::Users => matches!(request.method.as_str(), "GET" | "HEAD" | "POST" | "DELETE"),
             Route::UserDelete(_) => request.method == "DELETE",
-            Route::CoolingPwm => request.method == "POST",
-            Route::Cooling | Route::CatalogSolutions | Route::ServicesSsh => {
+            Route::CoolingPwm
+            | Route::EnergyDiscover
+            | Route::EnergyTest
+            | Route::SmartlifeTest => request.method == "POST",
+            Route::Cooling
+            | Route::CatalogSolutions
+            | Route::ServicesSsh
+            | Route::ServicesMcp
+            | Route::EnergySettings
+            | Route::SmartlifeSettings
+            | Route::Mcp => {
                 matches!(request.method.as_str(), "GET" | "HEAD" | "POST")
             }
-            Route::TelemetryHistory
+            Route::EnergyStatus
+            | Route::SmartlifeStatus
+            | Route::TelemetryHistory
             | Route::Metrics
             | Route::DebugSnapshot
             | Route::DebugInventory => matches!(request.method.as_str(), "GET" | "HEAD"),
@@ -271,8 +339,13 @@ impl BoardApiProxy {
             );
         }
 
-        let challenge_on_auth = is_mutation || is_metrics || request.query == "authenticate=1";
-        if !request.query.is_empty() && (is_mutation || request.query != "authenticate=1") {
+        let is_mcp = matches!(route, Route::Mcp);
+        let challenge_on_auth =
+            !is_mcp && (is_mutation || is_metrics || request.query == "authenticate=1");
+        if !is_mcp
+            && !request.query.is_empty()
+            && (is_mutation || request.query != "authenticate=1")
+        {
             return error_response(stream, 404, "not_found", "Page not found.", head, None);
         }
 
@@ -280,7 +353,9 @@ impl BoardApiProxy {
             return write_error(AgentError::Unavailable, stream, head, false);
         };
 
-        let result = if is_metrics {
+        let result = if is_mcp {
+            upstream.forward_mcp(request, &upstream_path)
+        } else if is_metrics {
             upstream.forward_metrics(request, &upstream_path)
         } else if is_mutation {
             upstream.forward_mutation(request, &upstream_path)
@@ -336,6 +411,43 @@ impl Upstream {
             None,
             "application/json",
             None,
+        )
+    }
+
+    fn forward_mcp(
+        &self,
+        request: &Request,
+        upstream_path: &str,
+    ) -> Result<RawAgentResponse, AgentError> {
+        let auth = match request.header("authorization") {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                let valid = (trimmed.len() <= 1024)
+                    && trimmed.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                    && (parse_basic_auth(trimmed).is_some()
+                        || trimmed.split_once(' ').is_some_and(|(scheme, tok)| {
+                            scheme.eq_ignore_ascii_case("bearer") && !tok.trim().is_empty()
+                        }));
+                if !valid {
+                    return Err(AgentError::Authenticate);
+                }
+                Some(HeaderValue::from_str(trimmed).map_err(|_| AgentError::Authenticate)?)
+            }
+            None => None,
+        };
+        let body = if request.body.is_empty() {
+            None
+        } else {
+            Some(request.body.as_slice())
+        };
+        self.agent.forward_mcp(
+            &request.method,
+            upstream_path,
+            auth.as_ref(),
+            request.header("content-type"),
+            request.header("accept"),
+            request.header("mcp-session-id"),
+            body,
         )
     }
 
@@ -478,6 +590,47 @@ mod tests {
                     }
                     continue;
                 }
+                if req.path == "/mcp" {
+                    if req.method == "GET" {
+                        let _ = json_response(
+                            &mut stream,
+                            405,
+                            &json!({"error": "method_not_allowed"}),
+                            false,
+                            None,
+                        );
+                        continue;
+                    }
+                    if req.header("authorization") != Some("Bearer mcp-secret-123") {
+                        let _ = json_response(
+                            &mut stream,
+                            401,
+                            &json!({"jsonrpc": "2.0", "error": {"code": -32001, "message": "Unauthorized"}}),
+                            false,
+                            None,
+                        );
+                        continue;
+                    }
+                    let sid = req.header("mcp-session-id").unwrap_or("sess-new-42");
+                    let body = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "result": {"protocolVersion": "2025-03-26"}
+                    }))
+                    .unwrap();
+                    let _ = response_with(
+                        &mut stream,
+                        200,
+                        "application/json",
+                        &body,
+                        false,
+                        ResponseOptions {
+                            mcp_session_id: Some(sid),
+                            ..ResponseOptions::default()
+                        },
+                    );
+                    continue;
+                }
                 if req.header("authorization") != Some(AUTH) {
                     let _ = error_response(&mut stream, 401, "auth", "Denied", false, None);
                     continue;
@@ -514,6 +667,37 @@ mod tests {
                     ("POST", "/api/catalog/solutions") => (200, json!({"ok": true})),
                     ("GET", "/api/services/ssh") => (200, json!({"enabled": true, "port": 2244})),
                     ("POST", "/api/services/ssh") => (200, json!({"enabled": true, "port": 2244})),
+                    ("GET", "/api/services/mcp") => (
+                        200,
+                        json!({"enabled": true, "read_only": true, "endpoint": "/mcp", "tools_count": 9}),
+                    ),
+                    ("POST", "/api/services/mcp") => {
+                        (200, json!({"enabled": true, "read_only": false}))
+                    }
+                    ("GET", "/api/energy/settings") => {
+                        (200, json!({"protocol": "auto", "host": "198.51.100.50"}))
+                    }
+                    ("POST", "/api/energy/settings") => (
+                        200,
+                        json!({"protocol": "tapo_klap", "host": "198.51.100.50"}),
+                    ),
+                    ("GET", "/api/energy/status") => {
+                        (200, json!({"connected": true, "power_w": 1420.5}))
+                    }
+                    ("POST", "/api/energy/discover") => (200, json!({"devices": []})),
+                    ("POST", "/api/energy/test") => (200, json!({"ok": true, "power_w": 1420.5})),
+                    ("GET", "/api/smartlife/settings") => {
+                        (200, json!({"region": "eu", "device_id": "dev1"}))
+                    }
+                    ("POST", "/api/smartlife/settings") => {
+                        (200, json!({"region": "eu", "device_id": "dev1"}))
+                    }
+                    ("GET", "/api/smartlife/status") => {
+                        (200, json!({"connected": true, "power_w": 1390.0}))
+                    }
+                    ("POST", "/api/smartlife/test") => {
+                        (200, json!({"ok": true, "power_w": 1390.0}))
+                    }
                     ("GET", "/api/telemetry/history") => {
                         (200, json!({"local_history": [], "count": 0}))
                     }
@@ -567,6 +751,11 @@ mod tests {
             ("/api/v1/cooling", 200),
             ("/api/v1/catalog/solutions", 200),
             ("/api/v1/services/ssh", 200),
+            ("/api/v1/services/mcp", 200),
+            ("/api/v1/energy/settings", 200),
+            ("/api/v1/energy/status", 200),
+            ("/api/v1/smartlife/settings", 200),
+            ("/api/v1/smartlife/status", 200),
             ("/api/v1/telemetry/history", 200),
             ("/api/v1/debug/snapshot", 503),
             ("/api/v1/debug/inventory", 200),
@@ -666,5 +855,54 @@ mod tests {
             serde_json::from_str::<Value>(&body).unwrap()["error"],
             "module_unavailable"
         );
+
+        // Energy, Smart Life, and MCP admin POSTs forward with CSRF + Origin
+        for path in [
+            "/api/v1/energy/settings",
+            "/api/v1/energy/discover",
+            "/api/v1/energy/test",
+            "/api/v1/smartlife/settings",
+            "/api/v1/smartlife/test",
+            "/api/v1/services/mcp",
+        ] {
+            let (st, _, _) = send_http(
+                &proxy,
+                &format!(
+                    "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: 2\r\n\r\n{{}}"
+                ),
+            );
+            assert_eq!(st, 200, "POST {path}");
+        }
+
+        // POST /mcp forwards Bearer token + Mcp-Session-Id WITHOUT Origin or CSRF
+        let mcp_req_body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let (st, hdrs, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer mcp-secret-123\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: sess-abc-99\r\nContent-Length: {}\r\n\r\n{mcp_req_body}",
+                mcp_req_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        assert!(hdrs.contains("Mcp-Session-Id: sess-abc-99"), "hdrs={hdrs}");
+        assert!(body.contains("2025-03-26"));
+
+        // POST /mcp with wrong Bearer token returns upstream 401 WITHOUT Basic WWW-Authenticate
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer wrong\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{mcp_req_body}",
+                mcp_req_body.len()
+            ),
+        );
+        assert_eq!(st, 401);
+        assert!(!hdrs.to_ascii_lowercase().contains("www-authenticate:"));
+
+        // GET /mcp preserves upstream 405
+        let (st, _, _) = send_http(
+            &proxy,
+            "GET /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer mcp-secret-123\r\n\r\n",
+        );
+        assert_eq!(st, 405);
     }
 }

@@ -64,6 +64,10 @@ struct ApplyScanRequest {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
+    profile_name: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
     expected_revision: Option<u64>,
 }
 
@@ -355,6 +359,16 @@ impl Upstream {
         }
         if let Some(name) = &parsed.name {
             if name.trim().is_empty() || name.len() > 64 {
+                return Err(AgentError::Invalid);
+            }
+        }
+        if let Some(profile_name) = &parsed.profile_name {
+            if profile_name.trim().is_empty() || profile_name.len() > 64 {
+                return Err(AgentError::Invalid);
+            }
+        }
+        if let Some(mode) = &parsed.mode {
+            if !matches!(mode.as_str(), "performance" | "power_save") {
                 return Err(AgentError::Invalid);
             }
         }
@@ -748,5 +762,37 @@ mod tests {
         let applied: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(applied["ok"], true);
         assert_eq!(applied["profile_name"], "Scan 750 MHz");
+
+        // Apply power_save mode with profile_name succeeds; invalid mode returns 400
+        let apply_eco = json!({
+            "freq_mhz": 650,
+            "voltage_mv": null,
+            "mode": "power_save",
+            "profile_name": "Eco 650 MHz",
+            "expected_revision": null
+        })
+        .to_string();
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/apply HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{apply_eco}",
+                apply_eco.len()
+            ),
+        );
+        assert_eq!(st, 200);
+
+        let apply_bad_mode = json!({
+            "freq_mhz": 650,
+            "mode": "turbo_invalid"
+        })
+        .to_string();
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/apply HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{apply_bad_mode}",
+                apply_bad_mode.len()
+            ),
+        );
+        assert_eq!(st, 400);
     }
 }

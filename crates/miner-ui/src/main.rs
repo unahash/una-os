@@ -85,7 +85,19 @@ async fn main() -> io::Result<()> {
 fn is_allowed_api_path(path: &str, demo_operating: bool) -> bool {
     path.starts_with("/api/v1/")
         || path == "/metrics"
+        || path == "/mcp"
         || (demo_operating && path.starts_with("/api/demo/"))
+}
+
+fn is_mcp_bearer_request(path: &str, authorization: Option<&HeaderValue>) -> bool {
+    path == "/mcp"
+        && authorization
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|raw| {
+                let mut parts = raw.trim().splitn(2, ' ');
+                matches!(parts.next(), Some(scheme) if scheme.eq_ignore_ascii_case("bearer"))
+                    && parts.next().is_some_and(|tok| !tok.trim().is_empty())
+            })
 }
 
 fn is_auth_exempt_path(path: &str) -> bool {
@@ -119,6 +131,7 @@ impl App {
         let path = request.uri().path();
         if self.require_auth
             && !is_auth_exempt_path(path)
+            && !is_mcp_bearer_request(path, request.headers().get(header::AUTHORIZATION))
             && !self
                 .backend
                 .check_auth(request.headers().get(header::AUTHORIZATION))
@@ -490,6 +503,15 @@ mod tests {
             false
         ));
         assert!(is_allowed_api_path("/api/v1/services/ssh", false));
+        assert!(is_allowed_api_path("/api/v1/services/mcp", false));
+        assert!(is_allowed_api_path("/api/v1/energy/settings", false));
+        assert!(is_allowed_api_path("/api/v1/energy/status", false));
+        assert!(is_allowed_api_path("/api/v1/energy/discover", false));
+        assert!(is_allowed_api_path("/api/v1/energy/test", false));
+        assert!(is_allowed_api_path("/api/v1/smartlife/settings", false));
+        assert!(is_allowed_api_path("/api/v1/smartlife/status", false));
+        assert!(is_allowed_api_path("/api/v1/smartlife/test", false));
+        assert!(is_allowed_api_path("/mcp", false));
         assert!(is_allowed_api_path("/api/v1/telemetry/history", false));
         assert!(is_allowed_api_path("/api/v1/debug/snapshot", false));
         assert!(is_allowed_api_path("/api/v1/debug/inventory", false));
@@ -607,6 +629,31 @@ mod tests {
                 };
                 tokio::spawn(async move {
                     let service = service_fn(move |req: Request<Incoming>| async move {
+                        if req.uri().path() == "/mcp" {
+                            let bearer = req
+                                .headers()
+                                .get(header::AUTHORIZATION)
+                                .and_then(|v| v.to_str().ok())
+                                == Some("Bearer mcp-token-xyz");
+                            let mut resp = if bearer {
+                                Response::new(Full::new(Bytes::from_static(
+                                    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}",
+                                )))
+                            } else {
+                                let mut r = Response::new(Full::new(Bytes::from_static(
+                                    b"{\"error\":\"unauthorized\"}",
+                                )));
+                                *r.status_mut() = StatusCode::UNAUTHORIZED;
+                                r
+                            };
+                            resp.headers_mut().insert(
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_static("application/json"),
+                            );
+                            resp.headers_mut()
+                                .insert(header::CONNECTION, HeaderValue::from_static("close"));
+                            return Ok::<_, Infallible>(resp);
+                        }
                         let ok = req.uri().path() == "/api/v1/auth/status"
                             && req
                                 .headers()
@@ -655,7 +702,7 @@ mod tests {
         let app_srv = Arc::clone(&app);
 
         let ui_task = tokio::spawn(async move {
-            for _ in 0..6 {
+            for _ in 0..7 {
                 let (socket, _) = ui_listener.accept().await.unwrap();
                 let app = Arc::clone(&app_srv);
                 let service = service_fn(move |req: Request<Incoming>| {
@@ -727,6 +774,16 @@ mod tests {
         .await;
         assert!(fav.starts_with("HTTP/1.1 200"), "got: {fav}");
         assert!(fav.contains("image/svg+xml"));
+
+        // 7. POST /mcp with Authorization: Bearer bypasses Basic Auth gate and reaches backend
+        let mcp_body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let mcp_ok = send(format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer mcp-token-xyz\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{mcp_body}",
+            mcp_body.len()
+        ))
+        .await;
+        assert!(mcp_ok.starts_with("HTTP/1.1 200"), "got: {mcp_ok}");
+        assert!(mcp_ok.contains("\"ok\":true"));
 
         let _ = ui_task.await;
         backend_task.abort();

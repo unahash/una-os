@@ -18,6 +18,7 @@ const overviewMetrics = new Map([
   ['share-acceptance-rate', 'acceptance-rate'],
   ['power', 'energy-watts'],
   ['energy-today', 'energy-today'],
+  ['power-efficiency', 'energy-efficiency'],
   ['uptime', 'uptime'],
   ['time-remaining', 'remaining'],
   ['controller-cpu-usage', 'resource-cpu'],
@@ -1019,7 +1020,9 @@ function renderSummary({ widgets: contributions, observedAt }, unavailable = fal
   if ($('pools-stat-rejected')) text('pools-stat-rejected', lastPoolStats.rejected != null ? displayValue(lastPoolStats.rejected) : '—');
   if ($('pools-stat-latency')) text('pools-stat-latency', lastPoolStats.latency || '—');
 
-  $('energy-overview').hidden = !(readings.get('power') || readings.get('energy-today'));
+  $('energy-overview').hidden = !(readings.get('power') || readings.get('energy-today') || readings.get('power-efficiency'));
+  const effWrap = $('energy-eff-wrap');
+  if (effWrap) effWrap.hidden = !hasReading(readings.get('power-efficiency'));
   const hasChipTemperature = hasReading(readings.get('max-chip-temperature'));
   text('temperature-caption', hasChipTemperature ? t('temperatureCurrentMax') : '');
   $('temperature-divider').hidden = !hasChipTemperature;

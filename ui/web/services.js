@@ -3,6 +3,14 @@
   const usersApiPath = '/api/v1/users';
   const catalogSolutionsApiPath = '/api/v1/catalog/solutions';
   const sshApiPath = '/api/v1/services/ssh';
+  const mcpApiPath = '/api/v1/services/mcp';
+  const energySettingsApiPath = '/api/v1/energy/settings';
+  const energyStatusApiPath = '/api/v1/energy/status';
+  const energyDiscoverApiPath = '/api/v1/energy/discover';
+  const energyTestApiPath = '/api/v1/energy/test';
+  const smartlifeSettingsApiPath = '/api/v1/smartlife/settings';
+  const smartlifeStatusApiPath = '/api/v1/smartlife/status';
+  const smartlifeTestApiPath = '/api/v1/smartlife/test';
   const coolingApiPath = '/api/v1/cooling';
   const coolingPwmApiPath = '/api/v1/cooling/pwm';
 
@@ -27,6 +35,19 @@
   let sshAuthRequired = false;
   let sshLoading = false;
   let sshBusy = false;
+
+  let energySettings = null;
+  let energyStatus = null;
+  let energyBusy = false;
+  let energyDiscoverBusy = false;
+
+  let smartlifeSettings = null;
+  let smartlifeStatus = null;
+  let smartlifeBusy = false;
+
+  let mcpSnapshot = null;
+  let mcpRevealedToken = '';
+  let mcpBusy = false;
 
   let coolingSnapshot = null;
   let coolingAuthRequired = false;
@@ -361,6 +382,18 @@
     return id === 'debug-diagnostics' || id === 'debug_diagnostics' || id === 'debug';
   }
 
+  function isEnergyId(id) {
+    return id === 'tapo-kasa-energy' || id === 'tapo_kasa_energy' || id === 'energy' || id === 'tapo';
+  }
+
+  function isSmartlifeId(id) {
+    return id === 'smartlife' || id === 'smartlife-tuya' || id === 'smartlife_tuya' || id === 'tuya';
+  }
+
+  function isMcpId(id) {
+    return id === 'mcp-server' || id === 'mcp_server' || id === 'mcp';
+  }
+
   function catalogCategoryLabel(cat) {
     switch (cat) {
       case 'service': return t('catalogCatService');
@@ -376,13 +409,45 @@
     if (isSshId(id)) return t('catalogSshTitle');
     if (isTelemetryId(id)) return t('catalogTelemetryTitle');
     if (isDebugId(id)) return t('catalogDebugTitle');
+    if (isEnergyId(id)) return t('catalogEnergyTitle');
+    if (isSmartlifeId(id)) return t('catalogSmartlifeTitle');
+    if (isMcpId(id)) return t('catalogMcpTitle');
     return entry.name || entry.title || id;
+  }
+
+  function formatPlugLiveLine(prefix, statusObj, fallbackConfigured) {
+    if (!statusObj || typeof statusObj !== 'object') return fallbackConfigured;
+    const connected = Boolean(statusObj.connected ?? statusObj.online);
+    if (connected) {
+      const parts = [];
+      const model = statusObj.model || statusObj.alias || prefix;
+      if (model) parts.push(String(model));
+      const power = statusObj.power_w ?? statusObj.watts;
+      if (power != null && Number.isFinite(Number(power))) {
+        parts.push(`${displayValue(Math.round(Number(power)))} ${t('unitW')}`);
+      }
+      const today = statusObj.today_kwh ?? statusObj.energy_today_kwh;
+      if (today != null && Number.isFinite(Number(today))) {
+        parts.push(`${displayValue(Number(Number(today).toFixed(1)))} ${t('unitKwh')}`);
+      }
+      if (parts.length) return parts.join(' · ');
+      return t('plugStatusConnected');
+    }
+    if (statusObj.error || statusObj.last_error) return t('plugStatusError');
+    return t('plugStatusNotConfigured');
   }
 
   function solutionLiveMetrics(entry) {
     const id = String(entry.id ?? '');
     const meta = (entry.meta && typeof entry.meta === 'object') ? entry.meta : {};
+    const installed = entry.installed !== false;
     const enabled = Boolean(entry.enabled);
+    if (!installed) {
+      if (isEnergyId(id)) return t('catalogEnergyInstallHint');
+      if (isSmartlifeId(id)) return t('catalogSmartlifeInstallHint');
+      if (isMcpId(id)) return t('catalogMcpInstallHint');
+      return t('catalogStatusAvailable');
+    }
     if (isSshId(id)) {
       const port = meta.port ?? entry.port ?? sshSnapshot?.port ?? 22;
       const keys = meta.authorized_keys ?? meta.authorized_keys_count ?? meta.keys_count
@@ -409,6 +474,24 @@
       }
       return t('catalogDebugActiveSummary');
     }
+    if (isEnergyId(id)) {
+      if (!enabled) return t('catalogStatusDisabled');
+      const statusObj = energyStatus || (meta.power_w != null || meta.connected != null ? meta : null);
+      return formatPlugLiveLine('Tapo', statusObj, t('plugStatusNotConfigured'));
+    }
+    if (isSmartlifeId(id)) {
+      if (!enabled) return t('catalogStatusDisabled');
+      const statusObj = smartlifeStatus || (meta.power_w != null || meta.connected != null ? meta : null);
+      return formatPlugLiveLine('Smart Life', statusObj, t('plugStatusNotConfigured'));
+    }
+    if (isMcpId(id)) {
+      const running = entry.running !== undefined ? Boolean(entry.running) : enabled;
+      if (!running) return t('catalogStatusStopped');
+      const ro = (mcpSnapshot?.read_only ?? meta.read_only ?? entry.read_only) !== false;
+      return t('catalogMcpActiveSummary', {
+        mode: t(ro ? 'mcpModeReadOnlyShort' : 'mcpModeReadWriteShort')
+      });
+    }
     return t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
   }
 
@@ -417,6 +500,9 @@
     if (isSshId(id)) return t('catalogSshFullDesc');
     if (isTelemetryId(id)) return t('catalogTelemetryDesc');
     if (isDebugId(id)) return t('catalogDebugDesc');
+    if (isEnergyId(id)) return t('catalogEnergyDesc');
+    if (isSmartlifeId(id)) return t('catalogSmartlifeDesc');
+    if (isMcpId(id)) return t('catalogMcpDesc');
     return entry.description || '';
   }
 
@@ -435,36 +521,63 @@
     for (const entry of entries) {
       const id = String(entry.id ?? '');
       const kind = String(entry.kind ?? 'solution');
+      const installed = entry.installed !== false;
       const enabled = Boolean(entry.enabled);
       const running = entry.running !== undefined ? Boolean(entry.running) : enabled;
-      const active = kind === 'service' ? running : enabled;
+      const active = installed && (kind === 'service' ? running : enabled);
       let category = 'core';
       let iconName = 'grid';
       let tone = 'tone-accent';
       let endpoints = ['/api/v1/catalog/solutions'];
       let shortcut = null;
+      let removable = false;
       if (isSshId(id)) {
         category = 'service';
         iconName = 'terminal';
         tone = 'tone-violet';
         endpoints = ['/api/v1/services/ssh', '/api/v1/catalog/solutions'];
-        shortcut = { kind: 'tab', tab: 'ssh', label: t('catalogConfigureSsh') };
+        shortcut = installed ? { kind: 'tab', tab: 'ssh', label: t('catalogConfigureSsh') } : null;
       } else if (isTelemetryId(id)) {
         category = 'telemetry';
         iconName = 'activity';
         tone = 'tone-mint';
         endpoints = ['/metrics', '/api/v1/telemetry/history'];
-        shortcut = { kind: 'telemetry' };
+        shortcut = installed ? { kind: 'telemetry' } : null;
       } else if (isDebugId(id)) {
         category = 'diagnostics';
         iconName = 'bug';
         tone = 'tone-amber';
         endpoints = ['/api/v1/debug/snapshot', '/api/v1/debug/inventory'];
-        shortcut = { kind: 'route', goto: 'debug', href: $('debug-nav-link')?.getAttribute('href') || '/overview/debug', label: t('catalogOpenDebug') };
+        shortcut = installed
+          ? { kind: 'route', goto: 'debug', href: $('debug-nav-link')?.getAttribute('href') || '/overview/debug', label: t('catalogOpenDebug') }
+          : null;
+      } else if (isEnergyId(id)) {
+        category = 'telemetry';
+        iconName = 'plug';
+        tone = 'tone-mint';
+        removable = true;
+        endpoints = ['/api/v1/energy/settings', '/api/v1/energy/status', '/api/v1/energy/discover', '/api/v1/energy/test'];
+        shortcut = installed ? { kind: 'dialog', dialog: 'energy', label: t('unaActionConfigure') } : null;
+      } else if (isSmartlifeId(id)) {
+        category = 'telemetry';
+        iconName = 'plug';
+        tone = 'tone-amber';
+        removable = true;
+        endpoints = ['/api/v1/smartlife/settings', '/api/v1/smartlife/status', '/api/v1/smartlife/test'];
+        shortcut = installed ? { kind: 'dialog', dialog: 'smartlife', label: t('unaActionConfigure') } : null;
+      } else if (isMcpId(id)) {
+        category = 'service';
+        iconName = 'mcp';
+        tone = 'tone-violet';
+        removable = true;
+        endpoints = ['/mcp', '/api/v1/services/mcp'];
+        shortcut = installed ? { kind: 'dialog', dialog: 'mcp', label: t('unaActionConfigure') } : null;
       }
-      const statusText = kind === 'service'
-        ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
-        : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+      const statusText = !installed
+        ? t('catalogStatusAvailable')
+        : kind === 'service'
+          ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
+          : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
 
       items.push({
         id,
@@ -478,8 +591,10 @@
         statusGood: active,
         active,
         enabled,
-        installed: true,
-        toggleable: true,
+        installed,
+        installable: true,
+        removable,
+        toggleable: installed,
         busy: solutionsBusy.has(id),
         iconName,
         tone,
@@ -565,59 +680,112 @@
   function updateOverviewFromSolutions() {
     const entries = normalizeSolutions(solutionsSnapshot);
     let activeCount = 0;
+    let installedCount = 0;
+    let energyInstalled = false;
+    let smartlifeInstalled = false;
+    let mcpInstalled = false;
+
     for (const entry of entries) {
       const id = String(entry.id ?? '');
       const kind = String(entry.kind ?? 'solution');
+      const installed = entry.installed !== false;
       const enabled = Boolean(entry.enabled);
       const running = entry.running !== undefined ? Boolean(entry.running) : enabled;
-      const isActive = kind === 'service' ? running : enabled;
+      const isActive = installed && (kind === 'service' ? running : enabled);
+      if (installed) installedCount++;
       if (isActive) activeCount++;
 
       const summary = solutionLiveMetrics(entry);
       const ver = entry.version ? String(entry.version) : 'v1.0.0';
-      const statusText = kind === 'service'
-        ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
-        : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+      const statusText = !installed
+        ? t('catalogStatusAvailable')
+        : kind === 'service'
+          ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
+          : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
 
       if (isSshId(id)) {
         const el = $('una-overview-ssh-summary');
-        if (el) el.textContent = summary;
+        if (el && el.textContent !== summary) el.textContent = summary;
         const st = $('una-ov-ssh-status');
         if (st) {
-          st.textContent = statusText;
-          st.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
         }
         const verEl = $('una-ov-ssh-ver');
-        if (verEl) verEl.textContent = ver;
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
       } else if (isTelemetryId(id)) {
         const el = $('una-overview-telemetry-summary');
-        if (el) el.textContent = summary;
+        if (el && el.textContent !== summary) el.textContent = summary;
         const st = $('una-ov-tel-status');
         if (st) {
-          st.textContent = statusText;
-          st.className = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
         }
         const verEl = $('una-ov-tel-ver');
-        if (verEl) verEl.textContent = ver;
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
       } else if (isDebugId(id)) {
         const el = $('una-overview-debug-summary');
-        if (el) el.textContent = summary;
+        if (el && el.textContent !== summary) el.textContent = summary;
         const st = $('una-ov-dbg-status');
         if (st) {
-          st.textContent = statusText;
-          st.className = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
         }
         const verEl = $('una-ov-dbg-ver');
-        if (verEl) verEl.textContent = ver;
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
+      } else if (isEnergyId(id)) {
+        energyInstalled = installed;
+        const el = $('una-overview-energy-summary');
+        if (el && el.textContent !== summary) el.textContent = summary;
+        const st = $('una-ov-energy-status');
+        if (st) {
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${isActive ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
+        }
+        const verEl = $('una-ov-energy-ver');
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
+      } else if (isSmartlifeId(id)) {
+        smartlifeInstalled = installed;
+        const el = $('una-overview-smartlife-summary');
+        if (el && el.textContent !== summary) el.textContent = summary;
+        const st = $('una-ov-smartlife-status');
+        if (st) {
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${isActive ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
+        }
+        const verEl = $('una-ov-smartlife-ver');
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
+      } else if (isMcpId(id)) {
+        mcpInstalled = installed;
+        const el = $('una-overview-mcp-summary');
+        if (el && el.textContent !== summary) el.textContent = summary;
+        const st = $('una-ov-mcp-status');
+        if (st) {
+          if (st.textContent !== statusText) st.textContent = statusText;
+          const cls = `tag tag-dot ${isActive ? 'tag-good' : ''}`.trim();
+          if (st.className !== cls) st.className = cls;
+        }
+        const verEl = $('una-ov-mcp-ver');
+        if (verEl && verEl.textContent !== ver) verEl.textContent = ver;
       }
     }
 
+    if ($('una-ov-row-energy')) $('una-ov-row-energy').hidden = !energyInstalled;
+    if ($('una-ov-row-smartlife')) $('una-ov-row-smartlife').hidden = !smartlifeInstalled;
+    if ($('una-ov-row-mcp')) $('una-ov-row-mcp').hidden = !mcpInstalled;
+
     const modulesEl = $('una-hero-modules');
     if (modulesEl && entries.length > 0) {
-      modulesEl.textContent = t('unaModulesActiveSummary', {
+      const nextText = t('unaModulesActiveSummary', {
         active: String(activeCount),
-        total: String(entries.length)
+        total: String(installedCount || entries.length)
       });
+      if (modulesEl.textContent !== nextText) modulesEl.textContent = nextText;
     }
   }
 
@@ -629,6 +797,14 @@
       btn.addEventListener('click', () => {
         if (closeDialog) closeCatalogDetail();
         if (typeof switchUnaTab === 'function') switchUnaTab(item.shortcut.tab);
+      });
+      container.append(btn);
+    } else if (item.shortcut.kind === 'dialog') {
+      const btn = element('button', 'secondary-button btn-sm', item.shortcut.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (closeDialog) closeCatalogDetail();
+        openModuleConfigDialog(item.shortcut.dialog);
       });
       container.append(btn);
     } else if (item.shortcut.kind === 'telemetry') {
@@ -708,8 +884,17 @@
     const actionsEl = $('catalog-detail-actions');
     if (actionsEl) {
       actionsEl.replaceChildren();
-      if (item.toggleable) {
-        const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+      const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+      if (item.installable && !item.installed) {
+        const installBtn = element('button', 'primary-button btn-sm', t('catalogInstall'));
+        installBtn.type = 'button';
+        installBtn.disabled = item.busy || !isAdmin;
+        installBtn.addEventListener('click', () => {
+          closeCatalogDetail();
+          void installCatalogSolution(item.id);
+        });
+        actionsEl.append(installBtn);
+      } else if (item.toggleable) {
         const toggleBtn = element(
           'button',
           item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
@@ -721,6 +906,16 @@
         actionsEl.append(toggleBtn);
       }
       appendItemShortcut(actionsEl, item, true);
+      if (item.installed && item.removable) {
+        const rmBtn = element('button', 'text-button btn-sm danger-text-btn', t('catalogUninstallBtn'));
+        rmBtn.type = 'button';
+        rmBtn.disabled = item.busy || !isAdmin;
+        rmBtn.addEventListener('click', () => {
+          closeCatalogDetail();
+          void uninstallCatalogSolution(item.id);
+        });
+        actionsEl.append(rmBtn);
+      }
       const closeBtn = element('button', 'text-button btn-sm', t('catalogClose'));
       closeBtn.type = 'button';
       closeBtn.addEventListener('click', closeCatalogDetail);
@@ -817,6 +1012,9 @@
         item.description,
         item.metrics,
         item.toggleable,
+        item.installed,
+        item.installable,
+        item.removable,
         item.enabled,
         item.busy,
         item.iconName,
@@ -859,7 +1057,13 @@
           const metricsStrip = element('div', 'solution-metrics-strip', item.metrics);
 
           const footer = element('div', 'solution-card-actions');
-          if (item.toggleable) {
+          if (item.installable && !item.installed) {
+            const installBtn = element('button', 'primary-button btn-sm', t('catalogInstall'));
+            installBtn.type = 'button';
+            installBtn.disabled = item.busy || !isAdmin;
+            installBtn.addEventListener('click', () => void installCatalogSolution(item.id));
+            footer.append(installBtn);
+          } else if (item.toggleable) {
             const toggleBtn = element(
               'button',
               item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
@@ -910,6 +1114,15 @@
       solutionsAuthRequired = false;
       solutionsSnapshot = data;
       text('catalog-solutions-message', '');
+      const entries = normalizeSolutions(data);
+      for (const entry of entries) {
+        const id = String(entry.id ?? '');
+        if (entry.installed !== false) {
+          if (isEnergyId(id)) void loadEnergyModule(false);
+          else if (isSmartlifeId(id)) void loadSmartlifeModule(false);
+          else if (isMcpId(id)) void loadMcpService(false);
+        }
+      }
     } catch (error) {
       if (error.status === 401) {
         solutionsAuthRequired = true;
@@ -925,33 +1138,545 @@
     }
   }
 
-  async function toggleCatalogSolution(id, enabled) {
-    if (!id || solutionsBusy.has(id)) return;
+  async function mutateCatalogSolution(id, payload, openAfterInstall = false) {
+    if (!id || solutionsBusy.has(id)) return false;
     solutionsBusy.add(id);
     renderCatalogSolutions();
     text('catalog-solutions-message', '');
     try {
       await apiJson(catalogSolutionsApiPath, {
         method: 'POST',
-        body: { id, enabled }
+        body: { id, ...payload }
       });
       await loadCatalogSolutions(false);
       if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
       if (isSshId(id)) {
         void loadSshService(false);
-      }
-      if (isTelemetryId(id)) {
+        if (openAfterInstall && typeof switchUnaTab === 'function') switchUnaTab('ssh');
+      } else if (isTelemetryId(id)) {
         if (typeof loadTelemetryHistory === 'function') void loadTelemetryHistory();
-      }
-      if (isDebugId(id)) {
+      } else if (isDebugId(id)) {
         if (typeof loadDebugPage === 'function' && main.dataset.view === 'debug') void loadDebugPage(false);
+      } else if (isEnergyId(id)) {
+        if (payload.installed === false) {
+          energySettings = null;
+          energyStatus = null;
+          closeDialogById('energy-config-dialog');
+        } else if (openAfterInstall) {
+          openModuleConfigDialog('energy');
+        }
+      } else if (isSmartlifeId(id)) {
+        if (payload.installed === false) {
+          smartlifeSettings = null;
+          smartlifeStatus = null;
+          closeDialogById('smartlife-config-dialog');
+        } else if (openAfterInstall) {
+          openModuleConfigDialog('smartlife');
+        }
+      } else if (isMcpId(id)) {
+        if (payload.installed === false) {
+          mcpSnapshot = null;
+          mcpRevealedToken = '';
+          closeDialogById('mcp-config-dialog');
+        } else if (openAfterInstall) {
+          openModuleConfigDialog('mcp');
+        }
       }
+      return true;
     } catch (error) {
       text('catalog-solutions-message', error.detail || (error.status === 401 || error.status === 403
         ? t('updateSignInFailed') : t('errorUnavailable')));
+      return false;
     } finally {
       solutionsBusy.delete(id);
       renderCatalogSolutions();
+    }
+  }
+
+  async function toggleCatalogSolution(id, enabled) {
+    return mutateCatalogSolution(id, { installed: true, enabled }, false);
+  }
+
+  async function installCatalogSolution(id) {
+    return mutateCatalogSolution(id, { installed: true, enabled: true }, true);
+  }
+
+  async function uninstallCatalogSolution(id) {
+    if (!window.confirm(t('catalogUninstallConfirm'))) return false;
+    return mutateCatalogSolution(id, { installed: false, enabled: false }, false);
+  }
+
+  function closeDialogById(id) {
+    const dialog = $(id);
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else dialog.removeAttribute?.('open');
+  }
+
+  function showDialogById(id) {
+    const dialog = $(id);
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute?.('open', '');
+    }
+  }
+
+  function openModuleConfigDialog(kind) {
+    if (kind === 'energy') {
+      text('energy-config-message', '');
+      text('energy-discover-status', '');
+      showDialogById('energy-config-dialog');
+      void loadEnergyModule(true);
+    } else if (kind === 'smartlife') {
+      text('smartlife-config-message', '');
+      showDialogById('smartlife-config-dialog');
+      void loadSmartlifeModule(true);
+    } else if (kind === 'mcp') {
+      text('mcp-config-message', '');
+      mcpRevealedToken = '';
+      showDialogById('mcp-config-dialog');
+      void loadMcpService(true);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3b. Tapo / Kasa Energy Config Dialog
+  // ---------------------------------------------------------------------------
+  function renderEnergyDialog(populateForm = false) {
+    const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+    const st = energyStatus || {};
+    const cfg = energySettings || {};
+    const connected = Boolean(st.connected ?? st.online);
+    const hasErr = Boolean(st.error || st.last_error);
+    const pill = $('energy-status-pill');
+    if (pill) {
+      pill.textContent = connected ? t('plugStatusConnected') : hasErr ? t('plugStatusError') : t('plugStatusNotConfigured');
+      pill.className = `tag tag-dot ${connected ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
+    }
+    if ($('energy-live-model')) {
+      const mParts = [st.model, st.alias].filter(Boolean);
+      text('energy-live-model', mParts.length ? mParts.join(' · ') : '—');
+    }
+    if ($('energy-live-power')) {
+      const p = st.power_w ?? st.watts;
+      text('energy-live-power', p != null && Number.isFinite(Number(p))
+        ? `${displayValue(Math.round(Number(p)))} ${t('unitW')}` : '—');
+    }
+    if ($('energy-live-va')) {
+      const v = st.voltage_v;
+      const a = st.current_a;
+      const parts = [];
+      if (v != null && Number.isFinite(Number(v))) parts.push(`${displayValue(Number(Number(v).toFixed(1)))} ${t('unitV')}`);
+      if (a != null && Number.isFinite(Number(a))) parts.push(`${displayValue(Number(Number(a).toFixed(2)))} ${t('unitA')}`);
+      text('energy-live-va', parts.length ? parts.join(' / ') : '—');
+    }
+    if ($('energy-live-today')) {
+      const kwh = st.today_kwh ?? st.energy_today_kwh;
+      text('energy-live-today', kwh != null && Number.isFinite(Number(kwh))
+        ? `${displayValue(Number(Number(kwh).toFixed(2)))} ${t('unitKwh')}` : '—');
+    }
+
+    if (populateForm) {
+      if ($('energy-protocol')) $('energy-protocol').value = cfg.protocol || 'auto';
+      if ($('energy-host')) $('energy-host').value = cfg.host || '';
+      if ($('energy-email')) $('energy-email').value = cfg.email || '';
+      const pw = $('energy-password');
+      if (pw) {
+        pw.value = '';
+        pw.placeholder = cfg.password_set ? '••••••••' : '';
+      }
+      if ($('energy-poll-interval')) $('energy-poll-interval').value = String(cfg.poll_interval_secs ?? 15);
+      if ($('energy-price-kwh')) {
+        $('energy-price-kwh').value = cfg.electricity_price != null ? String(cfg.electricity_price) : '';
+      }
+    }
+
+    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isEnergyId(String(e.id ?? '')));
+    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
+    if ($('energy-toggle-btn')) {
+      $('energy-toggle-btn').textContent = t(enabled ? 'catalogDisable' : 'catalogEnable');
+      $('energy-toggle-btn').disabled = energyBusy || !isAdmin;
+    }
+    if ($('energy-save-btn')) $('energy-save-btn').disabled = energyBusy || !isAdmin;
+    if ($('energy-test-btn')) $('energy-test-btn').disabled = energyBusy || !isAdmin;
+    if ($('energy-discover-btn')) $('energy-discover-btn').disabled = energyDiscoverBusy || !isAdmin;
+    if ($('energy-uninstall-btn')) $('energy-uninstall-btn').disabled = energyBusy || !isAdmin;
+  }
+
+  async function loadEnergyModule(populateForm = false) {
+    try {
+      const [cfg, st] = await Promise.all([
+        populateForm ? apiJson(energySettingsApiPath).catch(() => null) : Promise.resolve(energySettings),
+        apiJson(energyStatusApiPath).catch(() => null)
+      ]);
+      if (cfg) energySettings = cfg;
+      if (st) energyStatus = st;
+    } finally {
+      renderEnergyDialog(populateForm);
+      renderCatalogSolutions();
+    }
+  }
+
+  function readEnergyFormPayload() {
+    const protocol = $('energy-protocol')?.value || 'auto';
+    const host = ($('energy-host')?.value || '').trim();
+    const email = ($('energy-email')?.value || '').trim();
+    const password = $('energy-password')?.value || '';
+    const poll = Number($('energy-poll-interval')?.value || 15);
+    const rawPrice = ($('energy-price-kwh')?.value || '').trim();
+    const price = rawPrice === '' ? null : Number(rawPrice);
+    const payload = {
+      protocol,
+      host,
+      email,
+      poll_interval_secs: Number.isFinite(poll) ? Math.min(300, Math.max(5, Math.round(poll))) : 15,
+      electricity_price: price != null && Number.isFinite(price) ? price : null
+    };
+    if (password) payload.password = password;
+    return payload;
+  }
+
+  async function discoverEnergyPlugs() {
+    if (energyDiscoverBusy) return;
+    energyDiscoverBusy = true;
+    renderEnergyDialog(false);
+    text('energy-discover-status', t('energyDiscoverScanning'));
+    const list = $('energy-discovered-list');
+    if (list) {
+      list.replaceChildren();
+      list.hidden = true;
+    }
+    try {
+      const res = await apiJson(energyDiscoverApiPath, { method: 'POST', body: {}, timeoutMs: 18000 });
+      const devices = Array.isArray(res?.devices) ? res.devices : (Array.isArray(res) ? res : []);
+      if (!devices.length) {
+        text('energy-discover-status', t('energyDiscoverEmpty'));
+      } else {
+        text('energy-discover-status', t('energyDiscoverFound', { count: String(devices.length) }));
+        if (list) {
+          list.hidden = false;
+          for (const dev of devices) {
+            const btn = element('button', 'energy-discovered-item');
+            btn.type = 'button';
+            const title = [dev.model || dev.alias || 'Smart Plug', dev.host || dev.ip].filter(Boolean).join(' · ');
+            btn.append(
+              element('strong', 'tabular-nums', title),
+              element('span', 'tag', dev.protocol || 'auto')
+            );
+            btn.addEventListener('click', () => {
+              if ($('energy-host') && (dev.host || dev.ip)) $('energy-host').value = dev.host || dev.ip;
+              if ($('energy-protocol') && dev.protocol && ['auto', 'tapo_klap', 'kasa_tcp'].includes(dev.protocol)) {
+                $('energy-protocol').value = dev.protocol;
+              }
+              text('energy-config-message', t('energyDiscoverFilled', { host: dev.host || dev.ip || '' }));
+            });
+            list.append(btn);
+          }
+        }
+      }
+    } catch (error) {
+      text('energy-discover-status', error.detail || t('errorUnavailable'));
+    } finally {
+      energyDiscoverBusy = false;
+      renderEnergyDialog(false);
+    }
+  }
+
+  async function saveEnergySettings(event) {
+    event.preventDefault();
+    if (energyBusy) return;
+    energyBusy = true;
+    renderEnergyDialog(false);
+    text('energy-config-message', '');
+    try {
+      const saved = await apiJson(energySettingsApiPath, {
+        method: 'POST',
+        body: readEnergyFormPayload()
+      });
+      energySettings = saved;
+      text('energy-config-message', t('plugSettingsSaved'));
+      await loadEnergyModule(true);
+    } catch (error) {
+      text('energy-config-message', error.detail || (error.status === 401 || error.status === 403
+        ? t('updateSignInFailed') : t('plugSaveFailed')));
+    } finally {
+      energyBusy = false;
+      renderEnergyDialog(false);
+    }
+  }
+
+  async function testEnergyConnection() {
+    if (energyBusy) return;
+    energyBusy = true;
+    renderEnergyDialog(false);
+    text('energy-config-message', t('plugTestingConnection'));
+    try {
+      const res = await apiJson(energyTestApiPath, {
+        method: 'POST',
+        body: readEnergyFormPayload(),
+        timeoutMs: 15000
+      });
+      if (res && typeof res === 'object') energyStatus = { ...energyStatus, ...res, connected: res.ok !== false };
+      const power = res?.power_w ?? res?.watts;
+      text('energy-config-message', power != null && Number.isFinite(Number(power))
+        ? t('plugTestSuccessPower', { power: displayValue(Math.round(Number(power))) })
+        : t('plugTestSuccess'));
+    } catch (error) {
+      text('energy-config-message', error.detail || t('plugTestFailed'));
+    } finally {
+      energyBusy = false;
+      renderEnergyDialog(false);
+      renderCatalogSolutions();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3c. Smart Life (Tuya) Config Dialog
+  // ---------------------------------------------------------------------------
+  function renderSmartlifeDialog(populateForm = false) {
+    const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+    const st = smartlifeStatus || {};
+    const cfg = smartlifeSettings || {};
+    const connected = Boolean(st.connected ?? st.online);
+    const hasErr = Boolean(st.error || st.last_error);
+    const pill = $('smartlife-status-pill');
+    if (pill) {
+      pill.textContent = connected ? t('plugStatusConnected') : hasErr ? t('plugStatusError') : t('plugStatusNotConfigured');
+      pill.className = `tag tag-dot ${connected ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
+    }
+    if ($('smartlife-live-power')) {
+      const p = st.power_w ?? st.watts;
+      text('smartlife-live-power', p != null && Number.isFinite(Number(p))
+        ? `${displayValue(Math.round(Number(p)))} ${t('unitW')}` : '—');
+    }
+    if ($('smartlife-live-va')) {
+      const v = st.voltage_v;
+      const a = st.current_a;
+      const parts = [];
+      if (v != null && Number.isFinite(Number(v))) parts.push(`${displayValue(Number(Number(v).toFixed(1)))} ${t('unitV')}`);
+      if (a != null && Number.isFinite(Number(a))) parts.push(`${displayValue(Number(Number(a).toFixed(2)))} ${t('unitA')}`);
+      text('smartlife-live-va', parts.length ? parts.join(' / ') : '—');
+    }
+    if ($('smartlife-live-today')) {
+      const kwh = st.today_kwh ?? st.energy_today_kwh;
+      text('smartlife-live-today', kwh != null && Number.isFinite(Number(kwh))
+        ? `${displayValue(Number(Number(kwh).toFixed(2)))} ${t('unitKwh')}` : '—');
+    }
+    if ($('smartlife-live-extra')) {
+      const parts = [];
+      if (st.temperature_c != null && Number.isFinite(Number(st.temperature_c))) {
+        parts.push(`${displayValue(Number(Number(st.temperature_c).toFixed(1)))} °C`);
+      }
+      if (typeof st.relay_on === 'boolean') {
+        parts.push(t(st.relay_on ? 'smartlifeRelayOn' : 'smartlifeRelayOff'));
+      }
+      text('smartlife-live-extra', parts.length ? parts.join(' · ') : '—');
+    }
+
+    if (populateForm) {
+      if ($('smartlife-region')) $('smartlife-region').value = cfg.region || 'eu';
+      if ($('smartlife-client-id')) $('smartlife-client-id').value = cfg.client_id || '';
+      const sec = $('smartlife-client-secret');
+      if (sec) {
+        sec.value = '';
+        sec.placeholder = cfg.client_secret_set ? '••••••••' : '';
+      }
+      if ($('smartlife-device-id')) $('smartlife-device-id').value = cfg.device_id || '';
+      if ($('smartlife-poll-interval')) $('smartlife-poll-interval').value = String(cfg.poll_interval_secs ?? 30);
+    }
+
+    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
+    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
+    if ($('smartlife-toggle-btn')) {
+      $('smartlife-toggle-btn').textContent = t(enabled ? 'catalogDisable' : 'catalogEnable');
+      $('smartlife-toggle-btn').disabled = smartlifeBusy || !isAdmin;
+    }
+    if ($('smartlife-save-btn')) $('smartlife-save-btn').disabled = smartlifeBusy || !isAdmin;
+    if ($('smartlife-test-btn')) $('smartlife-test-btn').disabled = smartlifeBusy || !isAdmin;
+    if ($('smartlife-uninstall-btn')) $('smartlife-uninstall-btn').disabled = smartlifeBusy || !isAdmin;
+  }
+
+  async function loadSmartlifeModule(populateForm = false) {
+    try {
+      const [cfg, st] = await Promise.all([
+        populateForm ? apiJson(smartlifeSettingsApiPath).catch(() => null) : Promise.resolve(smartlifeSettings),
+        apiJson(smartlifeStatusApiPath).catch(() => null)
+      ]);
+      if (cfg) smartlifeSettings = cfg;
+      if (st) smartlifeStatus = st;
+    } finally {
+      renderSmartlifeDialog(populateForm);
+      renderCatalogSolutions();
+    }
+  }
+
+  function readSmartlifeFormPayload() {
+    const region = $('smartlife-region')?.value || 'eu';
+    const clientId = ($('smartlife-client-id')?.value || '').trim();
+    const clientSecret = $('smartlife-client-secret')?.value || '';
+    const deviceId = ($('smartlife-device-id')?.value || '').trim();
+    const poll = Number($('smartlife-poll-interval')?.value || 30);
+    const payload = {
+      region,
+      client_id: clientId,
+      device_id: deviceId,
+      poll_interval_secs: Number.isFinite(poll) ? Math.min(300, Math.max(10, Math.round(poll))) : 30
+    };
+    if (clientSecret) payload.client_secret = clientSecret;
+    return payload;
+  }
+
+  async function saveSmartlifeSettings(event) {
+    event.preventDefault();
+    if (smartlifeBusy) return;
+    smartlifeBusy = true;
+    renderSmartlifeDialog(false);
+    text('smartlife-config-message', '');
+    try {
+      const saved = await apiJson(smartlifeSettingsApiPath, {
+        method: 'POST',
+        body: readSmartlifeFormPayload()
+      });
+      smartlifeSettings = saved;
+      text('smartlife-config-message', t('plugSettingsSaved'));
+      await loadSmartlifeModule(true);
+    } catch (error) {
+      text('smartlife-config-message', error.detail || (error.status === 401 || error.status === 403
+        ? t('updateSignInFailed') : t('plugSaveFailed')));
+    } finally {
+      smartlifeBusy = false;
+      renderSmartlifeDialog(false);
+    }
+  }
+
+  async function testSmartlifeConnection() {
+    if (smartlifeBusy) return;
+    smartlifeBusy = true;
+    renderSmartlifeDialog(false);
+    text('smartlife-config-message', t('plugTestingConnection'));
+    try {
+      const res = await apiJson(smartlifeTestApiPath, {
+        method: 'POST',
+        body: readSmartlifeFormPayload(),
+        timeoutMs: 15000
+      });
+      if (res && typeof res === 'object') smartlifeStatus = { ...smartlifeStatus, ...res, connected: res.ok !== false };
+      const power = res?.power_w ?? res?.watts;
+      text('smartlife-config-message', power != null && Number.isFinite(Number(power))
+        ? t('plugTestSuccessPower', { power: displayValue(Math.round(Number(power))) })
+        : t('plugTestSuccess'));
+    } catch (error) {
+      text('smartlife-config-message', error.detail || t('plugTestFailed'));
+    } finally {
+      smartlifeBusy = false;
+      renderSmartlifeDialog(false);
+      renderCatalogSolutions();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3d. MCP Server Config Dialog
+  // ---------------------------------------------------------------------------
+  function currentMcpEndpointUrl() {
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : 'http://localhost';
+    return `${origin}/mcp`;
+  }
+
+  function renderMcpDialog() {
+    const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+    const data = mcpSnapshot || {};
+    const enabled = Boolean(data.enabled);
+    const running = data.running !== undefined ? Boolean(data.running) : enabled;
+    const readOnly = data.read_only !== false;
+    const toolsCount = Number(data.tools_count ?? (readOnly ? 9 : 16));
+    const endpoint = currentMcpEndpointUrl();
+
+    const pill = $('mcp-status-pill');
+    if (pill) {
+      pill.textContent = t(running ? 'catalogStatusRunning' : 'catalogStatusStopped');
+      pill.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
+    }
+    const toolsPill = $('mcp-tools-pill');
+    if (toolsPill) {
+      toolsPill.textContent = t('mcpToolsCountPill', { count: displayValue(toolsCount) });
+    }
+    if ($('mcp-endpoint-url')) text('mcp-endpoint-url', endpoint);
+
+    const roRadio = $('mcp-mode-ro');
+    const rwRadio = $('mcp-mode-rw');
+    if (roRadio) {
+      roRadio.checked = readOnly;
+      roRadio.disabled = mcpBusy || !isAdmin;
+    }
+    if (rwRadio) {
+      rwRadio.checked = !readOnly;
+      rwRadio.disabled = mcpBusy || !isAdmin;
+    }
+    if ($('mcp-rw-warning')) $('mcp-rw-warning').hidden = readOnly;
+
+    const tokenDisplay = mcpRevealedToken || data.token_preview || data.masked_token || '••••••••••••••••';
+    if ($('mcp-token-preview')) text('mcp-token-preview', tokenDisplay);
+    if ($('mcp-reveal-token-btn')) $('mcp-reveal-token-btn').disabled = mcpBusy || !isAdmin;
+    if ($('mcp-copy-token-btn')) $('mcp-copy-token-btn').disabled = mcpBusy || !isAdmin;
+    if ($('mcp-rotate-token-btn')) $('mcp-rotate-token-btn').disabled = mcpBusy || !isAdmin;
+    if ($('mcp-toggle-btn')) {
+      $('mcp-toggle-btn').textContent = t(enabled ? 'catalogDisable' : 'catalogEnable');
+      $('mcp-toggle-btn').disabled = mcpBusy || !isAdmin;
+    }
+    if ($('mcp-uninstall-btn')) $('mcp-uninstall-btn').disabled = mcpBusy || !isAdmin;
+
+    const snippet = JSON.stringify({
+      mcpServers: {
+        'una-miner': {
+          url: endpoint,
+          headers: {
+            Authorization: `Bearer ${mcpRevealedToken || '<YOUR_MCP_TOKEN>'}`
+          }
+        }
+      }
+    }, null, 2);
+    if ($('mcp-client-snippet')) text('mcp-client-snippet', snippet);
+  }
+
+  async function loadMcpService(silent = false) {
+    try {
+      const data = await apiJson(mcpApiPath);
+      mcpSnapshot = data;
+    } catch {
+      if (!silent) mcpSnapshot = null;
+    } finally {
+      renderMcpDialog();
+      renderCatalogSolutions();
+    }
+  }
+
+  async function mutateMcp(body, successKey) {
+    if (mcpBusy) return null;
+    mcpBusy = true;
+    renderMcpDialog();
+    text('mcp-config-message', '');
+    try {
+      const res = await apiJson(mcpApiPath, { method: 'POST', body });
+      if (res && typeof res === 'object') {
+        mcpSnapshot = { ...mcpSnapshot, ...res };
+        if (typeof res.token === 'string' && res.token.trim()) {
+          mcpRevealedToken = res.token.trim();
+        }
+      }
+      if (successKey) text('mcp-config-message', t(successKey));
+      void loadCatalogSolutions(false);
+      return res;
+    } catch (error) {
+      text('mcp-config-message', error.detail || (error.status === 401 || error.status === 403
+        ? t('updateSignInFailed') : t('errorUnavailable')));
+      return null;
+    } finally {
+      mcpBusy = false;
+      renderMcpDialog();
     }
   }
 
@@ -2133,6 +2858,115 @@
     }
     const sshKeyForm = $('ssh-add-key-form');
     if (sshKeyForm) sshKeyForm.addEventListener('submit', event => void addSshKey(event));
+
+    // UNA Overview quick configure buttons for Tapo/Kasa, Smart Life, MCP
+    $('una-ov-energy-config-btn')?.addEventListener('click', () => openModuleConfigDialog('energy'));
+    $('una-ov-smartlife-config-btn')?.addEventListener('click', () => openModuleConfigDialog('smartlife'));
+    $('una-ov-mcp-config-btn')?.addEventListener('click', () => openModuleConfigDialog('mcp'));
+
+    // Tapo / Kasa Energy Config Dialog
+    $('energy-config-close')?.addEventListener('click', () => closeDialogById('energy-config-dialog'));
+    $('energy-config-dialog')?.addEventListener('click', e => {
+      if (e.target === $('energy-config-dialog')) closeDialogById('energy-config-dialog');
+    });
+    $('energy-discover-btn')?.addEventListener('click', () => void discoverEnergyPlugs());
+    $('energy-config-form')?.addEventListener('submit', e => void saveEnergySettings(e));
+    $('energy-test-btn')?.addEventListener('click', () => void testEnergyConnection());
+    $('energy-toggle-btn')?.addEventListener('click', () => {
+      const entry = normalizeSolutions(solutionsSnapshot).find(e => isEnergyId(String(e.id ?? '')));
+      const id = entry?.id || 'tapo-kasa-energy';
+      const enabled = entry ? Boolean(entry.enabled) : Boolean(energySettings?.enabled);
+      void toggleCatalogSolution(id, !enabled).then(() => renderEnergyDialog(false));
+    });
+    $('energy-uninstall-btn')?.addEventListener('click', () => {
+      const entry = normalizeSolutions(solutionsSnapshot).find(e => isEnergyId(String(e.id ?? '')));
+      void uninstallCatalogSolution(entry?.id || 'tapo-kasa-energy');
+    });
+
+    // Smart Life (Tuya) Config Dialog
+    $('smartlife-config-close')?.addEventListener('click', () => closeDialogById('smartlife-config-dialog'));
+    $('smartlife-config-dialog')?.addEventListener('click', e => {
+      if (e.target === $('smartlife-config-dialog')) closeDialogById('smartlife-config-dialog');
+    });
+    $('smartlife-config-form')?.addEventListener('submit', e => void saveSmartlifeSettings(e));
+    $('smartlife-test-btn')?.addEventListener('click', () => void testSmartlifeConnection());
+    $('smartlife-toggle-btn')?.addEventListener('click', () => {
+      const entry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
+      const id = entry?.id || 'smartlife';
+      const enabled = entry ? Boolean(entry.enabled) : Boolean(smartlifeSettings?.enabled);
+      void toggleCatalogSolution(id, !enabled).then(() => renderSmartlifeDialog(false));
+    });
+    $('smartlife-uninstall-btn')?.addEventListener('click', () => {
+      const entry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
+      void uninstallCatalogSolution(entry?.id || 'smartlife');
+    });
+
+    // MCP Server Config Dialog
+    $('mcp-config-close')?.addEventListener('click', () => closeDialogById('mcp-config-dialog'));
+    $('mcp-config-dialog')?.addEventListener('click', e => {
+      if (e.target === $('mcp-config-dialog')) closeDialogById('mcp-config-dialog');
+    });
+    $('mcp-copy-endpoint-btn')?.addEventListener('click', async () => {
+      try {
+        await copyToClipboard(currentMcpEndpointUrl());
+        text('mcp-config-message', t('mcpCopiedEndpoint'));
+      } catch {
+        text('mcp-config-message', t('errorUnavailable'));
+      }
+    });
+    $('mcp-mode-ro')?.addEventListener('change', () => {
+      if ($('mcp-mode-ro')?.checked) {
+        void mutateMcp({ action: 'configure', enabled: Boolean(mcpSnapshot?.enabled ?? true), read_only: true }, 'mcpUpdated');
+      }
+    });
+    $('mcp-mode-rw')?.addEventListener('change', () => {
+      if ($('mcp-mode-rw')?.checked) {
+        void mutateMcp({ action: 'configure', enabled: Boolean(mcpSnapshot?.enabled ?? true), read_only: false }, 'mcpUpdated');
+      }
+    });
+    $('mcp-reveal-token-btn')?.addEventListener('click', () => {
+      void mutateMcp({ action: 'reveal_token' }, 'mcpTokenRevealed');
+    });
+    $('mcp-copy-token-btn')?.addEventListener('click', async () => {
+      let token = mcpRevealedToken;
+      if (!token) {
+        const res = await mutateMcp({ action: 'reveal_token' }, '');
+        token = (typeof res?.token === 'string' && res.token.trim()) ? res.token.trim() : mcpRevealedToken;
+      }
+      if (!token) return;
+      try {
+        await copyToClipboard(token);
+        text('mcp-config-message', t('mcpCopiedToken'));
+      } catch {
+        text('mcp-config-message', t('errorUnavailable'));
+      }
+    });
+    $('mcp-rotate-token-btn')?.addEventListener('click', () => {
+      if (!window.confirm(t('mcpRotateConfirm'))) return;
+      void mutateMcp({ action: 'rotate_token' }, 'mcpTokenRotated');
+    });
+    $('mcp-copy-snippet-btn')?.addEventListener('click', async () => {
+      const textVal = $('mcp-client-snippet')?.textContent || '';
+      if (!textVal) return;
+      try {
+        await copyToClipboard(textVal);
+        text('mcp-config-message', t('mcpCopiedSnippet'));
+      } catch {
+        text('mcp-config-message', t('errorUnavailable'));
+      }
+    });
+    $('mcp-toggle-btn')?.addEventListener('click', () => {
+      const enabled = Boolean(mcpSnapshot?.enabled);
+      void mutateMcp({
+        action: 'configure',
+        enabled: !enabled,
+        read_only: mcpSnapshot?.read_only !== false
+      }, 'mcpUpdated');
+    });
+    $('mcp-uninstall-btn')?.addEventListener('click', () => {
+      const entry = normalizeSolutions(solutionsSnapshot).find(e => isMcpId(String(e.id ?? '')));
+      void uninstallCatalogSolution(entry?.id || 'mcp-server');
+    });
 
     // Cooling tab & curve controls
     const coolingSignIn = $('cooling-sign-in-btn');

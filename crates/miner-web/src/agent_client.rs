@@ -26,6 +26,7 @@ pub struct RawAgentResponse {
     pub status: u16,
     pub content_type: String,
     pub body: Vec<u8>,
+    pub mcp_session_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,12 +391,111 @@ impl BoardAgentClient {
             .filter(|v| !v.is_empty())
             .unwrap_or("application/json; charset=utf-8")
             .to_owned();
+        let mcp_session_id = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b))
+            })
+            .map(str::to_owned);
         let bytes = read_bounded(response.body_mut().as_reader(), MAX_AGENT_RESPONSE_BYTES)
             .map_err(|_| AgentError::Unavailable)?;
         Ok(RawAgentResponse {
             status,
             content_type,
             body: bytes,
+            mcp_session_id,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_mcp(
+        &self,
+        method: &str,
+        path: &str,
+        auth: Option<&HeaderValue>,
+        content_type: Option<&str>,
+        accept: Option<&str>,
+        session_id: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<RawAgentResponse, AgentError> {
+        let url = format!("{}{path}", self.origin);
+        let accept = accept
+            .map(str::trim)
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            })
+            .unwrap_or("application/json, text/event-stream");
+        let safe_session = session_id.map(str::trim).filter(|v| {
+            !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        });
+        let result = match method {
+            "GET" | "HEAD" => {
+                let mut req = self
+                    .client
+                    .get(&url)
+                    .header("Host", self.guest_host.as_str())
+                    .header("Accept", accept);
+                if let Some(auth) = auth {
+                    req = req.header("Authorization", auth.clone());
+                }
+                if let Some(sid) = safe_session {
+                    req = req.header("Mcp-Session-Id", sid);
+                }
+                req.call()
+            }
+            "POST" => {
+                let ct = content_type
+                    .map(str::trim)
+                    .filter(|v| {
+                        !v.is_empty()
+                            && v.len() <= 128
+                            && v.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                    })
+                    .unwrap_or("application/json");
+                let mut req = self
+                    .client
+                    .post(&url)
+                    .header("Host", self.guest_host.as_str())
+                    .header("Accept", accept)
+                    .header("Content-Type", ct);
+                if let Some(auth) = auth {
+                    req = req.header("Authorization", auth.clone());
+                }
+                if let Some(sid) = safe_session {
+                    req = req.header("Mcp-Session-Id", sid);
+                }
+                req.send(body.unwrap_or(&[]))
+            }
+            _ => return Err(AgentError::Invalid),
+        };
+        let mut response = result.map_err(|_| AgentError::Unavailable)?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("application/json; charset=utf-8")
+            .to_owned();
+        let mcp_session_id = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b))
+            })
+            .map(str::to_owned);
+        let bytes = read_bounded(response.body_mut().as_reader(), MAX_AGENT_RESPONSE_BYTES)
+            .map_err(|_| AgentError::Unavailable)?;
+        Ok(RawAgentResponse {
+            status,
+            content_type,
+            body: bytes,
+            mcp_session_id,
         })
     }
 

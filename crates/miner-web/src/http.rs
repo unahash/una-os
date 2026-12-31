@@ -43,6 +43,7 @@ pub struct ResponseOptions<'a> {
     pub revision: Option<&'a str>,
     pub www_authenticate: Option<bool>,
     pub allow: Option<&'a str>,
+    pub mcp_session_id: Option<&'a str>,
 }
 
 pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
@@ -205,6 +206,11 @@ pub fn response_with(
     }
     if let Some(revision) = options.revision {
         write!(stream, "X-UNA-Revision: {revision}\r\n")?;
+    }
+    if let Some(session_id) = options.mcp_session_id.filter(|s| {
+        !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    }) {
+        write!(stream, "Mcp-Session-Id: {session_id}\r\n")?;
     }
     if status == 204 {
         write!(

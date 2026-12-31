@@ -208,13 +208,14 @@ function readScannerConfigPayload() {
 function updateScannerEstimate() {
   const el = $('scanner-estimate');
   if (!el) return;
+  const caps = scannerStatus?.capabilities ?? {};
   const payload = readScannerConfigPayload();
   if (!payload) {
     el.textContent = '';
     return;
   }
   const freqSteps = Math.floor((payload.freq_max_mhz - payload.freq_min_mhz) / payload.freq_step_mhz) + 1;
-  const voltSteps = payload.voltage_min_mv !== null
+  const voltSteps = caps.voltage_supported === true && payload.voltage_min_mv !== null
     ? Math.floor((payload.voltage_max_mv - payload.voltage_min_mv) / payload.voltage_step_mv) + 1
     : 1;
   const totalSteps = freqSteps * voltSteps;
@@ -233,32 +234,55 @@ function isBestStep(step, best) {
   return step.freq_mhz === best.freq_mhz && (step.voltage_mv ?? null) === (best.voltage_mv ?? null);
 }
 
-function renderScannerStepsTable(tbodyId, steps, best) {
+function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null) {
   const tbody = $(tbodyId);
   if (!tbody) return;
   tbody.replaceChildren();
   if (!Array.isArray(steps) || !steps.length) {
-    tableMessage(tbody, 7, t('scannerNoSteps'));
+    tableMessage(tbody, 9, t('scannerNoSteps'));
     return;
   }
   for (const step of steps) {
     const tr = element('tr');
-    const isBest = isBestStep(step, best);
-    if (isBest) tr.className = 'scanner-best-row';
+    const isPerf = isBestStep(step, bestPerf);
+    const isEco = isBestStep(step, bestEff);
+    if (isPerf || isEco) {
+      tr.className = isPerf && isEco
+        ? 'scanner-best-row scanner-eco-row'
+        : isPerf ? 'scanner-best-row' : 'scanner-eco-row';
+    }
 
     const freqCell = element('td');
     freqCell.append(element('strong', '', `${displayValue(step.freq_mhz)} MHz`));
-    if (isBest) {
-      freqCell.append(document.createTextNode(' '), element('span', 'mini-badge', t('scannerBestBadge')));
+    if (isPerf) {
+      freqCell.append(document.createTextNode(' '), element('span', 'mini-badge badge-perf', t('scannerBadgePerformance')));
+    }
+    if (isEco) {
+      freqCell.append(document.createTextNode(' '), element('span', 'mini-badge badge-eco', t('scannerBadgePowerSave')));
     }
 
     const voltCell = element('td', '', step.voltage_mv != null ? `${displayValue(step.voltage_mv)} mV` : '—');
-    const hrCell = element('td', '', Number.isFinite(step.avg_hashrate_ksol)
-      ? `${displayValue(Number(step.avg_hashrate_ksol.toFixed(2)))} kSol/s` : '—');
-    const tempCell = element('td', '', Number.isFinite(step.max_temp_c)
-      ? `${displayValue(Number(step.max_temp_c.toFixed(1)))} °C` : '—');
+    const hrCell = element('td', 'num-cell', Number.isFinite(Number(step.avg_hashrate_ksol))
+      ? `${displayValue(Number(Number(step.avg_hashrate_ksol).toFixed(2)))} kSol/s` : '—');
+
+    const powerVal = step.power_w ?? step.avg_power_w;
+    const powerCell = element('td', 'num-cell', powerVal != null && Number.isFinite(Number(powerVal))
+      ? `${displayValue(Math.round(Number(powerVal)))} ${t('unitW')}` : '—');
+
+    const effVal = step.efficiency_j_per_ksol;
+    const effCell = element('td', 'num-cell', effVal != null && Number.isFinite(Number(effVal)) && Number(effVal) > 0
+      ? `${displayValue(Number(Number(effVal).toFixed(1)))} ${t('unitJPerKsol')}` : '—');
+    if (effVal != null && Number.isFinite(Number(effVal)) && Number(effVal) > 0) {
+      const solPerW = step.sol_per_w != null && Number.isFinite(Number(step.sol_per_w))
+        ? Number(step.sol_per_w)
+        : (1000 / Number(effVal));
+      effCell.title = `${displayValue(Number(solPerW.toFixed(2)))} ${t('unitSolPerW')}`;
+    }
+
+    const tempCell = element('td', 'num-cell', Number.isFinite(Number(step.max_temp_c))
+      ? `${displayValue(Number(Number(step.max_temp_c).toFixed(1)))} °C` : '—');
     const sharesCell = element('td', '', `${displayValue(step.accepted_shares ?? 0)} / ${displayValue(step.rejected_shares ?? 0)}`);
-    const hwCell = element('td', '', displayValue(step.hw_errors ?? 0));
+    const hwCell = element('td', 'num-cell', displayValue(step.hw_errors ?? 0));
 
     const statusCell = element('td');
     const statusKey = scannerStepStatusKeys.get(step.status);
@@ -266,7 +290,7 @@ function renderScannerStepsTable(tbodyId, steps, best) {
       statusKey ? t(statusKey) : String(step.status ?? '—'));
     statusCell.append(statusTag);
 
-    tr.append(freqCell, voltCell, hrCell, tempCell, sharesCell, hwCell, statusCell);
+    tr.append(freqCell, voltCell, hrCell, powerCell, effCell, tempCell, sharesCell, hwCell, statusCell);
     tbody.append(tr);
   }
 }
@@ -290,6 +314,16 @@ function renderScannerStatus() {
       max: displayValue(caps.freq_max_mhz ?? 0)
     }));
   }
+
+  const powerAvailable = Boolean(scannerStatus.power_meter_available ?? caps?.power_meter_available);
+  const powerSource = String(scannerStatus.power_meter_source ?? caps?.power_meter_source ?? t('scannerPowerSourceDefault'));
+  const powerPill = $('scanner-power-meter-pill');
+  if (powerPill) {
+    powerPill.hidden = !powerAvailable;
+    if (powerAvailable) powerPill.textContent = t('scannerPowerMeterActive', { source: powerSource });
+  }
+  const powerHint = $('scanner-power-hint-bar');
+  if (powerHint) powerHint.hidden = powerAvailable;
 
   const state = scannerStatus.state ?? 'idle';
   const running = state === 'running';
@@ -348,14 +382,26 @@ function renderScannerStatus() {
     errBanner.textContent = scannerStatus.error || '';
   }
 
-  const best = scannerStatus.best;
+  const bestPerf = scannerStatus.best_performance ?? scannerStatus.best ?? null;
+  const bestEff = scannerStatus.best_efficiency ?? null;
   const applyBestBtn = $('scanner-live-apply-best');
   if (applyBestBtn) {
-    applyBestBtn.hidden = !best || running;
+    applyBestBtn.hidden = !bestPerf || running;
     applyBestBtn.disabled = scannerSending;
+    if (bestPerf) {
+      applyBestBtn.textContent = t('scannerApplyPerformanceFreq', { freq: displayValue(bestPerf.freq_mhz) });
+    }
+  }
+  const applyEcoBtn = $('scanner-live-apply-eco');
+  if (applyEcoBtn) {
+    applyEcoBtn.hidden = !bestEff || running;
+    applyEcoBtn.disabled = scannerSending;
+    if (bestEff) {
+      applyEcoBtn.textContent = t('scannerApplyPowerSaveFreq', { freq: displayValue(bestEff.freq_mhz) });
+    }
   }
 
-  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, best);
+  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, bestPerf, bestEff);
 }
 
 function renderScannerReports() {
@@ -426,12 +472,25 @@ function renderScannerReportDetail() {
   if (rep.family) metaParts.push(String(rep.family).toUpperCase());
   if (rep.id) metaParts.push(rep.id);
   text('scanner-report-detail-meta', metaParts.join(' · '));
+  const bestPerf = rep.best_performance ?? rep.best ?? null;
+  const bestEff = rep.best_efficiency ?? null;
   const applyBtn = $('scanner-report-apply-best');
   if (applyBtn) {
-    applyBtn.hidden = !rep.best;
+    applyBtn.hidden = !bestPerf;
     applyBtn.disabled = scannerSending;
+    if (bestPerf) {
+      applyBtn.textContent = t('scannerApplyPerformanceFreq', { freq: displayValue(bestPerf.freq_mhz) });
+    }
   }
-  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, rep.best);
+  const applyEcoBtn = $('scanner-report-apply-eco');
+  if (applyEcoBtn) {
+    applyEcoBtn.hidden = !bestEff;
+    applyEcoBtn.disabled = scannerSending;
+    if (bestEff) {
+      applyEcoBtn.textContent = t('scannerApplyPowerSaveFreq', { freq: displayValue(bestEff.freq_mhz) });
+    }
+  }
+  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, bestPerf, bestEff);
 }
 
 function scheduleScannerFastPoll(running) {
@@ -562,11 +621,12 @@ async function stopScanner() {
   }
 }
 
-async function applyScannerBest(best, messageId) {
+async function applyScannerBest(best, messageId, mode = 'performance') {
   if (!best || scannerSending || !scannerAvailable) return;
+  const labelPrefix = mode === 'power_save' ? 'Power Save' : 'Performance';
   const name = best.voltage_mv != null
-    ? `Scan ${best.freq_mhz} MHz / ${best.voltage_mv} mV`
-    : `Scan ${best.freq_mhz} MHz`;
+    ? `${labelPrefix} ${best.freq_mhz} MHz / ${best.voltage_mv} mV`
+    : `${labelPrefix} ${best.freq_mhz} MHz`;
   scannerSending = true;
   text(messageId, '');
   renderScannerStatus();
@@ -575,7 +635,9 @@ async function applyScannerBest(best, messageId) {
     const result = await scannerRequest('/apply', {
       freq_mhz: best.freq_mhz,
       voltage_mv: best.voltage_mv ?? null,
+      mode,
       name,
+      profile_name: name,
       expected_revision: null
     });
     text(messageId, t('scannerApplied', {
@@ -615,9 +677,12 @@ function exportActiveReportCsv() {
   const id = scannerActiveReport.id || 'scan-report';
   const rows = [
     ['index', 'freq_mhz', 'voltage_mv', 'duration_secs', 'avg_hashrate_ksol', 'peak_hashrate_ksol',
+      'power_w', 'efficiency_j_per_ksol', 'sol_per_w',
       'max_temp_c', 'avg_temp_c', 'accepted_shares', 'rejected_shares', 'hw_errors', 'status', 'score']
   ];
   for (const s of scannerActiveReport.steps ?? []) {
+    const eff = s.efficiency_j_per_ksol;
+    const solPerW = s.sol_per_w ?? (eff && Number(eff) > 0 ? Number((1000 / Number(eff)).toFixed(3)) : '');
     rows.push([
       s.index ?? '',
       s.freq_mhz ?? '',
@@ -625,6 +690,9 @@ function exportActiveReportCsv() {
       s.duration_secs ?? '',
       s.avg_hashrate_ksol ?? '',
       s.peak_hashrate_ksol ?? '',
+      s.power_w ?? s.avg_power_w ?? '',
+      eff ?? '',
+      solPerW,
       s.max_temp_c ?? '',
       s.avg_temp_c ?? '',
       s.accepted_shares ?? 0,
@@ -683,14 +751,32 @@ function bindScanner() {
   const liveApply = $('scanner-live-apply-best');
   if (liveApply) {
     liveApply.addEventListener('click', () => {
-      if (scannerStatus?.best) void applyScannerBest(scannerStatus.best, 'scanner-apply-message');
+      const target = scannerStatus?.best_performance ?? scannerStatus?.best;
+      if (target) void applyScannerBest(target, 'scanner-apply-message', 'performance');
+    });
+  }
+  const liveApplyEco = $('scanner-live-apply-eco');
+  if (liveApplyEco) {
+    liveApplyEco.addEventListener('click', () => {
+      if (scannerStatus?.best_efficiency) {
+        void applyScannerBest(scannerStatus.best_efficiency, 'scanner-apply-message', 'power_save');
+      }
     });
   }
 
   const repApply = $('scanner-report-apply-best');
   if (repApply) {
     repApply.addEventListener('click', () => {
-      if (scannerActiveReport?.best) void applyScannerBest(scannerActiveReport.best, 'scanner-detail-message');
+      const target = scannerActiveReport?.best_performance ?? scannerActiveReport?.best;
+      if (target) void applyScannerBest(target, 'scanner-detail-message', 'performance');
+    });
+  }
+  const repApplyEco = $('scanner-report-apply-eco');
+  if (repApplyEco) {
+    repApplyEco.addEventListener('click', () => {
+      if (scannerActiveReport?.best_efficiency) {
+        void applyScannerBest(scannerActiveReport.best_efficiency, 'scanner-detail-message', 'power_save');
+      }
     });
   }
 
