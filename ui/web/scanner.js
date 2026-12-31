@@ -43,6 +43,55 @@ let scannerDetailChartMetric = 'hashrate';
 let scannerPendingDeleteId = null;
 const scannerLiveExpanded = new Set();
 const scannerDetailExpanded = new Set();
+const scannerScopeState = {
+  live: {
+    chipSelections: new Map(),
+    profileName: '',
+    profileNameEdited: false,
+    selectedStepKeys: new Set()
+  },
+  detail: {
+    chipSelections: new Map(),
+    profileName: '',
+    profileNameEdited: false,
+    selectedStepKeys: new Set(),
+    reportId: null
+  }
+};
+
+function resetScannerScopeState(scope, reportId = null) {
+  const st = scannerScopeState[scope];
+  if (!st) return;
+  st.chipSelections.clear();
+  st.profileName = '';
+  st.profileNameEdited = false;
+  st.selectedStepKeys.clear();
+  if (scope === 'detail') st.reportId = reportId;
+}
+
+function makeScannerPresetId(prefix, name, existingIds) {
+  const slug = String(name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28) || 'preset';
+  const taken = new Set(existingIds || []);
+  let candidate = `${prefix}-${slug}`;
+  if (!taken.has(candidate)) return candidate;
+  for (let i = 2; i < 1000; i++) {
+    candidate = `${prefix}-${slug}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now()}`;
+}
+
+function defaultScanProfileName(minFreq, maxFreq) {
+  if (minFreq == null && maxFreq == null) return 'Scan Profile';
+  const lo = minFreq ?? maxFreq;
+  const hi = maxFreq ?? minFreq;
+  const raw = lo === hi ? `Scan ${lo} MHz` : `Scan ${lo}-${hi} MHz`;
+  return raw.slice(0, 64);
+}
 
 function formatDurationSeconds(totalSeconds) {
   const secs = Math.max(0, Math.round(Number(totalSeconds) || 0));
@@ -374,14 +423,17 @@ function renderScannerLiveStepPanel(running, prog) {
   text('scanner-live-kpi-hashrate', prog.live_hashrate_ksol != null && Number.isFinite(Number(prog.live_hashrate_ksol))
     ? `${displayValue(Number(Number(prog.live_hashrate_ksol).toFixed(1)))} kSol/s` : '—');
 
-  if (prog.live_power_w != null && Number.isFinite(Number(prog.live_power_w))) {
-    const pParts = [`${displayValue(Math.round(Number(prog.live_power_w)))} ${t('unitW')}`];
-    if (prog.live_efficiency_j_per_ksol != null && Number.isFinite(Number(prog.live_efficiency_j_per_ksol)) && Number(prog.live_efficiency_j_per_ksol) > 0) {
-      pParts.push(`${displayValue(Number(Number(prog.live_efficiency_j_per_ksol).toFixed(1)))} ${t('unitJPerKsol')}`);
+  const powerEl = $('scanner-live-kpi-power');
+  if (powerEl) {
+    powerEl.replaceChildren();
+    if (prog.live_power_w != null && Number.isFinite(Number(prog.live_power_w))) {
+      powerEl.append(element('span', 'scanner-live-kpi-main', `${displayValue(Math.round(Number(prog.live_power_w)))} ${t('unitW')}`));
+      if (prog.live_efficiency_j_per_ksol != null && Number.isFinite(Number(prog.live_efficiency_j_per_ksol)) && Number(prog.live_efficiency_j_per_ksol) > 0) {
+        powerEl.append(element('span', 'scanner-live-kpi-sub', `${displayValue(Number(Number(prog.live_efficiency_j_per_ksol).toFixed(1)))} ${t('unitJPerKsol')}`));
+      }
+    } else {
+      powerEl.textContent = '—';
     }
-    text('scanner-live-kpi-power', pParts.join(' · '));
-  } else {
-    text('scanner-live-kpi-power', '—');
   }
 
   text('scanner-live-kpi-temp', prog.live_max_temp_c != null && Number.isFinite(Number(prog.live_max_temp_c))
@@ -613,12 +665,883 @@ function renderScannerSweepChart(prefix, steps, bestPerf, bestEff = null) {
   }
 }
 
-function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expandedSet = null) {
+function computeNumericMedian(values) {
+  const sorted = values.filter(v => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function isScannerAdmin() {
+  return typeof authState === 'undefined'
+    || authState !== 'authenticated'
+    || authStatus?.role === 'admin';
+}
+
+function computePerChipBest(steps) {
+  if (!Array.isArray(steps) || !steps.length) return null;
+  const withBoards = steps.filter(s => s && Array.isArray(s.boards) && s.boards.length > 0);
+  if (!withBoards.length) return null;
+  const okSteps = withBoards.filter(s => s.status === 'ok');
+  const candidates = okSteps.length ? okSteps : withBoards;
+
+  const boardsMap = new Map();
+  const optionsMap = new Map(); // boardNum -> Map(chipNum -> Map(freqInt -> option))
+
+  for (const step of withBoards) {
+    const rawFreq = Number(step.freq_mhz);
+    if (!Number.isFinite(rawFreq)) continue;
+    const freqInt = Math.round(rawFreq);
+    if (freqInt < 100 || freqInt > 2000) continue;
+    const stepVolt = step.voltage_mv != null && Number.isFinite(Number(step.voltage_mv)) ? Number(step.voltage_mv) : null;
+    for (const b of step.boards) {
+      const boardNum = Number(b?.board);
+      if (!Number.isInteger(boardNum) || boardNum < 1 || !Array.isArray(b.chips)) continue;
+      if (!optionsMap.has(boardNum)) optionsMap.set(boardNum, new Map());
+      const bOpts = optionsMap.get(boardNum);
+      for (const ch of b.chips) {
+        const chipNum = Number(ch?.chip);
+        if (!Number.isInteger(chipNum) || chipNum < 1) continue;
+        if (!bOpts.has(chipNum)) bOpts.set(chipNum, new Map());
+        const cOpts = bOpts.get(chipNum);
+        const cSol = ch.valid_solutions != null && Number.isFinite(Number(ch.valid_solutions)) ? Number(ch.valid_solutions) : null;
+        const cHw = ch.hw_errors != null && Number.isFinite(Number(ch.hw_errors)) ? Number(ch.hw_errors) : 0;
+        const cTemp = ch.temp_c != null && Number.isFinite(Number(ch.temp_c)) ? Number(ch.temp_c) : null;
+        const cPll = ch.pll_mhz != null && Number.isFinite(Number(ch.pll_mhz)) ? Number(ch.pll_mhz) : freqInt;
+        const nextOpt = {
+          freq_mhz: freqInt,
+          pll_mhz: cPll,
+          voltage_mv: stepVolt,
+          valid_solutions: cSol,
+          hw_errors: cHw,
+          temp_c: cTemp,
+          status: step.status ?? null
+        };
+        const prev = cOpts.get(freqInt);
+        if (!prev) {
+          cOpts.set(freqInt, nextOpt);
+        } else {
+          const prevOk = prev.status === 'ok';
+          const nextOk = nextOpt.status === 'ok';
+          const pSol = prev.valid_solutions ?? -Infinity;
+          const nSol = nextOpt.valid_solutions ?? -Infinity;
+          const pTemp = prev.temp_c ?? Infinity;
+          const nTemp = nextOpt.temp_c ?? Infinity;
+          if ((nextOk && !prevOk)
+            || (nextOk === prevOk && nSol > pSol)
+            || (nextOk === prevOk && nSol === pSol && nextOpt.hw_errors < prev.hw_errors)
+            || (nextOk === prevOk && nSol === pSol && nextOpt.hw_errors === prev.hw_errors && nTemp < pTemp)) {
+            cOpts.set(freqInt, nextOpt);
+          }
+        }
+      }
+    }
+  }
+
+  for (const step of candidates) {
+    const stepFreq = Number(step.freq_mhz);
+    const stepVolt = step.voltage_mv != null && Number.isFinite(Number(step.voltage_mv)) ? Number(step.voltage_mv) : null;
+    const stepHr = Number.isFinite(Number(step.avg_hashrate_ksol)) ? Number(step.avg_hashrate_ksol) : -Infinity;
+
+    for (const b of step.boards) {
+      const boardNum = Number(b?.board);
+      if (!Number.isInteger(boardNum) || boardNum < 1) continue;
+      if (!boardsMap.has(boardNum)) {
+        boardsMap.set(boardNum, { board: boardNum, bestBoard: null, chipsMap: new Map() });
+      }
+      const entry = boardsMap.get(boardNum);
+
+      const bHr = b.hashrate_ksol != null && Number.isFinite(Number(b.hashrate_ksol)) ? Number(b.hashrate_ksol) : -Infinity;
+      const bSol = b.valid_solutions != null && Number.isFinite(Number(b.valid_solutions)) ? Number(b.valid_solutions) : -Infinity;
+      const bHw = b.hw_errors != null && Number.isFinite(Number(b.hw_errors)) ? Number(b.hw_errors) : Infinity;
+      const bTemp = b.max_temp_c != null && Number.isFinite(Number(b.max_temp_c)) ? Number(b.max_temp_c) : Infinity;
+
+      const curBest = entry.bestBoard;
+      const isBetterBoard = !curBest
+        || bHr > curBest._hr
+        || (bHr === curBest._hr && bSol > curBest._sol)
+        || (bHr === curBest._hr && bSol === curBest._sol && bHw < curBest._hw)
+        || (bHr === curBest._hr && bSol === curBest._sol && bHw === curBest._hw && bTemp < curBest._temp);
+      if (isBetterBoard) {
+        entry.bestBoard = {
+          freq_mhz: Number.isFinite(stepFreq) ? Math.round(stepFreq) : null,
+          voltage_mv: stepVolt,
+          hashrate_ksol: Number.isFinite(bHr) ? bHr : null,
+          max_temp_c: Number.isFinite(bTemp) ? bTemp : null,
+          valid_solutions: Number.isFinite(bSol) ? bSol : null,
+          hw_errors: Number.isFinite(bHw) ? bHw : 0,
+          _hr: bHr,
+          _sol: bSol,
+          _hw: bHw,
+          _temp: bTemp
+        };
+      }
+
+      if (Array.isArray(b.chips)) {
+        for (const ch of b.chips) {
+          const chipNum = Number(ch?.chip);
+          if (!Number.isInteger(chipNum) || chipNum < 1) continue;
+          const cSol = ch.valid_solutions != null && Number.isFinite(Number(ch.valid_solutions)) ? Number(ch.valid_solutions) : -Infinity;
+          const cHw = ch.hw_errors != null && Number.isFinite(Number(ch.hw_errors)) ? Number(ch.hw_errors) : Infinity;
+          const cTemp = ch.temp_c != null && Number.isFinite(Number(ch.temp_c)) ? Number(ch.temp_c) : Infinity;
+          const cPll = ch.pll_mhz != null && Number.isFinite(Number(ch.pll_mhz))
+            ? Number(ch.pll_mhz)
+            : (Number.isFinite(stepFreq) ? stepFreq : null);
+
+          const prevChip = entry.chipsMap.get(chipNum);
+          const isBetterChip = !prevChip
+            || cSol > prevChip._sol
+            || (cSol === prevChip._sol && cHw < prevChip._hw)
+            || (cSol === prevChip._sol && cHw === prevChip._hw && cTemp < prevChip._temp)
+            || (cSol === prevChip._sol && cHw === prevChip._hw && cTemp === prevChip._temp && stepHr > prevChip._stepHr);
+          if (isBetterChip) {
+            entry.chipsMap.set(chipNum, {
+              chip: chipNum,
+              freq_mhz: Number.isFinite(stepFreq) ? Math.round(stepFreq) : null,
+              pll_mhz: cPll,
+              voltage_mv: stepVolt,
+              valid_solutions: Number.isFinite(cSol) ? cSol : null,
+              hw_errors: Number.isFinite(cHw) ? cHw : 0,
+              temp_c: Number.isFinite(cTemp) ? cTemp : null,
+              _sol: cSol,
+              _hw: cHw,
+              _temp: cTemp,
+              _stepHr: stepHr
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (!boardsMap.size) return null;
+
+  const boards = Array.from(boardsMap.values())
+    .sort((a, b) => a.board - b.board)
+    .map(entry => {
+      const bOpts = optionsMap.get(entry.board);
+      const chips = Array.from(entry.chipsMap.values())
+        .sort((a, b) => a.chip - b.chip)
+        .map(({ _sol, _hw, _temp, _stepHr, ...rest }) => {
+          const optMap = bOpts?.get(rest.chip);
+          const options = optMap
+            ? Array.from(optMap.values()).sort((a, b) => a.freq_mhz - b.freq_mhz)
+            : [];
+          return { ...rest, options };
+        });
+      const bestBoard = entry.bestBoard
+        ? (({ _hr, _sol, _hw, _temp, ...rest }) => rest)(entry.bestBoard)
+        : null;
+      return { board: entry.board, best: bestBoard, chips };
+    });
+
+  const allSolutions = [];
+  const chipFreqs = [];
+  const chipMatrix = [[null, null, null], [null, null, null], [null, null, null]];
+  for (const b of boards) {
+    for (const ch of b.chips) {
+      if (ch.valid_solutions != null && Number.isFinite(ch.valid_solutions)) {
+        allSolutions.push(ch.valid_solutions);
+      }
+      const rawMhz = ch.freq_mhz ?? ch.pll_mhz;
+      const mhz = rawMhz != null && Number.isFinite(Number(rawMhz)) ? Math.round(Number(rawMhz)) : null;
+      if (mhz != null && mhz >= 100 && mhz <= 2000) {
+        chipFreqs.push(mhz);
+        if (b.board >= 1 && b.board <= 3 && ch.chip >= 1 && ch.chip <= 3) {
+          chipMatrix[b.board - 1][ch.chip - 1] = mhz;
+        }
+      }
+    }
+  }
+
+  const globalSolMedian = allSolutions.length >= 2 ? computeNumericMedian(allSolutions) : null;
+  for (const b of boards) {
+    const boardSols = b.chips
+      .map(ch => ch.valid_solutions)
+      .filter(v => v != null && Number.isFinite(v));
+    const boardSolMedian = boardSols.length >= 2 ? computeNumericMedian(boardSols) : null;
+    const refMedian = Math.max(boardSolMedian ?? 0, globalSolMedian ?? 0);
+    for (const ch of b.chips) {
+      ch.is_weak = ch.valid_solutions != null && refMedian > 0 && ch.valid_solutions < refMedian * 0.6;
+    }
+  }
+
+  const minFreq = chipFreqs.length ? Math.min(...chipFreqs) : null;
+  const maxFreq = chipFreqs.length ? Math.max(...chipFreqs) : null;
+  const medianFreq = chipFreqs.length ? Math.round(computeNumericMedian(chipFreqs)) : null;
+
+  return {
+    boards,
+    chip_mhz: chipMatrix,
+    min_freq_mhz: minFreq,
+    max_freq_mhz: maxFreq,
+    median_freq_mhz: medianFreq,
+    has_chip_freqs: chipFreqs.length > 0
+  };
+}
+
+function formatChipOptionLabel(opt) {
+  const parts = [`${displayValue(opt.freq_mhz)} MHz`];
+  if (opt.valid_solutions != null && Number.isFinite(opt.valid_solutions)) {
+    parts.push(`${displayValue(opt.valid_solutions)} ${t('scannerSolutionsShort')}`);
+  }
+  if (opt.temp_c != null && Number.isFinite(opt.temp_c)) {
+    parts.push(`${displayValue(Math.round(opt.temp_c))} °C`);
+  }
+  if (Number(opt.hw_errors) > 0) {
+    parts.push(`${displayValue(opt.hw_errors)} HW`);
+  }
+  return parts.join(' · ');
+}
+
+function findNearestChipOptionFreq(options, targetFreq) {
+  if (!Array.isArray(options) || !options.length) return null;
+  const target = Math.round(Number(targetFreq));
+  if (!Number.isFinite(target)) return null;
+  if (options.some(o => o.freq_mhz === target)) return target;
+  let best = options[0].freq_mhz;
+  let bestDiff = Math.abs(best - target);
+  for (let i = 1; i < options.length; i++) {
+    const diff = Math.abs(options[i].freq_mhz - target);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = options[i].freq_mhz;
+    }
+  }
+  return best;
+}
+
+function getSelectedChipFreqState(scope, summary) {
+  const st = scannerScopeState[scope];
+  const chipMatrix = [[null, null, null], [null, null, null], [null, null, null]];
+  const freqs = [];
+  if (!summary) {
+    return { chip_mhz: chipMatrix, min_freq_mhz: null, max_freq_mhz: null, median_freq_mhz: null, has_chip_freqs: false };
+  }
+  for (const b of summary.boards) {
+    for (const ch of b.chips) {
+      const key = `${b.board}:${ch.chip}`;
+      const autoFreq = ch.freq_mhz != null ? Math.round(Number(ch.freq_mhz)) : null;
+      let chosen = st?.chipSelections.has(key) ? st.chipSelections.get(key) : null;
+      if (chosen != null && ch.options?.length && !ch.options.some(o => o.freq_mhz === chosen)) {
+        chosen = null;
+      }
+      if (chosen == null && autoFreq != null && autoFreq >= 100 && autoFreq <= 2000) {
+        chosen = autoFreq;
+        st?.chipSelections.set(key, chosen);
+      }
+      if (chosen != null && chosen >= 100 && chosen <= 2000) {
+        freqs.push(chosen);
+        if (b.board >= 1 && b.board <= 3 && ch.chip >= 1 && ch.chip <= 3) {
+          chipMatrix[b.board - 1][ch.chip - 1] = chosen;
+        }
+      }
+    }
+  }
+  const minFreq = freqs.length ? Math.min(...freqs) : null;
+  const maxFreq = freqs.length ? Math.max(...freqs) : null;
+  const medianFreq = freqs.length ? Math.round(computeNumericMedian(freqs)) : null;
+  return {
+    chip_mhz: chipMatrix,
+    min_freq_mhz: minFreq,
+    max_freq_mhz: maxFreq,
+    median_freq_mhz: medianFreq,
+    has_chip_freqs: freqs.length > 0
+  };
+}
+
+function applyScannerQuickFill(scope, mode, summary, bestPerf, bestEff, steps) {
+  const st = scannerScopeState[scope];
+  if (!st || !summary) return;
+  for (const b of summary.boards) {
+    for (const ch of b.chips) {
+      const key = `${b.board}:${ch.chip}`;
+      let target = null;
+      if (mode === 'chip') {
+        target = ch.freq_mhz;
+      } else if (mode === 'board') {
+        target = b.best?.freq_mhz ?? ch.freq_mhz;
+      } else if (mode === 'perf' && bestPerf?.freq_mhz != null) {
+        target = bestPerf.freq_mhz;
+      } else if (mode === 'eco' && bestEff?.freq_mhz != null) {
+        target = bestEff.freq_mhz;
+      }
+      if (target != null) {
+        const picked = ch.options?.length ? findNearestChipOptionFreq(ch.options, target) : Math.round(Number(target));
+        if (picked != null && picked >= 100 && picked <= 2000) {
+          st.chipSelections.set(key, picked);
+        }
+      }
+    }
+  }
+  const sel = getSelectedChipFreqState(scope, summary);
+  if (!st.profileNameEdited) {
+    st.profileName = defaultScanProfileName(sel.min_freq_mhz, sel.max_freq_mhz);
+  }
+  const containerId = scope === 'live' ? 'scanner-live-chip-best' : 'scanner-detail-chip-best';
+  const running = scope === 'live' && scannerStatus?.state === 'running';
+  const messageId = scope === 'live' ? 'scanner-apply-message' : 'scanner-detail-message';
+  renderPerChipBestCard(containerId, steps, { scope, running, bestPerf, bestEff, messageId });
+}
+
+function renderPerChipBestCard(containerId, steps, {
+  scope = 'live',
+  running = false,
+  bestPerf = null,
+  bestEff = null,
+  messageId = 'scanner-apply-message'
+} = {}) {
+  const container = $(containerId);
+  if (!container) return;
+  const summary = computePerChipBest(steps);
+  if (!summary || !summary.boards.length) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+
+  const st = scannerScopeState[scope];
+  const selState = getSelectedChipFreqState(scope, summary);
+  if (st && !st.profileNameEdited) {
+    st.profileName = defaultScanProfileName(selState.min_freq_mhz, selState.max_freq_mhz);
+  }
+
+  container.hidden = false;
+  container.replaceChildren();
+
+  const head = element('div', 'scanner-chip-best-head');
+  const heading = element('div', 'scanner-chip-best-heading');
+  heading.append(
+    element('h3', 'scanner-chip-best-title', t('scannerPerChipBestTitle')),
+    element('p', 'scanner-chip-best-hint', t('scannerPerChipBestHint'))
+  );
+  head.append(heading);
+
+  if (summary.has_chip_freqs) {
+    const quick = element('div', 'scanner-chip-best-quick-actions');
+    const makeQuickBtn = (labelKey, mode) => {
+      const btn = element('button', 'pill-btn', t(labelKey));
+      btn.type = 'button';
+      btn.disabled = scannerSending;
+      btn.addEventListener('click', () => applyScannerQuickFill(scope, mode, summary, bestPerf, bestEff, steps));
+      return btn;
+    };
+    quick.append(
+      makeQuickBtn('scannerQuickAutoPerChip', 'chip'),
+      makeQuickBtn('scannerQuickAutoPerBoard', 'board')
+    );
+    if (bestPerf?.freq_mhz != null) {
+      quick.append(makeQuickBtn('scannerQuickPerformance', 'perf'));
+    }
+    const hasPower = Array.isArray(steps) && steps.some(s => scannerMetricValue(s, 'power') !== null);
+    if (bestEff?.freq_mhz != null && hasPower) {
+      quick.append(makeQuickBtn('scannerQuickPowerSave', 'eco'));
+    }
+    head.append(quick);
+  }
+  container.append(head);
+
+  const grid = element('div', 'scanner-chip-best-grid');
+  for (const b of summary.boards) {
+    const card = element('div', 'scanner-chip-best-board');
+    const bHead = element('div', 'scanner-chip-best-board-head');
+    const titleWrap = element('div', 'scanner-chip-best-board-title-wrap');
+    titleWrap.append(element('span', 'scanner-board-mini-title', t('scannerBoardN', { n: displayValue(b.board) })));
+    if (b.best?.freq_mhz != null) {
+      titleWrap.append(element('span', 'scanner-chip-best-board-pill tabular-nums', `${displayValue(b.best.freq_mhz)} MHz`));
+    }
+    bHead.append(titleWrap);
+
+    if (b.best) {
+      const metaParts = [];
+      if (b.best.hashrate_ksol != null && Number.isFinite(b.best.hashrate_ksol)) {
+        metaParts.push(`${displayValue(Number(b.best.hashrate_ksol.toFixed(1)))} kSol/s`);
+      }
+      if (b.best.max_temp_c != null && Number.isFinite(b.best.max_temp_c)) {
+        metaParts.push(`${displayValue(Math.round(b.best.max_temp_c))} °C`);
+      }
+      if (metaParts.length) {
+        bHead.append(element('span', 'scanner-chip-best-board-meta tabular-nums', metaParts.join(' · ')));
+      }
+    }
+    card.append(bHead);
+
+    if (b.chips.length > 0) {
+      const rows = element('div', 'scanner-chip-best-rows');
+      for (const ch of b.chips) {
+        const key = `${b.board}:${ch.chip}`;
+        const autoFreq = ch.freq_mhz != null ? Math.round(Number(ch.freq_mhz)) : null;
+        const selectedFreq = st?.chipSelections.get(key) ?? autoFreq;
+        const row = element('div', ch.is_weak ? 'scanner-chip-best-row is-weak' : 'scanner-chip-best-row');
+
+        const rowTop = element('div', 'scanner-chip-best-row-top');
+        const main = element('div', 'scanner-chip-best-chip-main');
+        const chipLabel = t('scannerChipShort', { n: displayValue(ch.chip) });
+        main.append(element('strong', '', `${chipLabel}:`));
+        if (autoFreq != null) {
+          main.append(element('span', 'scanner-chip-best-freq-pill tabular-nums', `${displayValue(autoFreq)} MHz`));
+        }
+        if (ch.is_weak) {
+          main.append(element('span', 'scanner-chip-best-weak-badge', t('scannerChipWeakBadge')));
+        }
+        rowTop.append(main);
+
+        const metaParts = [];
+        if (ch.valid_solutions != null && Number.isFinite(ch.valid_solutions)) {
+          metaParts.push(`${displayValue(ch.valid_solutions)} ${t('scannerSolutionsShort')}`);
+        }
+        if (ch.temp_c != null && Number.isFinite(ch.temp_c)) {
+          metaParts.push(`${displayValue(Math.round(ch.temp_c))} °C`);
+        }
+        if (Number(ch.hw_errors) > 0) {
+          metaParts.push(`${displayValue(ch.hw_errors)} HW`);
+        }
+        rowTop.append(element('span', 'scanner-chip-best-chip-meta tabular-nums', metaParts.join(' · ') || '—'));
+        row.append(rowTop);
+
+        if (ch.options?.length > 0) {
+          const select = document.createElement('select');
+          select.className = selectedFreq === autoFreq
+            ? 'scanner-chip-select is-auto-best tabular-nums'
+            : 'scanner-chip-select tabular-nums';
+          select.setAttribute('aria-label', t('scannerChipOptionAria', {
+            board: displayValue(b.board),
+            chip: displayValue(ch.chip)
+          }));
+          select.disabled = scannerSending;
+          for (const opt of ch.options) {
+            const optionEl = document.createElement('option');
+            optionEl.value = String(opt.freq_mhz);
+            optionEl.textContent = formatChipOptionLabel(opt);
+            if (opt.freq_mhz === selectedFreq) optionEl.selected = true;
+            select.append(optionEl);
+          }
+          if (selectedFreq != null) select.value = String(selectedFreq);
+          select.addEventListener('change', () => {
+            const val = Number(select.value);
+            if (Number.isInteger(val) && val >= 100 && val <= 2000 && st) {
+              st.chipSelections.set(key, val);
+              select.classList.toggle('is-auto-best', val === autoFreq);
+              const nextSel = getSelectedChipFreqState(scope, summary);
+              if (!st.profileNameEdited) {
+                st.profileName = defaultScanProfileName(nextSel.min_freq_mhz, nextSel.max_freq_mhz);
+                const nameInput = container.querySelector('.scanner-chip-best-name-input');
+                if (nameInput) nameInput.value = st.profileName;
+              }
+            }
+          });
+          row.append(select);
+        }
+
+        rows.append(row);
+      }
+      card.append(rows);
+    }
+
+    grid.append(card);
+  }
+  container.append(grid);
+
+  if (!running && selState.has_chip_freqs && isScannerAdmin()) {
+    const footer = element('div', 'scanner-chip-best-footer');
+    const nameWrap = element('div', 'scanner-chip-best-name-wrap');
+    const nameLabel = element('label', 'scanner-chip-best-name-label', t('scannerProfileNameLabel'));
+    const inputId = `${containerId}-name`;
+    nameLabel.setAttribute('for', inputId);
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.id = inputId;
+    nameInput.maxLength = 64;
+    nameInput.className = 'scanner-chip-best-name-input';
+    nameInput.value = st?.profileName || defaultScanProfileName(selState.min_freq_mhz, selState.max_freq_mhz);
+    nameInput.disabled = scannerSending;
+    nameInput.addEventListener('input', () => {
+      if (st) {
+        st.profileName = nameInput.value;
+        st.profileNameEdited = true;
+      }
+    });
+    nameWrap.append(nameLabel, nameInput);
+
+    const actions = element('div', 'scanner-chip-best-footer-actions');
+    const saveProfileBtn = element('button', 'primary-button btn-sm', t('scannerSaveAsProfileBtn'));
+    saveProfileBtn.type = 'button';
+    saveProfileBtn.disabled = scannerSending;
+    saveProfileBtn.addEventListener('click', () => void saveScannerSelectionAsProfile(scope, summary, messageId));
+
+    const savePresetBtn = element('button', 'secondary-button btn-sm', t('scannerSaveAsFreqPresetBtn'));
+    savePresetBtn.type = 'button';
+    savePresetBtn.disabled = scannerSending;
+    savePresetBtn.addEventListener('click', () => void saveScannerSelectionAsFreqPreset(scope, summary, messageId));
+
+    actions.append(saveProfileBtn, savePresetBtn);
+    footer.append(nameWrap, actions);
+    container.append(footer);
+  }
+}
+
+async function fetchOperatingSettingsSnapshot() {
+  const resp = await fetch('/api/v1/operating/settings', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+    headers: { Accept: 'application/json' }
+  });
+  if (resp.status === 401) throw new Error(t('updateSignInFailed'));
+  if (!resp.ok) throw new Error(t('errorUnavailable'));
+  const snapshot = await resp.json();
+  if (!snapshot || !Number.isSafeInteger(snapshot.revision) || !snapshot.settings) {
+    throw new Error(t('errorUnavailable'));
+  }
+  return snapshot;
+}
+
+async function postOperatingSettingsSnapshot(expectedRevision, nextSettings) {
+  const resp = await fetch('/api/v1/operating/settings', {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      expected_revision: expectedRevision,
+      settings: nextSettings
+    })
+  });
+  if (resp.status === 401) throw new Error(t('updateSignInFailed'));
+  if (resp.status === 409) throw new Error(t('profileConflict'));
+  if (resp.status === 400) throw new Error(t('profileEditorValidationError'));
+  if (!resp.ok) throw new Error(t('scannerApplyFailed'));
+  return resp.json();
+}
+
+function resolveScannerSaveName(scope, selState) {
+  const st = scannerScopeState[scope];
+  const raw = (st?.profileName ?? '').trim() || defaultScanProfileName(selState.min_freq_mhz, selState.max_freq_mhz);
+  if (!raw || raw.length > 64) return null;
+  return raw;
+}
+
+async function saveScannerSelectionAsProfile(scope, summary, messageId) {
+  if (!summary || scannerSending || !scannerAvailable) return;
+  const sel = getSelectedChipFreqState(scope, summary);
+  if (!sel.has_chip_freqs || !Number.isInteger(sel.median_freq_mhz) || sel.median_freq_mhz < 100 || sel.median_freq_mhz > 2000) {
+    text(messageId, t('scannerPerChipNoChips'));
+    return;
+  }
+  const profileName = resolveScannerSaveName(scope, sel);
+  if (!profileName) {
+    text(messageId, t('scannerProfileNameRequired'));
+    return;
+  }
+
+  scannerSending = true;
+  text(messageId, '');
+  renderScannerStatus();
+  renderScannerReportDetail();
+  try {
+    const snapshot = await fetchOperatingSettingsSnapshot();
+    const existing = Array.isArray(snapshot.settings.templates) ? snapshot.settings.templates : [];
+    const existingIdx = existing.findIndex(item => item?.name === profileName);
+    const existingTemplate = existingIdx >= 0 ? existing[existingIdx] : null;
+    const nextTemplate = {
+      ...(existingTemplate || {}),
+      name: profileName,
+      frequency_preset_id: null,
+      frequency_mhz: sel.median_freq_mhz,
+      board_mhz: [null, null, null],
+      chip_mhz: sel.chip_mhz,
+      fan_percent: existingTemplate?.fan_percent ?? null
+    };
+    const nextTemplates = existingIdx >= 0
+      ? existing.map((item, idx) => idx === existingIdx ? nextTemplate : item)
+      : [...existing, nextTemplate];
+    const nextSettings = {
+      ...snapshot.settings,
+      templates: nextTemplates,
+      selected: profileName
+    };
+    const saved = await postOperatingSettingsSnapshot(snapshot.revision, nextSettings);
+    text(messageId, t('scannerPerChipApplied', {
+      name: profileName,
+      revision: displayValue(saved?.revision ?? snapshot.revision + 1)
+    }));
+    if (typeof loadOperatingSettings === 'function') void loadOperatingSettings(false);
+    if (typeof loadOperating === 'function') void loadOperating(false);
+  } catch (error) {
+    text(messageId, error?.message || t('scannerApplyFailed'));
+  } finally {
+    scannerSending = false;
+    renderScannerStatus();
+    renderScannerReportDetail();
+  }
+}
+
+async function saveScannerSelectionAsFreqPreset(scope, summary, messageId) {
+  if (!summary || scannerSending || !scannerAvailable) return;
+  const sel = getSelectedChipFreqState(scope, summary);
+  if (!sel.has_chip_freqs || !Number.isInteger(sel.median_freq_mhz) || sel.median_freq_mhz < 100 || sel.median_freq_mhz > 2000) {
+    text(messageId, t('scannerPerChipNoChips'));
+    return;
+  }
+  const presetName = resolveScannerSaveName(scope, sel);
+  if (!presetName) {
+    text(messageId, t('scannerProfileNameRequired'));
+    return;
+  }
+
+  scannerSending = true;
+  text(messageId, '');
+  renderScannerStatus();
+  renderScannerReportDetail();
+  try {
+    const snapshot = await fetchOperatingSettingsSnapshot();
+    const existing = Array.isArray(snapshot.settings.frequency_presets) ? snapshot.settings.frequency_presets : [];
+    const existingIdx = existing.findIndex(item => item?.name === presetName);
+    const existingPreset = existingIdx >= 0 ? existing[existingIdx] : null;
+    const id = existingPreset?.id || makeScannerPresetId('freq', presetName, existing.map(item => item?.id));
+    const nextPreset = {
+      id,
+      name: presetName,
+      frequency_mhz: sel.median_freq_mhz,
+      board_mhz: [null, null, null],
+      chip_mhz: sel.chip_mhz,
+      fan_percent: existingPreset?.fan_percent ?? null,
+      voltage_mv: snapshot.voltage_available === true ? (existingPreset?.voltage_mv ?? null) : null
+    };
+    const nextPresets = existingIdx >= 0
+      ? existing.map((item, idx) => idx === existingIdx ? nextPreset : item)
+      : [...existing, nextPreset];
+    const templates = Array.isArray(snapshot.settings.templates) ? snapshot.settings.templates : [];
+    const nextTemplates = templates.map(tpl => {
+      if (tpl.frequency_preset_id !== id) return tpl;
+      const updated = {
+        ...tpl,
+        frequency_mhz: nextPreset.frequency_mhz,
+        board_mhz: nextPreset.board_mhz,
+        chip_mhz: nextPreset.chip_mhz,
+        fan_percent: nextPreset.fan_percent
+      };
+      if (snapshot.voltage_available === true) {
+        updated.voltage_mv = nextPreset.voltage_mv;
+      }
+      return updated;
+    });
+    const nextSettings = {
+      ...snapshot.settings,
+      frequency_presets: nextPresets,
+      templates: nextTemplates
+    };
+    const saved = await postOperatingSettingsSnapshot(snapshot.revision, nextSettings);
+    text(messageId, t('scannerFreqPresetSaved', {
+      name: presetName,
+      revision: displayValue(saved?.revision ?? snapshot.revision + 1)
+    }));
+    if (typeof loadOperatingSettings === 'function') void loadOperatingSettings(false);
+    if (typeof loadOperating === 'function') void loadOperating(false);
+  } catch (error) {
+    text(messageId, error?.message || t('scannerApplyFailed'));
+  } finally {
+    scannerSending = false;
+    renderScannerStatus();
+    renderScannerReportDetail();
+  }
+}
+
+function getCheckedScannerSteps(scope, steps) {
+  const st = scannerScopeState[scope];
+  if (!st || !Array.isArray(steps) || !steps.length) return [];
+  const checked = [];
+  for (let idx = 0; idx < steps.length; idx++) {
+    const step = steps[idx];
+    if (st.selectedStepKeys.has(scannerStepKey(step, idx))) {
+      checked.push(step);
+    }
+  }
+  return checked;
+}
+
+function syncScannerSelectAllCheckbox(scope, steps) {
+  const selectAll = $(`scanner-${scope}-select-all`);
+  if (!selectAll) return;
+  const st = scannerScopeState[scope];
+  if (!Array.isArray(steps) || !steps.length || !st) {
+    selectAll.checked = false;
+    selectAll.indeterminate = false;
+    selectAll.disabled = true;
+    return;
+  }
+  selectAll.disabled = false;
+  let checkedCount = 0;
+  for (let idx = 0; idx < steps.length; idx++) {
+    if (st.selectedStepKeys.has(scannerStepKey(steps[idx], idx))) checkedCount++;
+  }
+  selectAll.checked = checkedCount === steps.length;
+  selectAll.indeterminate = checkedCount > 0 && checkedCount < steps.length;
+}
+
+function renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId) {
+  const bar = $(`scanner-${scope}-bulk-bar`);
+  if (!bar) return;
+  const checked = getCheckedScannerSteps(scope, steps);
+  if (!checked.length) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+
+  bar.hidden = false;
+  bar.replaceChildren();
+  bar.append(element('span', 'scanner-bulk-count tabular-nums', t('scannerBulkSelectedCount', { n: displayValue(checked.length) })));
+
+  const actions = element('div', 'scanner-bulk-actions');
+  const bestBtn = element('button', 'secondary-button btn-sm', t('scannerBulkBestFromSelected'));
+  bestBtn.type = 'button';
+  bestBtn.disabled = scannerSending;
+  bestBtn.addEventListener('click', () => applyBulkBestFromSelected(scope, steps, bestPerf, bestEff, messageId));
+  actions.append(bestBtn);
+
+  if (isScannerAdmin()) {
+    const ladderBtn = element('button', 'primary-button btn-sm', t('scannerBulkSaveStabLadder'));
+    ladderBtn.type = 'button';
+    ladderBtn.disabled = scannerSending;
+    ladderBtn.addEventListener('click', () => void saveBulkStabLadder(scope, steps, messageId));
+    actions.append(ladderBtn);
+  }
+
+  const clearBtn = element('button', 'text-button btn-sm', t('scannerBulkClearSelection'));
+  clearBtn.type = 'button';
+  clearBtn.disabled = scannerSending;
+  clearBtn.addEventListener('click', () => {
+    scannerScopeState[scope]?.selectedStepKeys.clear();
+    if (scope === 'live') {
+      renderScannerStepsTable('scanner-live-steps', steps, bestPerf, bestEff, scannerLiveExpanded, 'live', 'scanner-apply-message');
+    } else {
+      renderScannerStepsTable('scanner-report-detail-steps', steps, bestPerf, bestEff, scannerDetailExpanded, 'detail', 'scanner-detail-message');
+    }
+  });
+  actions.append(clearBtn);
+  bar.append(actions);
+}
+
+function applyBulkBestFromSelected(scope, steps, bestPerf, bestEff, messageId) {
+  const checked = getCheckedScannerSteps(scope, steps);
+  const subsetSummary = computePerChipBest(checked);
+  if (!subsetSummary || !subsetSummary.has_chip_freqs) {
+    text(messageId, t('scannerBulkNoBoardData'));
+    return;
+  }
+  const st = scannerScopeState[scope];
+  if (!st) return;
+  for (const b of subsetSummary.boards) {
+    for (const ch of b.chips) {
+      if (ch.freq_mhz != null) {
+        const mhz = Math.round(Number(ch.freq_mhz));
+        if (mhz >= 100 && mhz <= 2000) {
+          st.chipSelections.set(`${b.board}:${ch.chip}`, mhz);
+        }
+      }
+    }
+  }
+  if (!st.profileNameEdited) {
+    st.profileName = defaultScanProfileName(subsetSummary.min_freq_mhz, subsetSummary.max_freq_mhz);
+  }
+  const containerId = scope === 'live' ? 'scanner-live-chip-best' : 'scanner-detail-chip-best';
+  const running = scope === 'live' && scannerStatus?.state === 'running';
+  renderPerChipBestCard(containerId, steps, { scope, running, bestPerf, bestEff, messageId });
+  $(containerId)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function saveBulkStabLadder(scope, steps, messageId) {
+  if (scannerSending || !scannerAvailable) return;
+  const checked = getCheckedScannerSteps(scope, steps);
+  const freqSet = new Set();
+  for (const step of checked) {
+    const f = Math.round(Number(step?.freq_mhz));
+    if (Number.isInteger(f) && f >= 100 && f <= 2000) freqSet.add(f);
+  }
+  const freqsDesc = Array.from(freqSet).sort((a, b) => b - a);
+  if (!freqsDesc.length) {
+    text(messageId, t('scannerBulkNoFreqs'));
+    return;
+  }
+  const maxF = freqsDesc[0];
+  const minF = freqsDesc[freqsDesc.length - 1];
+  const name = (maxF === minF ? `Scan ${maxF} MHz` : `Scan ${maxF}-${minF} MHz`).slice(0, 64);
+
+  scannerSending = true;
+  text(messageId, '');
+  renderScannerStatus();
+  renderScannerReportDetail();
+  try {
+    const getResp = await fetch('/api/v1/stabilization', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+      headers: { Accept: 'application/json' }
+    });
+    if (getResp.status === 401) throw new Error(t('updateSignInFailed'));
+    if (getResp.status === 404 || getResp.status === 503) throw new Error(t('scannerStabLadderUnavailable'));
+    if (!getResp.ok) throw new Error(t('scannerStabLadderFailed'));
+    const existingData = await getResp.json();
+    const existingPresets = Array.isArray(existingData?.stabilization_presets) ? existingData.stabilization_presets : [];
+    const id = makeScannerPresetId('stab', name, existingPresets.map(p => p?.id));
+    const baseCfg = (typeof stabDefaultConfig === 'function') ? stabDefaultConfig() : {
+      enabled: true,
+      recover_below_c: 80,
+      throttle_from_c: 85,
+      fast_throttle_from_c: 90,
+      step_down_mhz: 10,
+      step_down_interval_secs: 15,
+      fast_heat_stop_secs: 15,
+      recover_hold_secs: 120,
+      recover_step_mhz: 25,
+      min_freq_mhz: Math.min(500, minF),
+      throttle_neighbors_on_sustained_heat: true,
+      safe_frequencies_mhz: [],
+      board_overrides: {}
+    };
+    baseCfg.safe_frequencies_mhz = freqsDesc;
+    baseCfg.min_freq_mhz = Math.min(baseCfg.min_freq_mhz, minF);
+
+    const postResp = await fetch('/api/v1/stabilization', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save_preset',
+        preset: { id, name, config: baseCfg }
+      })
+    });
+    if (postResp.status === 401) throw new Error(t('updateSignInFailed'));
+    if (postResp.status === 404 || postResp.status === 503) throw new Error(t('scannerStabLadderUnavailable'));
+    if (!postResp.ok) throw new Error(t('scannerStabLadderFailed'));
+    text(messageId, t('scannerStabLadderSaved', {
+      name,
+      count: displayValue(freqsDesc.length)
+    }));
+    if (typeof loadStabilization === 'function') void loadStabilization(false);
+  } catch (error) {
+    text(messageId, error?.message || t('scannerStabLadderFailed'));
+  } finally {
+    scannerSending = false;
+    renderScannerStatus();
+    renderScannerReportDetail();
+  }
+}
+
+function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expandedSet = null, scope = 'live', messageId = 'scanner-apply-message') {
   const tbody = $(tbodyId);
   if (!tbody) return;
   tbody.replaceChildren();
+  const st = scannerScopeState[scope];
   if (!Array.isArray(steps) || !steps.length) {
-    tableMessage(tbody, 10, t('scannerNoSteps'));
+    tableMessage(tbody, 11, t('scannerNoSteps'));
+    syncScannerSelectAllCheckbox(scope, steps);
+    renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
     return;
   }
   for (let idx = 0; idx < steps.length; idx++) {
@@ -636,6 +1559,21 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
     const key = scannerStepKey(step, idx);
     const isExpanded = hasBoards && expandedSet ? expandedSet.has(key) : false;
 
+    const checkCell = element('td', 'scanner-select-col');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = st ? st.selectedStepKeys.has(key) : false;
+    cb.disabled = scannerSending;
+    cb.setAttribute('aria-label', t('scannerSelectStepAria', { freq: displayValue(step.freq_mhz) }));
+    cb.addEventListener('change', () => {
+      if (!st) return;
+      if (cb.checked) st.selectedStepKeys.add(key);
+      else st.selectedStepKeys.delete(key);
+      syncScannerSelectAllCheckbox(scope, steps);
+      renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
+    });
+    checkCell.append(cb);
+
     const freqCell = element('td');
     if (hasBoards && expandedSet) {
       const toggleBtn = element('button', 'scanner-expand-btn', isExpanded ? '▾' : '▸');
@@ -645,7 +1583,7 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
       toggleBtn.addEventListener('click', () => {
         if (expandedSet.has(key)) expandedSet.delete(key);
         else expandedSet.add(key);
-        renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff, expandedSet);
+        renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff, expandedSet, scope, messageId);
       });
       freqCell.append(toggleBtn);
     }
@@ -687,13 +1625,13 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
       statusKey ? t(statusKey) : String(step.status ?? '—'));
     statusCell.append(statusTag);
 
-    tr.append(freqCell, voltCell, hrCell, powerCell, effCell, tempCell, sharesCell, solCell, hwCell, statusCell);
+    tr.append(checkCell, freqCell, voltCell, hrCell, powerCell, effCell, tempCell, sharesCell, solCell, hwCell, statusCell);
     tbody.append(tr);
 
     if (isExpanded) {
       const detailTr = element('tr', 'scanner-step-detail-row');
       const detailTd = element('td');
-      detailTd.colSpan = 10;
+      detailTd.colSpan = 11;
       const grid = element('div', 'scanner-step-boards-grid');
       renderBoardBreakdownCards(step.boards, grid);
       detailTd.append(grid);
@@ -701,6 +1639,8 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
       tbody.append(detailTr);
     }
   }
+  syncScannerSelectAllCheckbox(scope, steps);
+  renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
 }
 
 function renderScannerStatus() {
@@ -812,7 +1752,14 @@ function renderScannerStatus() {
   }
 
   renderScannerSweepChart('live', scannerStatus.steps, bestPerf, bestEff);
-  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, bestPerf, bestEff, scannerLiveExpanded);
+  renderPerChipBestCard('scanner-live-chip-best', scannerStatus.steps, {
+    scope: 'live',
+    running,
+    bestPerf,
+    bestEff,
+    messageId: 'scanner-apply-message'
+  });
+  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, bestPerf, bestEff, scannerLiveExpanded, 'live', 'scanner-apply-message');
 }
 
 function renderScannerReports() {
@@ -929,7 +1876,14 @@ function renderScannerReportDetail() {
     }
   }
   renderScannerSweepChart('detail', rep.steps, bestPerf, bestEff);
-  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, bestPerf, bestEff, scannerDetailExpanded);
+  renderPerChipBestCard('scanner-detail-chip-best', rep.steps, {
+    scope: 'detail',
+    running: false,
+    bestPerf,
+    bestEff,
+    messageId: 'scanner-detail-message'
+  });
+  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, bestPerf, bestEff, scannerDetailExpanded, 'detail', 'scanner-detail-message');
 }
 
 function scheduleScannerFastPoll(running) {
@@ -1007,6 +1961,7 @@ async function openScannerReport(id) {
     const report = await scannerRequest(`/reports/${encodeURIComponent(id)}`);
     scannerActiveReport = report;
     scannerDetailExpanded.clear();
+    resetScannerScopeState('detail', report?.id ?? id);
     renderScannerReportDetail();
     $('scanner-report-detail-card')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   } catch (error) {
@@ -1026,6 +1981,7 @@ async function deleteScannerReport(id) {
     if (scannerActiveReport?.id === id) {
       scannerActiveReport = null;
       scannerDetailExpanded.clear();
+      resetScannerScopeState('detail', null);
       renderScannerReportDetail();
     }
     text('scanner-reports-message', t('scannerReportDeleted'));
@@ -1052,6 +2008,8 @@ async function startScanner(event) {
   renderScannerStatus();
   try {
     const data = await scannerRequest('/start', payload);
+    resetScannerScopeState('live');
+    scannerLiveExpanded.clear();
     scannerStatus = data;
     scannerPrevState = data?.state ?? 'running';
     scheduleScannerFastPoll(true);
@@ -1279,8 +2237,42 @@ function bindScanner() {
   $('scanner-close-detail')?.addEventListener('click', () => {
     scannerActiveReport = null;
     scannerDetailExpanded.clear();
+    resetScannerScopeState('detail', null);
     renderScannerReportDetail();
   });
+
+  const liveSelectAll = $('scanner-live-select-all');
+  if (liveSelectAll) {
+    liveSelectAll.addEventListener('change', () => {
+      const steps = scannerStatus?.steps;
+      const st = scannerScopeState.live;
+      if (!Array.isArray(steps)) return;
+      if (liveSelectAll.checked) {
+        for (let idx = 0; idx < steps.length; idx++) st.selectedStepKeys.add(scannerStepKey(steps[idx], idx));
+      } else {
+        st.selectedStepKeys.clear();
+      }
+      const bestPerf = scannerStatus?.best_performance ?? scannerStatus?.best ?? null;
+      const bestEff = scannerStatus?.best_efficiency ?? null;
+      renderScannerStepsTable('scanner-live-steps', steps, bestPerf, bestEff, scannerLiveExpanded, 'live', 'scanner-apply-message');
+    });
+  }
+  const detailSelectAll = $('scanner-detail-select-all');
+  if (detailSelectAll) {
+    detailSelectAll.addEventListener('change', () => {
+      const steps = scannerActiveReport?.steps;
+      const st = scannerScopeState.detail;
+      if (!Array.isArray(steps)) return;
+      if (detailSelectAll.checked) {
+        for (let idx = 0; idx < steps.length; idx++) st.selectedStepKeys.add(scannerStepKey(steps[idx], idx));
+      } else {
+        st.selectedStepKeys.clear();
+      }
+      const bestPerf = scannerActiveReport?.best_performance ?? scannerActiveReport?.best ?? null;
+      const bestEff = scannerActiveReport?.best_efficiency ?? null;
+      renderScannerStepsTable('scanner-report-detail-steps', steps, bestPerf, bestEff, scannerDetailExpanded, 'detail', 'scanner-detail-message');
+    });
+  }
 
   const liveTabs = $('scanner-live-chart-tabs');
   if (liveTabs) {

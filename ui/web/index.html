@@ -1551,10 +1551,13 @@
                 <div class="chart-tooltip tabular-nums" id="scanner-live-chart-tooltip" hidden></div>
               </div>
             </div>
+            <div class="scanner-chip-best-card" id="scanner-live-chip-best" hidden></div>
+            <div class="scanner-bulk-bar" id="scanner-live-bulk-bar" hidden></div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-live-title">
               <table>
                 <thead>
                   <tr>
+                    <th scope="col" class="scanner-select-col"><input type="checkbox" id="scanner-live-select-all" aria-label="{{ catalog.get("scannerSelectAllSteps") }}"></th>
                     <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
                     <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>
@@ -1624,10 +1627,13 @@
                 <div class="chart-tooltip tabular-nums" id="scanner-detail-chart-tooltip" hidden></div>
               </div>
             </div>
+            <div class="scanner-chip-best-card" id="scanner-detail-chip-best" hidden></div>
+            <div class="scanner-bulk-bar" id="scanner-detail-bulk-bar" hidden></div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-report-detail-title">
               <table>
                 <thead>
                   <tr>
+                    <th scope="col" class="scanner-select-col"><input type="checkbox" id="scanner-detail-select-all" aria-label="{{ catalog.get("scannerSelectAllSteps") }}"></th>
                     <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
                     <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>

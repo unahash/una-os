@@ -1449,6 +1449,12 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
       function eq(a, b, label) {
         if (a !== b) throw new Error(`${label}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
       }
+      function findAll(el, pred, out = []) {
+        if (!el) return out;
+        if (pred(el)) out.push(el);
+        for (const ch of el.children ?? []) findAll(ch, pred, out);
+        return out;
+      }
       function collectText(el) {
         if (!el) return '';
         let out = el.textContent || '';
@@ -1529,6 +1535,8 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
             state: 'completed'
           }
         ];
+        let savedOperatingPayloads = [];
+        let savedStabPayloads = [];
         let deletedId = null;
 
         globalThis.fetch = async (url, opts) => {
@@ -1554,6 +1562,33 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
               })
             };
           }
+          if (href === '/api/v1/operating/settings' && opts?.method === 'POST') {
+            const parsed = JSON.parse(opts.body);
+            savedOperatingPayloads.push(parsed);
+            return { ok: true, status: 200, json: async () => ({ revision: parsed.expected_revision + 1, settings: parsed.settings }) };
+          }
+          if (href === '/api/v1/operating/settings') {
+            return {
+              ok: true, status: 200,
+              json: async () => ({
+                revision: 5,
+                voltage_available: false,
+                settings: {
+                  templates: [{ name: 'Default', frequency_mhz: 700, board_mhz: [null, null, null], chip_mhz: [[null, null, null], [null, null, null], [null, null, null]] }],
+                  frequency_presets: [],
+                  selected: 'Default'
+                }
+              })
+            };
+          }
+          if (href === '/api/v1/stabilization' && opts?.method === 'POST') {
+            const parsed = JSON.parse(opts.body);
+            savedStabPayloads.push(parsed);
+            return { ok: true, status: 200, json: async () => ({ available: true, stabilization_presets: [parsed.preset] }) };
+          }
+          if (href === '/api/v1/stabilization') {
+            return { ok: true, status: 200, json: async () => ({ available: true, stabilization_presets: [] }) };
+          }
           return { ok: true, status: 200, json: async () => ({}) };
         };
 
@@ -1567,7 +1602,8 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
         eq(get('scanner-live-step-timer').textContent, '00:42 / 01:00', 'live step timer');
         eq(get('scanner-step-progress-fill').style.width, '70%', 'step progress fill width');
         eq(get('scanner-live-kpi-hashrate').textContent, '254.2 kSol/s', 'live KPI hashrate');
-        eq(get('scanner-live-kpi-power').textContent.includes('1524'), true, 'live KPI power');
+        eq(collectText(get('scanner-live-kpi-power')).includes('1524'), true, 'live KPI power main line');
+        eq(collectText(get('scanner-live-kpi-power')).includes('6'), true, 'live KPI power efficiency sub line');
         eq(get('scanner-live-kpi-temp').textContent, '72 °C', 'live KPI temp');
         eq(get('scanner-live-kpi-shares').textContent, '12 / 0', 'live KPI shares');
         eq(get('scanner-live-kpi-solutions').textContent, '148 / 42', 'live KPI solutions/HW');
@@ -1580,19 +1616,34 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
         get('scanner-live-chart-tabs').children[2].click();
         eq(get('scanner-live-chart-tabs').children[2].classList.contains('active'), true, 'power tab active after click');
 
-        // 3. Expandable step rows + Solutions column + expansion preserved across re-render
+        // 3. Expandable step rows + checkbox + Solutions column + expansion preserved across re-render
         const liveTbody = get('scanner-live-steps');
         eq(liveTbody.children.length, 2, '2 step rows initially');
-        eq(liveTbody.children[0].children.length, 10, '10 columns including Solutions');
-        eq(liveTbody.children[0].children[7].textContent, '140', 'valid_solutions column value');
-        const expandBtn = liveTbody.children[0].children[0].children[0];
+        eq(liveTbody.children[0].children.length, 11, '11 columns including checkbox and Solutions');
+        eq(liveTbody.children[0].children[8].textContent, '140', 'valid_solutions column value');
+        const expandBtn = liveTbody.children[0].children[1].children[0];
         eq(expandBtn.textContent, '▸', 'collapsed arrow initially');
         expandBtn.click();
         eq(liveTbody.children.length, 3, 'expanded detail row inserted');
         eq(liveTbody.children[1].className, 'scanner-step-detail-row', 'detail row class');
-        // Re-render status (simulating 2s live poll) must keep row expanded
+        // Check first row checkbox and ensure preserved across 2s poll re-render
+        const rowCheck = get('scanner-live-steps').children[0].children[0].children[0];
+        rowCheck.checked = true;
+        rowCheck.dispatch('change');
+        eq(get('scanner-live-bulk-bar').hidden, false, 'live bulk bar visible when step checked');
+        // Re-render status (simulating 2s live poll) must keep row expanded & checkbox checked
         renderScannerStatus();
         eq(get('scanner-live-steps').children.length, 3, 'expanded row preserved across live poll');
+        eq(get('scanner-live-steps').children[0].children[0].children[0].checked, true, 'checked step preserved across live poll');
+        // Verify interactive per-chip best card is rendered live and preserves manual selection across polls
+        eq(get('scanner-live-chip-best').hidden, false, 'live per-chip best card visible');
+        const liveSelects = findAll(get('scanner-live-chip-best'), el => el.className && el.className.includes('scanner-chip-select'));
+        eq(liveSelects.length, 4, '4 per-chip selects rendered across 2 boards');
+        liveSelects[0].value = '820';
+        liveSelects[0].dispatch('change');
+        renderScannerStatus();
+        const liveSelectsAfter = findAll(get('scanner-live-chip-best'), el => el.className && el.className.includes('scanner-chip-select'));
+        eq(liveSelectsAfter[0].value, '820', 'manual per-chip selection preserved across poll');
 
         // 4. 1 mV voltage step allowed in readScannerConfigPayload
         get('scanner-freq-min').value = '820';
@@ -1613,6 +1664,48 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
         await openScannerReport('scan-pre-ntp-1');
         eq(get('scanner-report-detail-card').hidden, false, 'report detail opened');
         eq(get('scanner-detail-chart-wrap').hidden, false, 'detail sweep chart visible');
+        eq(get('scanner-detail-chip-best').hidden, false, 'detail per-chip best card visible');
+
+        // 6. Save as Profile & Save as Frequency Preset from detail per-chip card
+        const detailCard = get('scanner-detail-chip-best');
+        const detailSelects = findAll(detailCard, el => el.className && el.className.includes('scanner-chip-select'));
+        eq(detailSelects.length, 4, '4 per-chip selects rendered in detail card');
+        eq(detailSelects[0].value, '821', 'auto-best pre-selected to 821');
+        detailSelects[0].value = '820';
+        detailSelects[0].dispatch('change');
+        const nameInput = findAll(detailCard, el => el.className === 'scanner-chip-best-name-input')[0];
+        eq(Boolean(nameInput), true, 'profile/preset name input rendered in detail footer');
+        nameInput.value = 'Custom Scan';
+        nameInput.dispatch('input');
+        const footerWrap = findAll(detailCard, el => el.className === 'scanner-chip-best-footer-actions')[0];
+        const footerBtns = footerWrap.children;
+        eq(footerBtns.length, 2, 'save profile and save freq preset buttons rendered');
+        footerBtns[0].click();
+        for (let i = 0; i < 16; i++) await Promise.resolve();
+        eq(savedOperatingPayloads.length, 1, 'profile POST sent');
+        eq(savedOperatingPayloads[0].settings.selected, 'Custom Scan', 'saved profile selected');
+        eq(savedOperatingPayloads[0].settings.templates.some(tpl => tpl.name === 'Custom Scan' && Array.isArray(tpl.chip_mhz) && tpl.chip_mhz[0][0] === 820), true, 'manual chip_mhz override saved in profile');
+
+        const footerBtns2 = findAll(get('scanner-detail-chip-best'), el => el.className === 'scanner-chip-best-footer-actions')[0].children;
+        footerBtns2[1].click();
+        for (let i = 0; i < 16; i++) await Promise.resolve();
+        eq(savedOperatingPayloads.length, 2, 'freq preset POST sent');
+        eq(savedOperatingPayloads[1].settings.frequency_presets.some(fp => fp.name === 'Custom Scan' && fp.chip_mhz[0][0] === 820), true, 'freq preset saved');
+
+        // 7. Bulk step selection -> Save as Stabilization Ladder
+        const detailRows = get('scanner-report-detail-steps').children;
+        detailRows[0].children[0].children[0].checked = true;
+        detailRows[0].children[0].children[0].dispatch('change');
+        detailRows[1].children[0].children[0].checked = true;
+        detailRows[1].children[0].children[0].dispatch('change');
+        const detailBulkBtns = findAll(get('scanner-detail-bulk-bar'), el => el.className === 'scanner-bulk-actions')[0].children;
+        eq(detailBulkBtns.length, 3, 'bulk bar shows 3 actions');
+        detailBulkBtns[1].click();
+        for (let i = 0; i < 16; i++) await Promise.resolve();
+        eq(savedStabPayloads.length, 1, 'stabilization save_preset POST sent');
+        eq(savedStabPayloads[0].action, 'save_preset', 'stabilization action is save_preset');
+        eq(JSON.stringify(savedStabPayloads[0].preset.config.safe_frequencies_mhz), JSON.stringify([821, 820]), 'ladder sorted descending');
+
         // Click Delete -> inline Confirm -> triggers DELETE and closes detail card
         const actionsWrap = repRow.children[4].children[0];
         actionsWrap.children[1].click();
