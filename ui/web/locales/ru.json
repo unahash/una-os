@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "Пресет «{name}» удалён.",
   "stabPresetConfirmDelete": "Удалить пресет термозащиты «{name}»? Привязанные профили сохранят текущие параметры.",
   "stabPresetBoundSaved": "Пресет привязан к профилю.",
-  "stabPresetUnboundSaved": "Профиль переведён на индивидуальную термозащиту."
+  "stabPresetUnboundSaved": "Профиль переведён на индивидуальную термозащиту.",
+  "metricPowerLabel": "Потребление",
+  "chartModePower": "Мощность",
+  "historyPower": "Измеренное энергопотребление",
+  "historyPowerStats": "Средн. {avg} {unit} · Пик {peak} {unit}",
+  "nandBadgeFlashed": "Зашито в NAND ({device})",
+  "nandBadgeRamOnly": "RAM — не зашито в NAND",
+  "nandFlashNowLink": "Зашить в NAND →",
+  "nandUnaConfigUsage": "Конфиги UNA OS: {size}",
+  "nandLegacyFoundSummary": "Найдены остатки стоковой прошивки в /config: {count} ({size})",
+  "nandCleanupStockBtn": "Очистить остатки стока",
+  "nandCleanupConfirmBtn": "Подтвердить очистку",
+  "nandCleanupDone": "Остатки стоковой прошивки удалены.",
+  "nandCleanupDoneFreed": "Остатки стока удалены (освобождено {size}).",
+  "catalogModuleSavedInNand": "Модуль установлен и сохранён в NAND (/config/una)."
 }

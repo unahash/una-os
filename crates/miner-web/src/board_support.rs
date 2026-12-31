@@ -35,6 +35,7 @@ const STATUS: &str = "/api/v1/catalog/board-support";
 const APPLY: &str = "/api/v1/catalog/board-support/apply";
 const REBOOT: &str = "/api/v1/catalog/board-support/reboot";
 const CHANNEL: &str = "/api/v1/catalog/board-support/channel";
+const CLEANUP_STOCK: &str = "/api/v1/catalog/board-support/cleanup-stock";
 const OPERATOR_AUTH: &str = "/api/internal/board-support/operator-auth";
 const INSTALLATION: &str = "/config/una/board-support/installed.json";
 const MANIFEST: &str = "/config/una/board-support/template.json";
@@ -194,7 +195,10 @@ fn write_error(error: AgentError, stream: &mut TcpStream, head: bool) -> io::Res
 }
 
 pub fn owns(path: &str) -> bool {
-    matches!(path, STATUS | APPLY | REBOOT | CHANNEL | OPERATOR_AUTH)
+    matches!(
+        path,
+        STATUS | APPLY | REBOOT | CHANNEL | CLEANUP_STOCK | OPERATOR_AUTH
+    )
 }
 
 impl BoardSupport {
@@ -266,6 +270,12 @@ impl BoardSupport {
                     .switch_channel(request)
                     .and_then(|()| self.snapshot(&installed, request))
                     .map(|snapshot| (200, snapshot)),
+                None => Err(AgentError::Unavailable),
+            },
+            ("POST", CLEANUP_STOCK, "") => match &self.updater {
+                Some(updater) => updater
+                    .cleanup_stock_config(request)
+                    .map(|body| (200, body)),
                 None => Err(AgentError::Unavailable),
             },
             _ => return error_response(stream, 404, "not_found", "Page not found.", head, None),
@@ -655,6 +665,31 @@ impl Updater {
         )?;
         self.feed.set_channel(channel);
         Ok(())
+    }
+
+    fn cleanup_stock_config(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !request.body.is_empty() && !is_json_content_type(request) {
+            return Err(AgentError::Invalid);
+        }
+        let auth = authorization(request)?;
+        let transfer = self.transfer.try_lock().map_err(|_| AgentError::Conflict)?;
+        if transfer.as_ref().is_some_and(|job| job.active) {
+            return Err(AgentError::Conflict);
+        }
+        drop(transfer);
+        let user = self.agent.get_json("/api/status", &auth)?;
+        if !can_manage_channel(&user) {
+            return Err(AgentError::Forbidden);
+        }
+        let csrf = user["request_token"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or(AgentError::Forbidden)?;
+        self.agent
+            .post_json("/api/updates/nand/cleanup-stock", &auth, csrf, &json!({}))
     }
 
     fn mutate(
@@ -2176,6 +2211,240 @@ mod tests {
         assert_eq!(snap["channelEmpty"], true);
         assert!(snap["latest"].is_null());
         assert_eq!(snap["osVersion"], "2.0.0-rc.12");
+
+        stop_feed.store(true, Ordering::Relaxed);
+        stop_agent.store(true, Ordering::Relaxed);
+        feed_server.join().unwrap();
+        agent_server.join().unwrap();
+    }
+
+    #[test]
+    fn cleanup_stock_config_enforces_auth_origin_admin_csrf_and_forwards_nand_metadata() {
+        use crate::http::read_request;
+        use ed25519_dalek::SigningKey;
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let feed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let feed_addr = feed_listener.local_addr().unwrap();
+        let stop_feed = Arc::new(AtomicBool::new(false));
+        let stop_feed_srv = Arc::clone(&stop_feed);
+        feed_listener.set_nonblocking(true).unwrap();
+        let feed_server = thread::spawn(move || {
+            while !stop_feed_srv.load(Ordering::Relaxed) {
+                match feed_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = read_request(&mut stream);
+                        let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let agent_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let agent_addr = agent_listener.local_addr().unwrap();
+        let stop_agent = Arc::new(AtomicBool::new(false));
+        let stop_agent_srv = Arc::clone(&stop_agent);
+        agent_listener.set_nonblocking(true).unwrap();
+        let agent_server = thread::spawn(move || {
+            while !stop_agent_srv.load(Ordering::Relaxed) {
+                match agent_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let Ok(Some(req)) = read_request(&mut stream) else {
+                            continue;
+                        };
+                        let is_admin =
+                            req.header("authorization") == Some("Basic YWRtaW46c2VjcmV0");
+                        let (status, body) = match (req.method.as_str(), req.path.as_str()) {
+                            ("GET", "/api/status") => (
+                                200,
+                                json!({
+                                    "identity": { "role": if is_admin { "admin" } else { "viewer" } },
+                                    "initial_password": false,
+                                    "settings_writes": { "blocked": false },
+                                    "device": { "ui_runtime_mode": "installed" },
+                                    "request_token": "tok-cleanup-123"
+                                })
+                                .to_string(),
+                            ),
+                            ("GET", "/api/system/boot") => (
+                                200,
+                                json!({
+                                    "boot_id": INITIAL_BOOT,
+                                    "running_release": "14"
+                                })
+                                .to_string(),
+                            ),
+                            ("GET", "/api/updates/os/progress") => {
+                                (200, json!({ "phase": "idle" }).to_string())
+                            }
+                            ("GET", "/api/updates/channels" | "/api/updates/channels/check") => (
+                                200,
+                                json!({
+                                    "channel": "rc",
+                                    "available_channels": ["stable", "rc"],
+                                    "channel_empty": true,
+                                    "selection_writable": true,
+                                    "os_offer": null,
+                                    "os_update": {
+                                        "running": 14,
+                                        "pending": null,
+                                        "verified": false,
+                                        "mining": false,
+                                        "os_version": "0.1.0-rc.14",
+                                        "error": null
+                                    },
+                                    "nand": {
+                                        "target_device": "/dev/mtd1",
+                                        "boot_source": "nand",
+                                        "nand_flashed": true,
+                                        "partitions": [],
+                                        "config_storage": {
+                                            "mount_path": "/config",
+                                            "device": "/dev/mtd2",
+                                            "total_bytes": 8_388_608_u64,
+                                            "used_bytes": 5_452_595_u64,
+                                            "free_bytes": 2_936_013_u64,
+                                            "una_bytes": 7_680_u64,
+                                            "legacy_bytes": 2_202_009_u64,
+                                            "legacy_files": [
+                                                { "name": "bmminer.conf", "size_bytes": 4096 }
+                                            ],
+                                            "files": [
+                                                { "name": "operating.json", "size_bytes": 2048 }
+                                            ]
+                                        }
+                                    }
+                                })
+                                .to_string(),
+                            ),
+                            ("POST", "/api/updates/nand/cleanup-stock") => {
+                                if req.header("x-z15e-token") != Some("tok-cleanup-123") {
+                                    (403, json!({ "error": "missing_csrf" }).to_string())
+                                } else {
+                                    (
+                                        200,
+                                        json!({
+                                            "removed_files": ["bmminer.conf"],
+                                            "freed_bytes": 2_202_009_u64
+                                        })
+                                        .to_string(),
+                                    )
+                                }
+                            }
+                            _ => (404, json!({ "error": "not_found" }).to_string()),
+                        };
+                        let status_line = match status {
+                            200 => "200 OK",
+                            403 => "403 Forbidden",
+                            _ => "404 Not Found",
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let signing = SigningKey::from_bytes(&[7; 32]);
+        let feed = Feed::new(
+            &format!("http://{feed_addr}"),
+            Channel::Rc,
+            signing.verifying_key(),
+            dir.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let updater = Arc::new(Updater {
+            browser_origin: AllowedOrigin::parse(
+                "http://localhost:8080",
+                "UNA_BOARD_SUPPORT_ORIGIN",
+            )
+            .unwrap(),
+            agent: BoardAgentClient::new(
+                format!("http://{agent_addr}"),
+                DEFAULT_GUEST_HOST.into(),
+                Duration::from_secs(5),
+            ),
+            reboot: new_agent(Duration::from_secs(5)),
+            install: new_agent(Duration::from_secs(5)),
+            feed,
+            transfer: Mutex::new(None),
+        });
+        let bs = BoardSupport {
+            updater: Some(Arc::clone(&updater)),
+            operator: None,
+        };
+        let installed_manifest = manifest("14");
+        let installed_rec = installed_record("14", &installed_manifest);
+        let installed_info = verify_installation_with(
+            installed_rec.clone(),
+            &installed_manifest,
+            BootProof {
+                boot_id: INITIAL_BOOT.into(),
+                template: installed_rec.template.clone(),
+            },
+            INITIAL_BOOT.as_bytes(),
+            None,
+        )
+        .unwrap();
+
+        // 1. GET forwards nand.boot_source, nand.nand_flashed, and config_storage una/legacy fields
+        let get_req = parse_test_request(&format!(
+            "GET {STATUS} HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\n\r\n"
+        ));
+        let snap = bs.snapshot(&installed_info, &get_req).unwrap();
+        assert_eq!(snap["nand"]["boot_source"], "nand");
+        assert_eq!(snap["nand"]["nand_flashed"], true);
+        assert_eq!(snap["nand"]["config_storage"]["una_bytes"], 7_680);
+        assert_eq!(snap["nand"]["config_storage"]["legacy_bytes"], 2_202_009);
+        assert_eq!(
+            snap["nand"]["config_storage"]["legacy_files"][0]["name"],
+            "bmminer.conf"
+        );
+
+        // 2. Cross-origin POST is rejected with Forbidden
+        let bad_origin = parse_test_request(&format!(
+            "POST {CLEANUP_STOCK} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: https://evil.example\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ));
+        assert_eq!(
+            updater.cleanup_stock_config(&bad_origin),
+            Err(AgentError::Forbidden)
+        );
+
+        // 3. Non-admin viewer is rejected with Forbidden
+        let viewer_req = parse_test_request(&format!(
+            "POST {CLEANUP_STOCK} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: http://localhost:8080\r\nAuthorization: Basic dmlld2VyOnNlY3JldA==\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ));
+        assert_eq!(
+            updater.cleanup_stock_config(&viewer_req),
+            Err(AgentError::Forbidden)
+        );
+
+        // 4. Valid admin POST forwards CSRF and returns cleanup summary
+        let ok_req = parse_test_request(&format!(
+            "POST {CLEANUP_STOCK} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: http://localhost:8080\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ));
+        let res = updater.cleanup_stock_config(&ok_req).unwrap();
+        assert_eq!(res["removed_files"], json!(["bmminer.conf"]));
+        assert_eq!(res["freed_bytes"], 2_202_009);
 
         stop_feed.store(true, Ordering::Relaxed);
         stop_agent.store(true, Ordering::Relaxed);

@@ -507,6 +507,10 @@ mod tests {
             "/api/v1/catalog/board-support/channel",
             false
         ));
+        assert!(is_allowed_api_path(
+            "/api/v1/catalog/board-support/cleanup-stock",
+            false
+        ));
         assert!(is_allowed_api_path("/api/v1/services/ssh", false));
         assert!(is_allowed_api_path("/api/v1/services/mcp", false));
         assert!(is_allowed_api_path("/api/v1/energy/settings", false));

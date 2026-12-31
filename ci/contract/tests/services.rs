@@ -636,7 +636,10 @@ fn actual_services_preview_providers_and_public_boundary() {
                     .to_string()
             })
             .collect();
-        assert_eq!(names, ["Hashrate", "Hashboards", "Chip temperature"]);
+        assert_eq!(
+            names,
+            ["Hashrate", "Hashboards", "Chip temperature", "Power"]
+        );
         for (card, expected) in actual.iter().zip([
             &["rate", "rate-method"][..],
             &["overview-board-count", "overview-chip-count"][..],
@@ -645,6 +648,11 @@ fn actual_services_preview_providers_and_public_boundary() {
                 "temperature-caption",
                 "peak-temperature",
                 "temp-limit",
+            ][..],
+            &[
+                "metric-power-value",
+                "metric-power-note",
+                "metric-power-source",
             ][..],
         ]) {
             for id in expected {

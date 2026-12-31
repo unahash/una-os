@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "تم حذف الإعداد «{name}».",
   "stabPresetConfirmDelete": "حذف إعداد الحماية الحرارية «{name}»؟ ستحتفظ الملفات المرتبطة بقيمها الحالية.",
   "stabPresetBoundSaved": "تم ربط الإعداد بالملف.",
-  "stabPresetUnboundSaved": "تم تحويل الملف إلى حماية حرارية مخصصة."
+  "stabPresetUnboundSaved": "تم تحويل الملف إلى حماية حرارية مخصصة.",
+  "metricPowerLabel": "الاستهلاك",
+  "chartModePower": "القدرة",
+  "historyPower": "استهلاك الطاقة المقاس",
+  "historyPowerStats": "المتوسط {avg} {unit} · الذروة {peak} {unit}",
+  "nandBadgeFlashed": "مثبّت في NAND ({device})",
+  "nandBadgeRamOnly": "RAM — غير مثبّت في NAND",
+  "nandFlashNowLink": "التثبيت في NAND ←",
+  "nandUnaConfigUsage": "إعدادات UNA OS: {size}",
+  "nandLegacyFoundSummary": "تم العثور على بقايا النظام الأصلي في /config: {count} ({size})",
+  "nandCleanupStockBtn": "تنظيف بقايا النظام الأصلي",
+  "nandCleanupConfirmBtn": "تأكيد التنظيف",
+  "nandCleanupDone": "تمت إزالة بقايا النظام الأصلي.",
+  "nandCleanupDoneFreed": "تمت إزالة البقايا (تم تحرير {size}).",
+  "catalogModuleSavedInNand": "تم تثبيت الوحدة وحفظها في NAND (/config/una)."
 }

@@ -32,7 +32,7 @@ const overviewMetrics = new Map([
 const unitlessOverviewMetrics = new Set(['accepted-shares', 'rejected-shares', 'controller-load-average']);
 const overviewCountMetrics = new Set(['hashboard-count', 'chip-count']);
 const deviceTextMetrics = new Set(['device-model', 'firmware-version', 'controller-hostname', 'controller-kernel']);
-const extraOverviewMetrics = new Set(['frequency', 'pll-frequency', 'chip-frequency', 'pool-difficulty', 'pool-latency', 'pool-latency-ms']);
+const extraOverviewMetrics = new Set(['frequency', 'pll-frequency', 'chip-frequency', 'pool-difficulty', 'pool-latency', 'pool-latency-ms', 'power-voltage', 'power-current', 'power-source']);
 const serviceErrorKeys = new Map([
   ['invalid_scenario', 'errorInvalidScenario'],
   ['source_unavailable', 'errorUnavailable'],
@@ -372,6 +372,12 @@ function switchUnaTab(targetTab) {
 window.switchUnaTab = switchUnaTab;
 
 const boardSupportPath = '/api/v1/catalog/board-support';
+const boardSupportCleanupApi = '/api/v1/catalog/board-support/cleanup-stock';
+let nandCleanupBusy = false;
+let latestPowerMeter = null;
+let lastSummaryReadings = new Map();
+let lastHashrateKsol = null;
+let lastPowerWidgetSource = '';
 const boardSupportRebootKey = 'una-board-support-reboot';
 const boardSupportPhases = new Map([
   ['downloading', 'updateDownloading'], ['unpacking', 'updateUnpacking'],
@@ -488,23 +494,42 @@ function renderOtaSteps(effectivePhase) {
 
 function renderNandStorageCard() {
   const card = $('nand-storage-card');
-  if (!card) return;
   const nand = boardSupport?.nand;
   const hasNand = Boolean(nand && typeof nand === 'object');
-  card.hidden = !hasNand;
-  if (!hasNand) return;
+  if (card) card.hidden = !hasNand;
 
-  const nandKey = JSON.stringify([uiLocale, boardSupport?.bootId || '', nand]);
+  const targetDev = hasNand ? (nand.target_device || '/dev/mtd1') : '';
+  const bootKnown = hasNand && (typeof nand.nand_flashed === 'boolean' || Boolean(nand.boot_source));
+  const isFlashed = hasNand && (nand.nand_flashed === true || String(nand.boot_source || '').toLowerCase() === 'nand');
+  const badgeText = isFlashed
+    ? t('nandBadgeFlashed', { device: targetDev || '/dev/mtd1' })
+    : t('nandBadgeRamOnly');
+  const badgeCls = isFlashed ? 'tag tag-good' : 'tag tag-warning';
+
+  for (const id of ['una-hero-nand-badge', 'nand-boot-source-badge']) {
+    const el = $(id);
+    if (!el) continue;
+    el.hidden = !bootKnown;
+    if (bootKnown) {
+      el.textContent = badgeText;
+      el.className = badgeCls;
+    }
+  }
+  const heroFlashBtn = $('una-hero-flash-nand-btn');
+  if (heroFlashBtn) heroFlashBtn.hidden = !bootKnown || isFlashed;
+
+  if (!card || !hasNand) return;
+
+  const nandKey = JSON.stringify([uiLocale, boardSupport?.bootId || '', nand, nandCleanupBusy]);
   if (nandKey === lastNandRenderKey) return;
   lastNandRenderKey = nandKey;
 
-  const targetDev = nand.target_device || '';
   const targetPill = $('nand-target-pill');
   if (targetPill) {
-    targetPill.hidden = !targetDev;
-    targetPill.textContent = targetDev;
+    targetPill.hidden = !nand.target_device;
+    targetPill.textContent = nand.target_device || '';
   }
-  if ($('nand-summary-device')) text('nand-summary-device', targetDev || '—');
+  if ($('nand-summary-device')) text('nand-summary-device', nand.target_device || '—');
   if ($('nand-summary-boot-id')) text('nand-summary-boot-id', boardSupport?.bootId || '—');
 
   const stagedEl = $('nand-summary-staged');
@@ -569,6 +594,15 @@ function renderNandStorageCard() {
       if ($('nand-config-storage-title')) {
         text('nand-config-storage-title', t('nandConfigStorageTitle', { mount: mountPath, device: devPath }));
       }
+      const unaUsageEl = $('nand-una-config-usage');
+      if (unaUsageEl) {
+        const unaBytes = cs.una_bytes;
+        const hasUna = unaBytes !== null && unaBytes !== undefined && Number.isFinite(Number(unaBytes));
+        unaUsageEl.hidden = !hasUna;
+        if (hasUna) {
+          unaUsageEl.textContent = t('nandUnaConfigUsage', { size: formatByteSize(Number(unaBytes)) });
+        }
+      }
       if ($('nand-config-storage-usage')) {
         text('nand-config-storage-usage', t('nandConfigUsageSummary', {
           used: formatByteSize(usedBytes),
@@ -603,7 +637,86 @@ function renderNandStorageCard() {
           filesWrap.append(element('span', 'muted', t('nandConfigFilesEmpty')));
         }
       }
+      const legacyBox = $('nand-legacy-cleanup-box');
+      if (legacyBox) {
+        const legacyFiles = Array.isArray(cs.legacy_files) ? cs.legacy_files : [];
+        legacyBox.hidden = legacyFiles.length === 0;
+        if (legacyFiles.length > 0) {
+          const sumSize = legacyFiles.reduce((acc, f) => acc + (typeof f === 'object' ? Number(f?.size_bytes ?? f?.size ?? 0) : 0), 0);
+          const legacyBytes = cs.legacy_bytes != null && Number.isFinite(Number(cs.legacy_bytes))
+            ? Number(cs.legacy_bytes) : sumSize;
+          if ($('nand-legacy-summary')) {
+            text('nand-legacy-summary', t('nandLegacyFoundSummary', {
+              count: displayValue(legacyFiles.length),
+              size: formatByteSize(legacyBytes)
+            }));
+          }
+          const legacyList = $('nand-legacy-files-list');
+          if (legacyList) {
+            legacyList.replaceChildren();
+            for (const lf of legacyFiles) {
+              const rawName = typeof lf === 'string' ? lf : (lf?.name || lf?.path || '');
+              if (!rawName) continue;
+              const baseName = rawName.split('/').pop() || rawName;
+              const sz = typeof lf === 'object' ? (lf.size_bytes ?? lf.size ?? null) : null;
+              const pill = element('span', 'nand-file-pill');
+              pill.append(element('code', '', baseName));
+              if (sz !== null && Number.isFinite(Number(sz))) {
+                pill.append(element('span', 'muted tabular-nums', formatByteSize(Number(sz))));
+              }
+              legacyList.append(pill);
+            }
+          }
+          const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+          if ($('nand-cleanup-stock-btn')) $('nand-cleanup-stock-btn').disabled = nandCleanupBusy || !isAdmin;
+          if ($('nand-cleanup-confirm-btn')) $('nand-cleanup-confirm-btn').disabled = nandCleanupBusy || !isAdmin;
+        } else if ($('nand-cleanup-confirm-wrap')) {
+          $('nand-cleanup-confirm-wrap').hidden = true;
+        }
+      }
     }
+  }
+}
+
+async function cleanupStockNandConfig() {
+  if (nandCleanupBusy) return;
+  nandCleanupBusy = true;
+  lastNandRenderKey = '';
+  if ($('nand-cleanup-message')) text('nand-cleanup-message', '');
+  renderNandStorageCard();
+  try {
+    const response = await fetch(boardSupportCleanupApi, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    if (response.status === 401 || response.status === 403) {
+      if ($('nand-cleanup-message')) text('nand-cleanup-message', t(boardSupportForbiddenKey()));
+      return;
+    }
+    if (!response.ok) {
+      if ($('nand-cleanup-message')) text('nand-cleanup-message', t('errorUnavailable'));
+      return;
+    }
+    const res = await response.json().catch(() => ({}));
+    if ($('nand-cleanup-confirm-wrap')) $('nand-cleanup-confirm-wrap').hidden = true;
+    if ($('nand-cleanup-stock-btn')) $('nand-cleanup-stock-btn').hidden = false;
+    const freed = Number(res?.freed_bytes ?? 0);
+    if ($('nand-cleanup-message')) {
+      text('nand-cleanup-message', freed > 0
+        ? t('nandCleanupDoneFreed', { size: formatByteSize(freed) })
+        : t('nandCleanupDone'));
+    }
+    lastNandRenderKey = '';
+    await loadBoardSupport(false);
+  } catch {
+    if ($('nand-cleanup-message')) text('nand-cleanup-message', t('errorUnavailable'));
+  } finally {
+    nandCleanupBusy = false;
+    lastNandRenderKey = '';
+    renderNandStorageCard();
   }
 }
 
@@ -1019,6 +1132,85 @@ async function stopMiningForUpdate() {
   }
 }
 
+function renderOverviewPowerCard(readings, hashrateKsol) {
+  const card = $('metric-power-card');
+  const strip = $('overview-metrics-strip');
+  if (!card) return;
+
+  const widgetPower = readings?.get?.('power');
+  const widgetVoltage = readings?.get?.('power-voltage') || readings?.get?.('voltage');
+  const widgetCurrent = readings?.get?.('power-current') || readings?.get?.('current');
+  const widgetToday = readings?.get?.('energy-today');
+  const widgetEff = readings?.get?.('power-efficiency');
+  const pm = latestPowerMeter && typeof latestPowerMeter === 'object' ? latestPowerMeter : null;
+
+  const rawWatts = hasReading(widgetPower) ? Number(widgetPower.value)
+    : (pm?.watts != null ? Number(pm.watts) : (pm?.power_w != null ? Number(pm.power_w) : NaN));
+  const hasWatts = Number.isFinite(rawWatts);
+
+  card.hidden = !hasWatts;
+  if (strip) strip.classList.toggle('has-power', hasWatts);
+  if (!hasWatts) return;
+
+  if (typeof overviewHistory?.setPowerAvailable === 'function') {
+    overviewHistory.setPowerAvailable(true);
+  }
+
+  const valEl = $('metric-power-value');
+  const unitEl = $('metric-power-unit');
+  if (valEl) valEl.textContent = displayValue(Math.round(rawWatts));
+  if (unitEl) {
+    unitEl.textContent = (hasReading(widgetPower) && widgetPower.unit?.trim()) ? widgetPower.unit.trim() : t('unitW');
+    unitEl.hidden = false;
+  }
+
+  const sourceRaw = String(pm?.source || lastPowerWidgetSource || '').trim();
+  const sourceLabel = /smartlife|tuya/i.test(sourceRaw) ? 'Smart Life'
+    : /tapo|kasa/i.test(sourceRaw) ? 'Tapo'
+      : sourceRaw;
+  const srcEl = $('metric-power-source');
+  if (srcEl) {
+    srcEl.hidden = !sourceLabel;
+    if (sourceLabel) srcEl.textContent = sourceLabel;
+  }
+
+  const notes = [];
+  const computedEff = rawWatts > 0 && Number.isFinite(hashrateKsol) && hashrateKsol > 0
+    ? rawWatts / hashrateKsol : NaN;
+  const effVal = Number.isFinite(computedEff) ? computedEff
+    : (hasReading(widgetEff) ? Number(widgetEff.value)
+      : (pm?.efficiency_j_per_ksol != null ? Number(pm.efficiency_j_per_ksol) : NaN));
+  if (Number.isFinite(effVal) && effVal > 0) {
+    notes.push(`${displayValue(Number(effVal.toFixed(1)))} ${t('unitJPerKsol')}`);
+  }
+  const voltVal = hasReading(widgetVoltage) ? Number(widgetVoltage.value)
+    : (pm?.voltage_v != null ? Number(pm.voltage_v) : NaN);
+  if (Number.isFinite(voltVal) && voltVal > 0) {
+    notes.push(`${displayValue(Math.round(voltVal))} ${t('unitV')}`);
+  }
+  const currVal = hasReading(widgetCurrent) ? Number(widgetCurrent.value)
+    : (pm?.current_a != null ? Number(pm.current_a) : NaN);
+  if (Number.isFinite(currVal) && currVal >= 0) {
+    notes.push(`${displayValue(Number(currVal.toFixed(1)))} ${t('unitA')}`);
+  }
+  const pmKwh = pm?.kwh_today ?? pm?.today_kwh ?? pm?.energy_today_kwh
+    ?? (pm?.wh_today != null ? Number(pm.wh_today) / 1000 : null);
+  const todayVal = hasReading(widgetToday) ? Number(widgetToday.value)
+    : (pmKwh != null ? Number(pmKwh) : NaN);
+  if (Number.isFinite(todayVal) && todayVal >= 0) {
+    notes.push(`${displayValue(Number(todayVal.toFixed(2)))} ${t('unitKwh')}`);
+  }
+  if ($('metric-power-note')) text('metric-power-note', notes.join(' · '));
+}
+
+window.updateOverviewPowerMeter = function updateOverviewPowerMeter(pm) {
+  latestPowerMeter = pm && typeof pm === 'object' ? pm : null;
+  renderOverviewPowerCard(lastSummaryReadings, lastHashrateKsol);
+  if ($('energy-overview') && $('metric-power-card') && !$('metric-power-card').hidden) {
+    $('energy-overview').hidden = true;
+  }
+};
+
 function renderSummary({ widgets: contributions, observedAt }, unavailable = false) {
   const metrics = contributions.flatMap(widget => widget.metrics);
   const readings = uniqueReadings(metrics.filter(metric =>
@@ -1088,7 +1280,25 @@ function renderSummary({ widgets: contributions, observedAt }, unavailable = fal
   if ($('pools-stat-rejected')) text('pools-stat-rejected', lastPoolStats.rejected != null ? displayValue(lastPoolStats.rejected) : '—');
   if ($('pools-stat-latency')) text('pools-stat-latency', lastPoolStats.latency || '—');
 
-  $('energy-overview').hidden = !(readings.get('power') || readings.get('energy-today') || readings.get('power-efficiency'));
+  const powerWidget = contributions.find(w => w?.id === 'power-meter' || w?.metrics?.some(m => m?.id === 'power'));
+  lastPowerWidgetSource = powerWidget?.source?.name || '';
+  for (const extraPowerId of ['power-voltage', 'power-current', 'power-source']) {
+    const m = readings.get(extraPowerId);
+    if (m) used.add(m);
+  }
+  const rateMetric = readings.get('hashrate');
+  let hashrateKsol = null;
+  if (hasReading(rateMetric) && Number(rateMetric.value) > 0) {
+    const rUnit = String(rateMetric.unit ?? '').trim().toLowerCase();
+    hashrateKsol = rUnit.startsWith('ksol') ? Number(rateMetric.value) : Number(rateMetric.value) / 1000;
+  }
+  lastSummaryReadings = new Map(readings);
+  lastHashrateKsol = hashrateKsol;
+  renderOverviewPowerCard(readings, hashrateKsol);
+
+  const topPowerShown = Boolean($('metric-power-card') && !$('metric-power-card').hidden);
+  $('energy-overview').hidden = topPowerShown
+    || !(readings.get('power') || readings.get('energy-today') || readings.get('power-efficiency'));
   const effWrap = $('energy-eff-wrap');
   if (effWrap) effWrap.hidden = !hasReading(readings.get('power-efficiency'));
   const hasChipTemperature = hasReading(readings.get('max-chip-temperature'));
@@ -1961,6 +2171,26 @@ function bindAuth() {
   if (reapplyBtn) reapplyBtn.addEventListener('click', () => void reapplyBoardSupport());
   const stopMiningBtn = $('os-stop-mining-btn');
   if (stopMiningBtn) stopMiningBtn.addEventListener('click', () => void stopMiningForUpdate());
+  const cleanupBtn = $('nand-cleanup-stock-btn');
+  const cleanupConfirmWrap = $('nand-cleanup-confirm-wrap');
+  const cleanupConfirmBtn = $('nand-cleanup-confirm-btn');
+  const cleanupCancelBtn = $('nand-cleanup-cancel-btn');
+  if (cleanupBtn && cleanupConfirmWrap) {
+    cleanupBtn.addEventListener('click', () => {
+      cleanupBtn.hidden = true;
+      cleanupConfirmWrap.hidden = false;
+      if ($('nand-cleanup-message')) text('nand-cleanup-message', '');
+    });
+  }
+  if (cleanupCancelBtn && cleanupConfirmWrap && cleanupBtn) {
+    cleanupCancelBtn.addEventListener('click', () => {
+      cleanupConfirmWrap.hidden = true;
+      cleanupBtn.hidden = false;
+    });
+  }
+  if (cleanupConfirmBtn) {
+    cleanupConfirmBtn.addEventListener('click', () => void cleanupStockNandConfig());
+  }
 }
 
 $('refresh').addEventListener('click', refresh);

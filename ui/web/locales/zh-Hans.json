@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "已删除预设「{name}」。",
   "stabPresetConfirmDelete": "确认删除温控预设「{name}」？已关联的配置将保留其当前参数。",
   "stabPresetBoundSaved": "已为配置绑定温控预设。",
-  "stabPresetUnboundSaved": "已切换为配置独立温控。"
+  "stabPresetUnboundSaved": "已切换为配置独立温控。",
+  "metricPowerLabel": "功耗",
+  "chartModePower": "功率",
+  "historyPower": "实测功耗变化",
+  "historyPowerStats": "平均 {avg} {unit} · 峰值 {peak} {unit}",
+  "nandBadgeFlashed": "已刷入 NAND（{device}）",
+  "nandBadgeRamOnly": "RAM — 未刷入 NAND",
+  "nandFlashNowLink": "刷入 NAND →",
+  "nandUnaConfigUsage": "UNA OS 配置：{size}",
+  "nandLegacyFoundSummary": "在 /config 发现原厂固件残留：{count} 项（{size}）",
+  "nandCleanupStockBtn": "清理原厂残留",
+  "nandCleanupConfirmBtn": "确认清理",
+  "nandCleanupDone": "原厂固件残留已清理。",
+  "nandCleanupDoneFreed": "原厂残留已清理（释放 {size}）。",
+  "catalogModuleSavedInNand": "模块已安装并保存至 NAND（/config/una）。"
 }

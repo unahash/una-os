@@ -1642,24 +1642,30 @@
   margin: 0;
   padding: 0;
 }
-.una-installed-row {
+.una-installed-list .una-installed-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px 18px;
   padding: 14px 22px;
   border-top: 1px solid var(--line);
+  border-bottom: 0;
 }
-.una-installed-row > a,
-.una-installed-row > button {
+.una-installed-list .una-installed-row > a,
+.una-installed-list .una-installed-row > button {
   justify-self: end;
   min-width: 114px;
   text-align: center;
   justify-content: center;
   white-space: nowrap;
 }
-.una-installed-row:first-child {
+.una-installed-list .una-installed-row:first-child {
+  padding-top: 14px;
   border-top: 0;
+}
+.una-installed-list .una-installed-row:last-child {
+  padding-bottom: 16px;
+  border-bottom: 0;
 }
 .una-row-icon {
   display: inline-grid;
@@ -4714,4 +4720,120 @@ button.profile-entity-chip {
   .profiles-guide-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Fix narrow subtitle wrap in settings & UNA cards */
+.settings-panel .settings-card > .panel-heading p,
+.una-installed-card .panel-heading p {
+  max-width: none;
+}
+
+/* Overview 4-column expansion when Power KPI card is active */
+.overview-metrics.has-power {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.metric-power .metric-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.metric-power-source {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  line-height: 1.4;
+}
+@media (max-width: 960px) {
+  .overview-metrics.has-power {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-metrics.has-power .metric:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .overview-metrics.has-power .metric:nth-child(3) {
+    border-inline-start: 0;
+  }
+}
+@media (max-width: 520px) {
+  .overview-metrics.has-power {
+    grid-template-columns: 1fr;
+  }
+  .overview-metrics.has-power .metric + .metric {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Interactive chart hover tooltip & power area */
+.chart-container {
+  position: relative;
+}
+.chart-area {
+  pointer-events: none;
+}
+.chart-crosshair {
+  stroke: var(--subtle);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.chart-tooltip {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 12px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  z-index: 4;
+}
+
+/* NAND boot-source badges & stock /config cleanup */
+.nand-header-badges,
+.nand-config-storage-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nand-legacy-cleanup-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--amber, #e5a93c) 45%, var(--line));
+  background: color-mix(in srgb, var(--amber, #e5a93c) 8%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.nand-legacy-cleanup-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.nand-legacy-cleanup-info strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.nand-legacy-cleanup-actions,
+.nand-cleanup-confirm-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nand-legacy-cleanup-actions p {
+  margin: 0;
+  font-size: 12px;
 }

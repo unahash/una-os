@@ -1266,3 +1266,179 @@ fn composable_profiles_freq_presets_power_events_and_cross_links_work() {
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn overview_power_kpi_power_chart_smartlife_fields_and_nand_cleanup_work() {
+    let ru_checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      async function contract() {
+        // 1. Overview Power KPI card + Power chart mode from telemetry/history
+        harnessMain.dataset.view = 'summary';
+        const nowSec = Math.floor(Date.now() / 1000);
+        renderSummary({
+          observedAt: new Date().toISOString(),
+          widgets: [{
+            id: 'mining',
+            title: 'Mining',
+            source: { kind: 'solution', id: 'fw', name: 'Firmware' },
+            metrics: [
+              { id: 'hashrate', label: 'Hashrate', value: 267.5, unit: 'kSol/s' },
+              { id: 'max-chip-temperature', label: 'Temp', value: 71, unit: '°C' }
+            ]
+          }]
+        });
+        eq(get('metric-power-card').hidden, true, 'power KPI card hidden when no plug');
+        eq(get('chart-mode-power').hidden, true, 'power chart mode hidden when no plug');
+
+        overviewHistory.ingestTelemetryHistory({
+          power_meter: {
+            available: true,
+            source: 'smartlife',
+            watts: 1578.4,
+            voltage_v: 218.8,
+            current_a: 7.198,
+            kwh_today: 2.62
+          },
+          local_history: [
+            { ts_unix: nowSec - 120, max_temp_c: 70, hashrate_sol_s: 267500, power_w: 1550 },
+            { ts_unix: nowSec - 60, max_temp_c: 71, hashrate_sol_s: 267500, power_w: 1578 }
+          ]
+        }, '1h');
+        eq(get('metric-power-card').hidden, false, 'power KPI card visible when plug reports watts');
+        eq(get('overview-metrics-strip').classList.contains('has-power'), true, '4-col strip class toggled');
+        eq(get('metric-power-source').textContent, 'Smart Life', 'power source tag rendered');
+        eq(get('metric-power-note').textContent.includes('5.9'), true, 'live J/kSol computed');
+        eq(get('metric-power-note').textContent.includes('219'), true, 'voltage rendered');
+        eq(get('metric-power-note').textContent.includes('2.62'), true, 'kwh_today rendered');
+        eq(get('chart-mode-power').hidden, false, 'power chart mode button visible');
+
+        get('chart-mode-power').click();
+        eq(overviewHistory.getMode(), 'power', 'switched chart to power mode');
+        eq(get('chart-subtitle').textContent, t('historyPower'), 'power chart subtitle updated');
+
+        // 2. Smart Life status fields (kwh_today, switch_on, ambient_temp_c) + Installed row summary + Save enabled:true
+        let savedSmartlifePayload = null;
+        let cleanupPosted = false;
+        let bsState = {
+          bootId: 'boot-test-1',
+          installed: { id: 'z15e-zynq7000', revision: '14', digest: 'sha256:abc' },
+          phase: 'current',
+          channel: 'rc',
+          osVersion: '0.1.0-rc.14',
+          nand: {
+            target_device: '/dev/mtd1',
+            boot_source: 'sd',
+            nand_flashed: false,
+            partitions: [],
+            config_storage: {
+              mount_path: '/config',
+              device: '/dev/mtd2',
+              total_bytes: 8388608,
+              used_bytes: 5452595,
+              free_bytes: 2936013,
+              una_bytes: 7680,
+              legacy_bytes: 2202009,
+              legacy_files: [{ name: 'bmminer.conf', size_bytes: 4096 }],
+              files: [{ name: 'operating.json', size_bytes: 2048 }]
+            }
+          }
+        };
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href.startsWith('/api/v1/catalog/solutions') && opts?.method === 'POST') {
+            return { ok: true, status: 200, json: async () => ({ ok: true }) };
+          }
+          if (href.startsWith('/api/v1/catalog/solutions')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                solutions: [
+                  {
+                    id: 'smartlife',
+                    installed: true,
+                    enabled: true,
+                    meta: { watts: 1578.4, voltage_v: 218.8, current_a: 7.198, connected: true }
+                  }
+                ]
+              })
+            };
+          }
+          if (href.startsWith('/api/v1/smartlife/status')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                connected: true,
+                watts: 1578.4,
+                voltage_v: 218.8,
+                current_a: 7.198,
+                kwh_today: 2.62,
+                switch_on: true,
+                ambient_temp_c: 27.4
+              })
+            };
+          }
+          if (href.startsWith('/api/v1/smartlife/settings') && opts?.method === 'POST') {
+            savedSmartlifePayload = JSON.parse(opts.body);
+            return { ok: true, status: 200, json: async () => ({ ...savedSmartlifePayload, configured: true, connected: true, watts: 1578.4 }) };
+          }
+          if (href.startsWith('/api/v1/smartlife/settings')) {
+            return { ok: true, status: 200, json: async () => ({ region: 'eu', client_id: 'cid1', device_id: 'dev1', client_secret_set: true, enabled: true }) };
+          }
+          if (href === '/api/v1/catalog/board-support/cleanup-stock' && opts?.method === 'POST') {
+            cleanupPosted = true;
+            bsState = {
+              ...bsState,
+              nand: {
+                ...bsState.nand,
+                boot_source: 'nand',
+                nand_flashed: true,
+                config_storage: { ...bsState.nand.config_storage, legacy_bytes: 0, legacy_files: [] }
+              }
+            };
+            return { ok: true, status: 200, json: async () => ({ removed_files: ['bmminer.conf'], freed_bytes: 2202009 }) };
+          }
+          if (href.startsWith('/api/v1/catalog/board-support')) {
+            return { ok: true, status: 200, json: async () => bsState };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+        await loadCatalogSolutions(false);
+        get('una-ov-smartlife-config-btn').click();
+        await flush();
+        eq(get('una-overview-smartlife-summary').textContent.includes('1578'), true, 'installed smartlife row shows watts');
+        eq(get('una-overview-smartlife-summary').textContent.includes('219'), true, 'installed smartlife row shows voltage');
+        eq(get('smartlife-live-today').textContent.includes('2.62'), true, 'smartlife dialog reads kwh_today');
+        eq(get('smartlife-live-extra').textContent.includes('27.4'), true, 'smartlife dialog reads ambient_temp_c');
+        eq(get('smartlife-live-extra').textContent.includes(t('smartlifeRelayOn')), true, 'smartlife dialog reads switch_on');
+
+        get('smartlife-client-id').value = 'cid1';
+        get('smartlife-device-id').value = 'dev1';
+        get('smartlife-config-form').dispatch('submit');
+        await flush();
+        eq(savedSmartlifePayload.enabled, true, 'smartlife save sends enabled:true');
+
+        // 3. NAND boot-source badges (RAM -> NAND after cleanup), UNA config usage, and stock cleanup
+        await loadBoardSupport(false);
+        eq(get('una-hero-nand-badge').textContent, t('nandBadgeRamOnly'), 'hero badge shows RAM not flashed');
+        eq(get('nand-boot-source-badge').textContent, t('nandBadgeRamOnly'), 'nand card badge shows RAM not flashed');
+        eq(get('una-hero-flash-nand-btn').hidden, false, 'flash NAND button shown for RAM boot');
+        eq(get('nand-una-config-usage').hidden, false, 'UNA config usage shown');
+        eq(get('nand-legacy-cleanup-box').hidden, false, 'legacy cleanup box shown');
+
+        get('nand-cleanup-stock-btn').click();
+        eq(get('nand-cleanup-confirm-wrap').hidden, false, 'inline confirm revealed');
+        await cleanupStockNandConfig();
+        eq(cleanupPosted, true, 'cleanup-stock POST sent');
+        eq(get('una-hero-nand-badge').textContent, t('nandBadgeFlashed', { device: '/dev/mtd1' }), 'hero badge shows Flashed to NAND');
+        eq(get('nand-legacy-cleanup-box').hidden, true, 'legacy box hidden after cleanup');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}

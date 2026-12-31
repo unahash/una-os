@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "প্রিসেট «{name}» মুছে ফেলা হয়েছে।",
   "stabPresetConfirmDelete": "তাপ সুরক্ষা প্রিসেট «{name}» মুছবেন? সংযুক্ত প্রোফাইলগুলো বর্তমান মান ধরে রাখবে।",
   "stabPresetBoundSaved": "প্রোফাইলে প্রিসেট যুক্ত হয়েছে।",
-  "stabPresetUnboundSaved": "প্রোফাইল কাস্টম তাপ সুরক্ষায় পরিবর্তিত হয়েছে।"
+  "stabPresetUnboundSaved": "প্রোফাইল কাস্টম তাপ সুরক্ষায় পরিবর্তিত হয়েছে।",
+  "metricPowerLabel": "বিদ্যুৎ ব্যয়",
+  "chartModePower": "পাওয়ার",
+  "historyPower": "পরিমাপকৃত বিদ্যুৎ ব্যয়",
+  "historyPowerStats": "গড় {avg} {unit} · সর্বোচ্চ {peak} {unit}",
+  "nandBadgeFlashed": "NAND-এ ফ্ল্যাশ করা ({device})",
+  "nandBadgeRamOnly": "RAM — NAND-এ ফ্ল্যাশ করা নয়",
+  "nandFlashNowLink": "NAND-এ ফ্ল্যাশ করুন →",
+  "nandUnaConfigUsage": "UNA OS কনফিগ: {size}",
+  "nandLegacyFoundSummary": "/config-এ স্টক ফার্মওয়্যারের অবশিষ্টাংশ পাওয়া গেছে: {count} ({size})",
+  "nandCleanupStockBtn": "স্টক অবশিষ্টাংশ মুছুন",
+  "nandCleanupConfirmBtn": "পরিষ্কার নিশ্চিত করুন",
+  "nandCleanupDone": "স্টক ফার্মওয়্যারের অবশিষ্টাংশ মুছে ফেলা হয়েছে।",
+  "nandCleanupDoneFreed": "স্টক অবশিষ্টাংশ মুছে ফেলা হয়েছে ({size} মুক্ত)।",
+  "catalogModuleSavedInNand": "মডিউল ইনস্টল ও NAND (/config/una)-এ সংরক্ষণ করা হয়েছে।"
 }

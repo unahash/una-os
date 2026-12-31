@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "प्रीसेट «{name}» हटाया गया।",
   "stabPresetConfirmDelete": "थर्मल सुरक्षा प्रीसेट «{name}» हटाएँ? जुड़ी प्रोफ़ाइलें वर्तमान मान रखेंगी।",
   "stabPresetBoundSaved": "प्रोफ़ाइल को प्रीसेट से जोड़ा गया।",
-  "stabPresetUnboundSaved": "प्रोफ़ाइल कस्टम थर्मल सुरक्षा पर बदली गई।"
+  "stabPresetUnboundSaved": "प्रोफ़ाइल कस्टम थर्मल सुरक्षा पर बदली गई।",
+  "metricPowerLabel": "खपत",
+  "chartModePower": "पावर",
+  "historyPower": "मापी गई बिजली खपत",
+  "historyPowerStats": "औसत {avg} {unit} · पीक {peak} {unit}",
+  "nandBadgeFlashed": "NAND में फ़्लैश ({device})",
+  "nandBadgeRamOnly": "RAM — NAND में फ़्लैश नहीं",
+  "nandFlashNowLink": "NAND में फ़्लैश करें →",
+  "nandUnaConfigUsage": "UNA OS कॉन्फ़िग: {size}",
+  "nandLegacyFoundSummary": "/config में स्टॉक फ़र्मवेयर के अवशेष मिले: {count} ({size})",
+  "nandCleanupStockBtn": "स्टॉक अवशेष साफ़ करें",
+  "nandCleanupConfirmBtn": "सफ़ाई की पुष्टि करें",
+  "nandCleanupDone": "स्टॉक फ़र्मवेयर अवशेष हटाए गए।",
+  "nandCleanupDoneFreed": "स्टॉक अवशेष हटाए गए ({size} मुक्त)।",
+  "catalogModuleSavedInNand": "मॉड्यूल इंस्टॉल किया गया और NAND (/config/una) में सहेजा गया।"
 }

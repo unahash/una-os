@@ -28,7 +28,7 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
     let app = app.replacen(bootstrap, "", 1);
     let fake_dom = r#"
       class Element {
-        constructor(){ this._id=''; this.dataset={}; this.children=[]; this.textContent=''; this.hidden=false; this.value=''; this.attributes={}; this.events={}; const classes=new Set(); this.classList={toggle(name,force){if(force===undefined)force=!classes.has(name);if(force)classes.add(name);else classes.delete(name);return force},contains(name){return classes.has(name)},add(name){classes.add(name)},remove(name){classes.delete(name)}}; }
+        constructor(){ this._id=''; this.style={}; this.dataset={}; this.children=[]; this.textContent=''; this.hidden=false; this.value=''; this.attributes={}; this.events={}; const classes=new Set(); this.classList={toggle(name,force){if(force===undefined)force=!classes.has(name);if(force)classes.add(name);else classes.delete(name);return force},contains(name){return classes.has(name)},add(name){classes.add(name)},remove(name){classes.delete(name)}}; }
         get id(){return this._id} set id(v){this._id=String(v??''); if(this._id)nodes.set(this._id,this)}
         append(...xs){this.children.push(...xs)} replaceChildren(...xs){this.children=xs}
         setAttribute(k,v){this.attributes[k]=String(v)} getAttribute(k){return this.attributes[k]??null} removeAttribute(k){delete this.attributes[k]} addEventListener(k,fn){(this.events[k]??=[]).push(fn)} contains(){return false}

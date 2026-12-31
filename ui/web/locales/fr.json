@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "Préréglage « {name} » supprimé.",
   "stabPresetConfirmDelete": "Supprimer le préréglage thermique « {name} » ? Les profils liés garderont leurs paramètres.",
   "stabPresetBoundSaved": "Préréglage associé au profil.",
-  "stabPresetUnboundSaved": "Profil passé en protection thermique personnalisée."
+  "stabPresetUnboundSaved": "Profil passé en protection thermique personnalisée.",
+  "metricPowerLabel": "Consommation",
+  "chartModePower": "Puissance",
+  "historyPower": "Consommation électrique mesurée",
+  "historyPowerStats": "Moy. {avg} {unit} · Pic {peak} {unit}",
+  "nandBadgeFlashed": "Flashé en NAND ({device})",
+  "nandBadgeRamOnly": "RAM — non flashé en NAND",
+  "nandFlashNowLink": "Flasher en NAND →",
+  "nandUnaConfigUsage": "Configs UNA OS : {size}",
+  "nandLegacyFoundSummary": "Résidus du firmware d'origine dans /config : {count} ({size})",
+  "nandCleanupStockBtn": "Nettoyer les résidus d'origine",
+  "nandCleanupConfirmBtn": "Confirmer le nettoyage",
+  "nandCleanupDone": "Résidus du firmware d'origine supprimés.",
+  "nandCleanupDoneFreed": "Résidus supprimés ({size} libérés).",
+  "catalogModuleSavedInNand": "Module installé et enregistré en NAND (/config/una)."
 }

@@ -420,24 +420,37 @@
 
   function formatPlugLiveLine(prefix, statusObj, fallbackConfigured) {
     if (!statusObj || typeof statusObj !== 'object') return fallbackConfigured;
-    const connected = Boolean(statusObj.connected ?? statusObj.online);
+    const power = statusObj.power_w ?? statusObj.watts;
+    const hasPower = power != null && Number.isFinite(Number(power));
+    const connected = Boolean(statusObj.connected ?? statusObj.online) || hasPower;
     if (connected) {
       const parts = [];
-      const model = statusObj.model || statusObj.alias || prefix;
-      if (model) parts.push(String(model));
-      const power = statusObj.power_w ?? statusObj.watts;
-      if (power != null && Number.isFinite(Number(power))) {
+      if (hasPower) {
         parts.push(`${displayValue(Math.round(Number(power)))} ${t('unitW')}`);
       }
-      const today = statusObj.today_kwh ?? statusObj.energy_today_kwh;
-      if (today != null && Number.isFinite(Number(today))) {
+      const v = statusObj.voltage_v;
+      if (v != null && Number.isFinite(Number(v)) && Number(v) > 0) {
+        parts.push(`${displayValue(Math.round(Number(v)))} ${t('unitV')}`);
+      }
+      const a = statusObj.current_a;
+      if (a != null && Number.isFinite(Number(a)) && Number(a) >= 0) {
+        parts.push(`${displayValue(Number(Number(a).toFixed(1)))} ${t('unitA')}`);
+      }
+      const today = statusObj.kwh_today ?? statusObj.today_kwh ?? statusObj.energy_today_kwh
+        ?? (statusObj.wh_today != null ? Number(statusObj.wh_today) / 1000 : null);
+      if (!parts.length && today != null && Number.isFinite(Number(today))) {
         parts.push(`${displayValue(Number(Number(today).toFixed(1)))} ${t('unitKwh')}`);
+      }
+      if (!parts.length) {
+        const model = statusObj.model || statusObj.alias || prefix;
+        if (model) parts.push(String(model));
       }
       if (parts.length) return parts.join(' · ');
       return t('plugStatusConnected');
     }
     if (statusObj.error || statusObj.last_error) return t('plugStatusError');
-    return t('plugStatusNotConfigured');
+    if (statusObj.configured === true) return t('catalogStatusActive');
+    return fallbackConfigured;
   }
 
   function solutionLiveMetrics(entry) {
@@ -479,12 +492,14 @@
     }
     if (isEnergyId(id)) {
       if (!enabled) return t('catalogStatusDisabled');
-      const statusObj = energyStatus || (meta.power_w != null || meta.connected != null ? meta : null);
+      const hasMeta = meta.watts != null || meta.power_w != null || meta.connected != null || meta.configured != null || meta.voltage_v != null;
+      const statusObj = (energyStatus || hasMeta) ? { ...meta, ...(energyStatus || {}) } : null;
       return formatPlugLiveLine('Tapo', statusObj, t('plugStatusNotConfigured'));
     }
     if (isSmartlifeId(id)) {
       if (!enabled) return t('catalogStatusDisabled');
-      const statusObj = smartlifeStatus || (meta.power_w != null || meta.connected != null ? meta : null);
+      const hasMeta = meta.watts != null || meta.power_w != null || meta.connected != null || meta.configured != null || meta.voltage_v != null;
+      const statusObj = (smartlifeStatus || hasMeta) ? { ...meta, ...(smartlifeStatus || {}) } : null;
       return formatPlugLiveLine('Smart Life', statusObj, t('plugStatusNotConfigured'));
     }
     if (isMcpId(id)) {
@@ -1152,6 +1167,9 @@
         body: { id, ...payload }
       });
       await loadCatalogSolutions(false);
+      if (payload.installed === true && payload.enabled !== false) {
+        text('catalog-solutions-message', t('catalogModuleSavedInNand'));
+      }
       if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
       if (isSshId(id)) {
         void loadSshService(false);
@@ -1251,12 +1269,19 @@
     const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
     const st = energyStatus || {};
     const cfg = energySettings || {};
-    const connected = Boolean(st.connected ?? st.online);
+    const powerVal = st.power_w ?? st.watts;
+    const connected = Boolean(st.connected ?? st.online) || (powerVal != null && Number.isFinite(Number(powerVal)));
+    const configured = Boolean(st.configured ?? cfg.configured ?? String(cfg.host || '').trim());
+    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isEnergyId(String(e.id ?? '')));
+    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
     const hasErr = Boolean(st.error || st.last_error);
     const pill = $('energy-status-pill');
     if (pill) {
-      pill.textContent = connected ? t('plugStatusConnected') : hasErr ? t('plugStatusError') : t('plugStatusNotConfigured');
-      pill.className = `tag tag-dot ${connected ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
+      pill.textContent = connected ? t('plugStatusConnected')
+        : hasErr ? t('plugStatusError')
+          : (configured && enabled) ? t('catalogStatusActive')
+            : t('plugStatusNotConfigured');
+      pill.className = `tag tag-dot ${(connected || (configured && enabled && !hasErr)) ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
     }
     if ($('energy-live-model')) {
       const mParts = [st.model, st.alias].filter(Boolean);
@@ -1276,7 +1301,8 @@
       text('energy-live-va', parts.length ? parts.join(' / ') : '—');
     }
     if ($('energy-live-today')) {
-      const kwh = st.today_kwh ?? st.energy_today_kwh;
+      const kwh = st.kwh_today ?? st.today_kwh ?? st.energy_today_kwh
+        ?? (st.wh_today != null ? Number(st.wh_today) / 1000 : null);
       text('energy-live-today', kwh != null && Number.isFinite(Number(kwh))
         ? `${displayValue(Number(Number(kwh).toFixed(2)))} ${t('unitKwh')}` : '—');
     }
@@ -1301,8 +1327,6 @@
       }
     }
 
-    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isEnergyId(String(e.id ?? '')));
-    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
     if ($('energy-toggle-btn')) {
       $('energy-toggle-btn').textContent = t(enabled ? 'catalogDisable' : 'catalogEnable');
       $('energy-toggle-btn').disabled = energyBusy || !isAdmin;
@@ -1336,6 +1360,7 @@
     const rawPrice = ($('energy-price-kwh')?.value || '').trim();
     const price = rawPrice === '' ? null : Number(rawPrice);
     const payload = {
+      enabled: Boolean(host) || energySettings?.enabled !== false,
       protocol,
       host,
       email,
@@ -1404,8 +1429,21 @@
         body: readEnergyFormPayload()
       });
       energySettings = saved;
+      const savedStatus = saved?.status && typeof saved.status === 'object' ? saved.status : saved;
+      if (savedStatus && typeof savedStatus === 'object') {
+        const hasLive = savedStatus.watts != null || savedStatus.power_w != null || savedStatus.connected != null;
+        energyStatus = {
+          ...(energyStatus || {}),
+          ...(hasLive ? savedStatus : {}),
+          configured: Boolean(saved?.configured ?? saved?.host ?? true),
+          connected: savedStatus.connected ?? (savedStatus.watts != null || savedStatus.power_w != null ? true : energyStatus?.connected)
+        };
+      }
       text('energy-config-message', t('plugSettingsSaved'));
+      renderEnergyDialog(true);
       await loadEnergyModule(true);
+      void loadCatalogSolutions(false);
+      if (typeof window.loadTelemetryHistory === 'function') void window.loadTelemetryHistory(true);
     } catch (error) {
       text('energy-config-message', error.detail || (error.status === 401 || error.status === 403
         ? t('updateSignInFailed') : t('plugSaveFailed')));
@@ -1447,12 +1485,19 @@
     const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
     const st = smartlifeStatus || {};
     const cfg = smartlifeSettings || {};
-    const connected = Boolean(st.connected ?? st.online);
+    const powerVal = st.power_w ?? st.watts;
+    const connected = Boolean(st.connected ?? st.online) || (powerVal != null && Number.isFinite(Number(powerVal)));
+    const configured = Boolean(st.configured ?? cfg.configured ?? (String(cfg.client_id || '').trim() && String(cfg.device_id || '').trim()));
+    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
+    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
     const hasErr = Boolean(st.error || st.last_error);
     const pill = $('smartlife-status-pill');
     if (pill) {
-      pill.textContent = connected ? t('plugStatusConnected') : hasErr ? t('plugStatusError') : t('plugStatusNotConfigured');
-      pill.className = `tag tag-dot ${connected ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
+      pill.textContent = connected ? t('plugStatusConnected')
+        : hasErr ? t('plugStatusError')
+          : (configured && enabled) ? t('catalogStatusActive')
+            : t('plugStatusNotConfigured');
+      pill.className = `tag tag-dot ${(connected || (configured && enabled && !hasErr)) ? 'tag-good' : hasErr ? 'tag-danger' : ''}`.trim();
     }
     if ($('smartlife-live-power')) {
       const p = st.power_w ?? st.watts;
@@ -1468,17 +1513,21 @@
       text('smartlife-live-va', parts.length ? parts.join(' / ') : '—');
     }
     if ($('smartlife-live-today')) {
-      const kwh = st.today_kwh ?? st.energy_today_kwh;
+      const kwh = st.kwh_today ?? st.today_kwh ?? st.energy_today_kwh
+        ?? (st.wh_today != null ? Number(st.wh_today) / 1000 : null);
       text('smartlife-live-today', kwh != null && Number.isFinite(Number(kwh))
         ? `${displayValue(Number(Number(kwh).toFixed(2)))} ${t('unitKwh')}` : '—');
     }
     if ($('smartlife-live-extra')) {
       const parts = [];
-      if (st.temperature_c != null && Number.isFinite(Number(st.temperature_c))) {
-        parts.push(`${displayValue(Number(Number(st.temperature_c).toFixed(1)))} °C`);
+      const ambTemp = st.ambient_temp_c ?? st.temperature_c ?? st.temp_c;
+      if (ambTemp != null && Number.isFinite(Number(ambTemp))) {
+        parts.push(`${displayValue(Number(Number(ambTemp).toFixed(1)))} °C`);
       }
-      if (typeof st.relay_on === 'boolean') {
-        parts.push(t(st.relay_on ? 'smartlifeRelayOn' : 'smartlifeRelayOff'));
+      const relayOn = typeof st.switch_on === 'boolean' ? st.switch_on
+        : (typeof st.relay_on === 'boolean' ? st.relay_on : null);
+      if (relayOn !== null) {
+        parts.push(t(relayOn ? 'smartlifeRelayOn' : 'smartlifeRelayOff'));
       }
       text('smartlife-live-extra', parts.length ? parts.join(' · ') : '—');
     }
@@ -1503,8 +1552,6 @@
       }
     }
 
-    const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
-    const enabled = solEntry ? Boolean(solEntry.enabled) : Boolean(cfg.enabled);
     if ($('smartlife-toggle-btn')) {
       $('smartlife-toggle-btn').textContent = t(enabled ? 'catalogDisable' : 'catalogEnable');
       $('smartlife-toggle-btn').disabled = smartlifeBusy || !isAdmin;
@@ -1583,6 +1630,7 @@
     const deviceId = ($('smartlife-device-id')?.value || '').trim();
     const poll = Number($('smartlife-poll-interval')?.value || 30);
     const payload = {
+      enabled: Boolean(clientId && deviceId) || smartlifeSettings?.enabled !== false,
       region,
       client_id: clientId,
       device_id: deviceId,
@@ -1604,8 +1652,21 @@
         body: readSmartlifeFormPayload()
       });
       smartlifeSettings = saved;
+      const savedStatus = saved?.status && typeof saved.status === 'object' ? saved.status : saved;
+      if (savedStatus && typeof savedStatus === 'object') {
+        const hasLive = savedStatus.watts != null || savedStatus.power_w != null || savedStatus.connected != null;
+        smartlifeStatus = {
+          ...(smartlifeStatus || {}),
+          ...(hasLive ? savedStatus : {}),
+          configured: Boolean(saved?.configured ?? (saved?.client_id && saved?.device_id) ?? true),
+          connected: savedStatus.connected ?? (savedStatus.watts != null || savedStatus.power_w != null ? true : smartlifeStatus?.connected)
+        };
+      }
       text('smartlife-config-message', t('plugSettingsSaved'));
+      renderSmartlifeDialog(true);
       await loadSmartlifeModule(true);
+      void loadCatalogSolutions(false);
+      if (typeof window.loadTelemetryHistory === 'function') void window.loadTelemetryHistory(true);
     } catch (error) {
       text('smartlife-config-message', error.detail || (error.status === 401 || error.status === 403
         ? t('updateSignInFailed') : t('plugSaveFailed')));

@@ -281,10 +281,15 @@
           <span class="muted quick-control-msg" id="overview-quick-message" role="status" aria-live="polite"></span>
         </div>
       </article>
-      <div class="metrics overview-metrics">
+      <div class="metrics overview-metrics" id="overview-metrics-strip">
         <article class="metric"><div class="metric-label">{{ catalog.get("hashrate") }}</div><div class="metric-value"><span id="rate">—</span><small id="rate-unit" hidden></small></div><div class="metric-note" id="rate-method"></div></article>
         <article class="metric"><div class="metric-label">{{ catalog.get("hashboards") }}</div><div class="metric-value" id="overview-board-count">—</div><div class="metric-note" id="overview-chip-count"></div></article>
         <article class="metric"><div class="metric-label">{{ catalog.get("chipTemperature") }}</div><div class="metric-value"><span id="temperature">—</span><small id="temperature-unit" hidden></small></div><div class="metric-note"><span id="temperature-caption"></span><span class="note-divider" id="temperature-divider" hidden>·</span>{{ catalog.get("peak") }} <strong id="peak-temperature">—</strong><span id="peak-temperature-unit" hidden></span><span class="note-divider">·</span><span id="temp-limit">—</span></div></article>
+        <article class="metric metric-power" id="metric-power-card" hidden>
+          <div class="metric-label"><span>{{ catalog.get("metricPowerLabel") }}</span><span class="tag metric-power-source" id="metric-power-source" hidden></span></div>
+          <div class="metric-value tabular-nums"><span id="metric-power-value">—</span><small id="metric-power-unit" hidden>{{ catalog.get("unitW") }}</small></div>
+          <div class="metric-note tabular-nums" id="metric-power-note"></div>
+        </article>
       </div>
       <article class="panel connection-summary" id="overview-pool" aria-labelledby="overview-pool-title" hidden>
         <div class="section-title">
@@ -321,13 +326,14 @@
           <div class="segmented" role="group" aria-label="{{ catalog.get("historyMetric") }}">
             <button type="button" id="chart-temperature" class="active" data-chart="temperature" aria-pressed="true">{{ catalog.get("temperature") }}</button>
             <button type="button" id="chart-rate" data-chart="rate" aria-pressed="false">{{ catalog.get("hashrate") }}</button>
+            <button type="button" id="chart-mode-power" data-chart="power" aria-pressed="false" hidden>{{ catalog.get("chartModePower") }}</button>
           </div>
         </div>
         <div class="chart-module-note" id="history-module-note" hidden>
           <span>{{ catalog.get("telemetryHistoryDisabledNote") }}</span>
           <a class="secondary-button btn-sm" href="{{ components_link }}" data-goto="components">{{ catalog.get("componentCatalog") }}</a>
         </div>
-        <div class="chart-container"><svg id="history-chart" viewBox="0 0 900 260" role="img" aria-labelledby="history-title chart-subtitle" aria-describedby="history-range history-summary"><text x="450" y="130" text-anchor="middle" class="chart-empty">{{ catalog.get("historyWaiting") }}</text></svg></div>
+        <div class="chart-container"><svg id="history-chart" viewBox="0 0 900 260" role="img" aria-labelledby="history-title chart-subtitle" aria-describedby="history-range history-summary"><text x="450" y="130" text-anchor="middle" class="chart-empty">{{ catalog.get("historyWaiting") }}</text></svg><div class="chart-tooltip tabular-nums" id="chart-tooltip" hidden></div></div>
         <span class="visually-hidden" id="history-summary">{{ catalog.get("historyWaiting") }}</span>
         <div class="chart-footer">
           <div class="chart-legend" id="chart-legend"></div>
@@ -2053,6 +2059,8 @@
                     <h2>UNA OS</h2>
                     <span class="tag tag-accent tabular-nums" id="una-hero-os-version">—</span>
                     <span class="tag" id="una-hero-channel" hidden>RC</span>
+                    <span class="tag" id="una-hero-nand-badge" hidden></span>
+                    <button type="button" class="text-button btn-sm" id="una-hero-flash-nand-btn" data-una-tab-switch="updates" hidden>{{ catalog.get("nandFlashNowLink") }}</button>
                   </div>
                   <p class="muted">{{ catalog.get("unaHeroSubtitle") }}</p>
                 </div>
@@ -2077,7 +2085,7 @@
               <button type="button" class="secondary-button" id="una-hero-open-catalog" data-una-tab-switch="catalog">{{ catalog.get("unaOpenCatalog") }}</button>
             </div>
           </article>
-          <article class="panel settings-card">
+          <article class="panel settings-card una-installed-card">
             <div class="panel-heading">
               <div>
                 <h2>{{ catalog.get("unaInstalledSolutionsTitle") }}</h2>
@@ -2374,7 +2382,10 @@
                     <p class="muted">{{ catalog.get("nandCardSubtitle") }}</p>
                   </div>
                 </div>
-                <span class="tag tag-accent tabular-nums" id="nand-target-pill" hidden></span>
+                <div class="nand-header-badges">
+                  <span class="tag" id="nand-boot-source-badge" hidden></span>
+                  <span class="tag tag-accent tabular-nums" id="nand-target-pill" hidden></span>
+                </div>
               </div>
               <div class="settings-body nand-card-body">
                 <div class="table-scroll">
@@ -2394,12 +2405,29 @@
                 <div class="nand-config-storage-box" id="nand-config-storage-box" hidden>
                   <div class="nand-config-storage-head">
                     <strong id="nand-config-storage-title"></strong>
-                    <span class="muted tabular-nums" id="nand-config-storage-usage">—</span>
+                    <div class="nand-config-storage-metrics">
+                      <span class="tag tag-accent tabular-nums" id="nand-una-config-usage" hidden></span>
+                      <span class="muted tabular-nums" id="nand-config-storage-usage">—</span>
+                    </div>
                   </div>
                   <div class="nand-usage-track" aria-hidden="true">
                     <div class="nand-usage-fill" id="nand-config-usage-fill"></div>
                   </div>
                   <div class="nand-config-files-list" id="nand-config-files-list"></div>
+                  <div class="nand-legacy-cleanup-box" id="nand-legacy-cleanup-box" hidden>
+                    <div class="nand-legacy-cleanup-info">
+                      <strong id="nand-legacy-summary"></strong>
+                      <div class="nand-config-files-list" id="nand-legacy-files-list"></div>
+                    </div>
+                    <div class="nand-legacy-cleanup-actions">
+                      <button type="button" class="secondary-button btn-sm danger-button" id="nand-cleanup-stock-btn">{{ catalog.get("nandCleanupStockBtn") }}</button>
+                      <div class="nand-cleanup-confirm-wrap" id="nand-cleanup-confirm-wrap" hidden>
+                        <button type="button" class="primary-button btn-sm danger-button" id="nand-cleanup-confirm-btn">{{ catalog.get("nandCleanupConfirmBtn") }}</button>
+                        <button type="button" class="secondary-button btn-sm" id="nand-cleanup-cancel-btn">{{ catalog.get("cancelAction") }}</button>
+                      </div>
+                      <p class="muted" id="nand-cleanup-message" role="status" aria-live="polite"></p>
+                    </div>
+                  </div>
                 </div>
                 <dl class="nand-summary-grid">
                   <div class="nand-summary-item">

@@ -1,13 +1,15 @@
 // The graph uses the web-r100 Summary chart and the platform's observation timestamps.
 const overviewHistory = (() => {
-  const metricIds = { temperature: 'max-chip-temperature', rate: 'hashrate' };
-  const colors = { temperature: '#72dfb8', rate: '#67a8e5' };
+  const metricIds = { temperature: 'max-chip-temperature', rate: 'hashrate', power: 'power' };
+  const buttonIds = { temperature: 'chart-temperature', rate: 'chart-rate', power: 'chart-mode-power' };
+  const colors = { temperature: '#72dfb8', rate: '#67a8e5', power: '#f0b86e' };
   const boardColors = ['#72dfb8', '#67a8e5', '#f0b86e'];
-  const series = { temperature: [], rate: [] };
+  const series = { temperature: [], rate: [], power: [] };
   const boardTemps = [[], [], []];
-  const interrupted = { temperature: false, rate: false };
+  const interrupted = { temperature: false, rate: false, power: false };
   const historyWindow = $('history-window');
   const svg = $('history-chart');
+  const tooltip = $('chart-tooltip');
   const timeFormat = new Intl.DateTimeFormat(uiLocale, { hour: '2-digit', minute: '2-digit' });
   const axisFormat = new Intl.NumberFormat(uiLocale, { maximumSignificantDigits: 3 });
   const observationStamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
@@ -21,6 +23,26 @@ const overviewHistory = (() => {
   let failed = false;
   let received = false;
   let telemetryModuleDisabled = false;
+  let powerAvailable = false;
+  let hoverState = null;
+
+  function syncModeButtons() {
+    for (const [key, id] of Object.entries(buttonIds)) {
+      const button = $(id);
+      if (!button) continue;
+      if (key === 'power') button.hidden = !powerAvailable;
+      button.classList.toggle('active', key === mode);
+      button.setAttribute('aria-pressed', String(key === mode));
+    }
+  }
+
+  function setPowerAvailable(available) {
+    const next = Boolean(available);
+    if (next === powerAvailable && $('chart-mode-power')?.hidden === !next) return;
+    powerAvailable = next;
+    if (!powerAvailable && mode === 'power') mode = 'temperature';
+    syncModeButtons();
+  }
 
   function formatStamp(ms, includeDate) {
     if (!includeDate) return timeFormat.format(ms);
@@ -67,9 +89,27 @@ const overviewHistory = (() => {
     return node;
   }
 
-  function plotLine(points, unit, x, y, colorOverride) {
+  function plotLine(points, unit, x, y, colorOverride, areaBottom = null) {
     const color = colorOverride || colors[mode];
     let path = '', previous, isolated;
+    let segPoints = [];
+    function flushArea() {
+      if (areaBottom === null || segPoints.length < 2) {
+        segPoints = [];
+        return;
+      }
+      const firstX = x(segPoints[0].at).toFixed(1);
+      const lastX = x(segPoints[segPoints.length - 1].at).toFixed(1);
+      const segD = segPoints.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${x(pt.at).toFixed(1)},${y(pt.value).toFixed(1)}`).join(' ');
+      svg.append(svgNode('path', {
+        d: `${segD} L${lastX},${areaBottom.toFixed(1)} L${firstX},${areaBottom.toFixed(1)} Z`,
+        fill: color,
+        'fill-opacity': '0.14',
+        stroke: 'none',
+        class: 'chart-area'
+      }));
+      segPoints = [];
+    }
     function marker(point) {
       svg.append(svgNode('circle', { cx: x(point.at), cy: y(point.value), r: 3,
         fill: color, stroke: 'var(--theme-surface, #131d24)', 'stroke-width': 2 }));
@@ -78,10 +118,13 @@ const overviewHistory = (() => {
       if (point.unit !== unit) continue;
       const continued = previous && point.connected && previous.at === point.previous;
       if (isolated && !continued) marker(previous);
+      if (!continued) flushArea();
+      segPoints.push(point);
       path += `${continued ? 'L' : 'M'}${x(point.at).toFixed(1)},${y(point.value).toFixed(1)} `;
       previous = point;
       isolated = !continued;
     }
+    flushArea();
     if (!path) return;
     svg.append(svgNode('path', { d: path.trim(), stroke: color, class: 'chart-line' }));
     marker(previous);
@@ -122,14 +165,15 @@ const overviewHistory = (() => {
     const useMultiBoard = mode === 'temperature' && visibleBoards.some(arr => arr.length > 0);
 
     const visible = points.filter(point => point.at >= first);
-    const unit = useMultiBoard ? '°C' : visible.at(-1)?.unit;
+    const unit = useMultiBoard ? '°C' : (visible.at(-1)?.unit || (mode === 'power' ? t('unitW') : undefined));
     const values = useMultiBoard
       ? visibleBoards.flatMap(arr => arr.map(point => point.value))
       : visible.filter(point => point.unit === unit).map(point => point.value);
-    const name = t(mode === 'temperature' ? 'chipTemperature' : 'hashrate');
-    text('chart-subtitle', t(mode === 'temperature' ? 'historyTemperature' : 'historyHashrate'));
+    const name = t(mode === 'temperature' ? 'chipTemperature' : mode === 'power' ? 'chartModePower' : 'hashrate');
+    text('chart-subtitle', t(mode === 'temperature' ? 'historyTemperature' : mode === 'power' ? 'historyPower' : 'historyHashrate'));
 
     svg.replaceChildren();
+    if (tooltip) tooltip.hidden = true;
     const legend = $('chart-legend');
     legend.replaceChildren();
     if (useMultiBoard) {
@@ -145,7 +189,13 @@ const overviewHistory = (() => {
       const label = element('span');
       const dot = svgNode('svg', { viewBox: '0 0 6 6', class: 'legend-dot', 'aria-hidden': 'true' });
       dot.append(svgNode('circle', { cx: 3, cy: 3, r: 3, fill: colors[mode], stroke: 'none' }));
-      label.append(dot, element('bdi', '', `${name} · ${unit}`));
+      let legendText = `${name} · ${unit}`;
+      if (mode === 'power' && values.length) {
+        const avg = Math.round(values.reduce((sum, v) => sum + v, 0) / values.length);
+        const peak = Math.round(Math.max(...values));
+        legendText += ` · ${t('historyPowerStats', { avg: displayValue(avg), peak: displayValue(peak), unit })}`;
+      }
+      label.append(dot, element('bdi', '', legendText));
       legend.append(label);
     }
 
@@ -206,8 +256,14 @@ const overviewHistory = (() => {
       latest = latestMain;
       if (!earliest) svg.append(svgNode('text', { x: width / 2, y: height / 2,
         'text-anchor': 'middle', class: 'chart-empty' }, t('historyEmpty')));
-      plotLine(visible, unit, x, y);
+      plotLine(visible, unit, x, y, null, mode === 'power' ? bottom : null);
     }
+    const hoverPoints = useMultiBoard
+      ? visibleBoards.find(arr => arr.length) || []
+      : visible.filter(point => point.unit === unit);
+    hoverState = hoverPoints.length
+      ? { points: hoverPoints, x, y, left, right, top, bottom, width, unit, includeDate, mode }
+      : null;
 
     const range = t('historyTimeRange', {
       start: formatStamp(first, includeDate),
@@ -244,8 +300,18 @@ const overviewHistory = (() => {
       const points = series[name];
       const previous = points.at(-1);
       if (previous && at <= previous.at) continue;
+      if (name === 'power') setPowerAvailable(true);
+      let jPerKsol = null;
+      if (name === 'power') {
+        const rateMetric = readings.get('hashrate');
+        if (rateMetric && Number.isFinite(rateMetric.value) && rateMetric.value > 0) {
+          const rUnit = String(rateMetric.unit ?? '').trim().toLowerCase();
+          const ksol = rUnit.startsWith('ksol') ? rateMetric.value : rateMetric.value / 1000;
+          if (ksol > 0) jPerKsol = metric.value / ksol;
+        }
+      }
       const origin = JSON.stringify([widget.source.kind, widget.source.id, widget.id]);
-      points.push({ at, value: metric.value, unit, origin, previous: previous?.at,
+      points.push({ at, value: metric.value, unit, origin, jPerKsol, previous: previous?.at,
         connected: Boolean(previous && !interrupted[name] && previous.unit === unit
           && previous.origin === origin && at - previous.at <= minute) });
       interrupted[name] = false;
@@ -268,7 +334,7 @@ const overviewHistory = (() => {
     }
     for (const pt of incoming) {
       if (pt.at >= cutoff && pt.at <= now + minute && Number.isFinite(pt.value)) {
-        byTime.set(pt.at, { at: pt.at, value: pt.value, unit, origin: 'telemetry-history' });
+        byTime.set(pt.at, { at: pt.at, value: pt.value, unit, origin: 'telemetry-history', jPerKsol: pt.jPerKsol ?? null });
       }
     }
     const sorted = [...byTime.values()].sort((a, b) => a.at - b.at);
@@ -291,12 +357,20 @@ const overviewHistory = (() => {
     const resolvedWin = Object.hasOwn(windowDurations, windowKey) ? windowKey : activeWindow;
     const replaceHistory = loadedWindow !== resolvedWin;
     loadedWindow = resolvedWin;
+    const pm = payload && !Array.isArray(payload) && payload.power_meter && typeof payload.power_meter === 'object'
+      ? payload.power_meter : null;
+    if (pm && typeof window.updateOverviewPowerMeter === 'function') {
+      window.updateOverviewPowerMeter(pm);
+    }
+    const pmActive = Boolean(pm && (pm.available === true || pm.watts != null || pm.power_w != null));
     const samples = Array.isArray(payload) ? payload
       : Array.isArray(payload?.local_history) ? payload.local_history : [];
     if (!samples.length) {
+      setPowerAvailable(pmActive || series.power.length > 0);
       if (replaceHistory) {
         series.temperature = mergeTargetSeries(series.temperature, [], '°C', resolvedWin, true);
         series.rate = mergeTargetSeries(series.rate, [], series.rate.at(-1)?.unit || 'kSol/s', resolvedWin, true);
+        series.power = mergeTargetSeries(series.power, [], t('unitW'), resolvedWin, true);
         for (let b = 0; b < 3; b++) {
           boardTemps[b] = mergeTargetSeries(boardTemps[b], [], '°C', resolvedWin, true);
         }
@@ -307,6 +381,7 @@ const overviewHistory = (() => {
     const temps = [];
     const perBoard = [[], [], []];
     const rawRates = [];
+    const powers = [];
     let maxRate = 0;
     for (const sample of samples) {
       const ts = Number(sample?.ts_unix);
@@ -323,10 +398,18 @@ const overviewHistory = (() => {
           }
         }
       }
+      let sampleSol = null;
       if (sample.hashrate_sol_s !== null && sample.hashrate_sol_s !== undefined && Number.isFinite(Number(sample.hashrate_sol_s))) {
         const val = Number(sample.hashrate_sol_s);
+        sampleSol = val;
         if (val > maxRate) maxRate = val;
         rawRates.push({ at, value: val });
+      }
+      const rawPower = sample.power_w ?? sample.watts;
+      if (rawPower !== null && rawPower !== undefined && Number.isFinite(Number(rawPower))) {
+        const watts = Number(rawPower);
+        const jPerKsol = sampleSol && sampleSol > 0 ? watts / (sampleSol / 1000) : null;
+        powers.push({ at, value: watts, jPerKsol });
       }
     }
     const useKSol = maxRate >= 1000;
@@ -334,15 +417,18 @@ const overviewHistory = (() => {
       ? rawRates.map(pt => ({ at: pt.at, value: Math.round(pt.value / 100) / 10 }))
       : rawRates;
     const rateUnit = useKSol ? 'kSol/s' : 'Sol/s';
-    if (temps.length || rates.length || perBoard.some(arr => arr.length)) {
+    setPowerAvailable(pmActive || powers.length > 0 || series.power.length > 0);
+    if (temps.length || rates.length || powers.length || perBoard.some(arr => arr.length)) {
       received = true;
       series.temperature = mergeTargetSeries(series.temperature, temps, '°C', resolvedWin, replaceHistory);
       series.rate = mergeTargetSeries(series.rate, rates, rateUnit, resolvedWin, replaceHistory);
+      series.power = mergeTargetSeries(series.power, powers, t('unitW'), resolvedWin, replaceHistory);
       for (let b = 0; b < 3; b++) {
         boardTemps[b] = mergeTargetSeries(boardTemps[b], perBoard[b], '°C', resolvedWin, replaceHistory);
       }
       interrupted.temperature = false;
       interrupted.rate = false;
+      interrupted.power = false;
       render();
     }
   }
@@ -353,17 +439,66 @@ const overviewHistory = (() => {
     if (moduleNote) moduleNote.hidden = !telemetryModuleDisabled;
   }
 
-  for (const name of Object.keys(metricIds)) {
-    $(`chart-${name}`).addEventListener('click', () => {
+  for (const [name, id] of Object.entries(buttonIds)) {
+    const btn = $(id);
+    if (!btn) continue;
+    btn.addEventListener('click', () => {
+      if (name === 'power' && !powerAvailable) return;
       mode = name;
-      for (const key of Object.keys(metricIds)) {
-        const button = $(`chart-${key}`);
-        button.classList.toggle('active', key === mode);
-        button.setAttribute('aria-pressed', String(key === mode));
-      }
+      syncModeButtons();
       render();
     });
   }
+  if (svg && typeof svg.addEventListener === 'function') {
+    const clearHover = () => {
+      const old = svg.querySelector?.('.chart-crosshair');
+      old?.remove?.();
+      if (tooltip) tooltip.hidden = true;
+    };
+    const handlePointer = event => {
+      if (!hoverState || !tooltip) return;
+      const rect = svg.getBoundingClientRect();
+      if (!rect || !rect.width) return;
+      const clientX = event.touches ? event.touches[0]?.clientX : event.clientX;
+      if (!Number.isFinite(clientX)) return;
+      const relX = ((clientX - rect.left) / rect.width) * hoverState.width;
+      let nearest = null;
+      let bestDist = Infinity;
+      for (const pt of hoverState.points) {
+        const px = hoverState.x(pt.at);
+        const dist = Math.abs(px - relX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          nearest = pt;
+        }
+      }
+      if (!nearest) {
+        clearHover();
+        return;
+      }
+      const old = svg.querySelector?.('.chart-crosshair');
+      old?.remove?.();
+      const px = hoverState.x(nearest.at);
+      svg.append(svgNode('line', {
+        x1: px.toFixed(1), x2: px.toFixed(1),
+        y1: hoverState.top, y2: hoverState.bottom,
+        class: 'chart-crosshair'
+      }));
+      const parts = [
+        formatStamp(nearest.at, hoverState.includeDate),
+        `${displayValue(hoverState.mode === 'power' ? Math.round(nearest.value) : nearest.value)} ${hoverState.unit || ''}`.trim()
+      ];
+      if (hoverState.mode === 'power' && Number.isFinite(nearest.jPerKsol) && nearest.jPerKsol > 0) {
+        parts.push(`${displayValue(Number(nearest.jPerKsol.toFixed(1)))} ${t('unitJPerKsol')}`);
+      }
+      tooltip.textContent = parts.join(' · ');
+      tooltip.hidden = false;
+    };
+    svg.addEventListener('mousemove', handlePointer);
+    svg.addEventListener('touchmove', handlePointer);
+    svg.addEventListener('mouseleave', clearHover);
+  }
+  syncModeButtons();
   if (historyWindow) {
     if (historyWindow.tagName === 'SELECT') {
       historyWindow.addEventListener('change', () => setWindow(historyWindow.value, true));
@@ -383,6 +518,8 @@ const overviewHistory = (() => {
     render,
     ingestTelemetryHistory,
     setTelemetryModuleUnavailable,
+    setPowerAvailable,
+    getMode: () => mode,
     getWindow: () => activeWindow,
     setWindow
   };

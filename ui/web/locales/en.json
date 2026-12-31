@@ -1175,5 +1175,19 @@
   "stabPresetDeleted": "Deleted preset \"{name}\".",
   "stabPresetConfirmDelete": "Delete thermal protection preset \"{name}\"? Linked profiles will keep their current parameters.",
   "stabPresetBoundSaved": "Profile linked to preset.",
-  "stabPresetUnboundSaved": "Profile switched to custom thermal protection."
+  "stabPresetUnboundSaved": "Profile switched to custom thermal protection.",
+  "metricPowerLabel": "Power",
+  "chartModePower": "Power",
+  "historyPower": "Measured power consumption",
+  "historyPowerStats": "Avg {avg} {unit} · Peak {peak} {unit}",
+  "nandBadgeFlashed": "Flashed to NAND ({device})",
+  "nandBadgeRamOnly": "RAM — not flashed to NAND",
+  "nandFlashNowLink": "Flash to NAND →",
+  "nandUnaConfigUsage": "UNA OS configs: {size}",
+  "nandLegacyFoundSummary": "Legacy stock firmware leftovers found in /config: {count} ({size})",
+  "nandCleanupStockBtn": "Clean up stock leftovers",
+  "nandCleanupConfirmBtn": "Confirm cleanup",
+  "nandCleanupDone": "Stock firmware leftovers removed.",
+  "nandCleanupDoneFreed": "Stock leftovers removed ({size} freed).",
+  "catalogModuleSavedInNand": "Module installed and saved in NAND (/config/una)."
 }
