@@ -317,12 +317,32 @@ fn enrich_settings_response(mut raw_operating: Value, status: &Value) -> Result<
         })
         .unwrap_or(false);
     let can_edit = status["settings_writes"]["blocked"] == false;
+    let scheduler_available = obj
+        .get("scheduler_available")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let clock_synced = obj
+        .get("clock_synced")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let device_time_unix = obj.get("device_time_unix").and_then(Value::as_u64);
+    let last_trigger = obj.get("last_trigger").cloned().unwrap_or(Value::Null);
     obj.insert("state".to_owned(), Value::String(state.to_owned()));
     obj.insert(
         "voltage_available".to_owned(),
         Value::Bool(voltage_available),
     );
     obj.insert("can_edit".to_owned(), Value::Bool(can_edit));
+    obj.insert(
+        "scheduler_available".to_owned(),
+        Value::Bool(scheduler_available),
+    );
+    obj.insert("clock_synced".to_owned(), Value::Bool(clock_synced));
+    obj.insert(
+        "device_time_unix".to_owned(),
+        device_time_unix.map_or(Value::Null, |ts| json!(ts)),
+    );
+    obj.insert("last_trigger".to_owned(), last_trigger);
     Ok(raw_operating)
 }
 
@@ -1342,5 +1362,148 @@ mod tests {
             ),
         );
         assert_eq!(st, 400);
+    }
+
+    #[test]
+    fn settings_forwards_scheduler_metadata_and_roundtrips_schedule_while_mining() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut initial = settings_json("Eco", 5);
+        initial["scheduler_available"] = json!(true);
+        initial["clock_synced"] = json!(false);
+        initial["device_time_unix"] = json!(1_798_725_600_u64);
+        initial["last_trigger"] = json!({
+            "unix": 1_798_722_000_u64,
+            "kind": "weekly",
+            "action": "select_profile",
+            "target": "Eco",
+            "outcome": "ok",
+            "detail": "switched"
+        });
+        let state_store = Arc::new(Mutex::new(initial));
+        let store_srv = Arc::clone(&state_store);
+
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let Ok(Some(req)) = read_request(&mut stream) else {
+                    continue;
+                };
+                if req.header("authorization") != Some(AUTH) {
+                    let _ = error_response(&mut stream, 401, "auth", "Denied", false, None);
+                    continue;
+                }
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/operating") => (200, store_srv.lock().unwrap().clone()),
+                    ("GET", "/api/status") => (200, status_json("mining", false)),
+                    ("POST", "/api/operating") => {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let mut cur = store_srv.lock().unwrap();
+                        let cur_rev = cur["revision"].as_u64().unwrap();
+                        if payload["expected_revision"].as_u64() != Some(cur_rev) {
+                            (409, json!({"error": "conflict"}))
+                        } else {
+                            let mut next = cur.clone();
+                            next["revision"] = json!(cur_rev + 1);
+                            next["settings"] = payload["settings"].clone();
+                            *cur = next.clone();
+                            (200, next)
+                        }
+                    }
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+
+        let proxy = OperatingProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!("GET /api/v1/operating/settings HTTP/1.1\r\nHost: miner.local\r\nAuthorization: {AUTH}\r\n\r\n"),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["state"], "mining");
+        assert_eq!(v["scheduler_available"], true);
+        assert_eq!(v["clock_synced"], false);
+        assert_eq!(v["device_time_unix"], 1_798_725_600_u64);
+        assert_eq!(v["last_trigger"]["kind"], "weekly");
+        assert_eq!(v["last_trigger"]["action"], "select_profile");
+        assert_eq!(v["last_trigger"]["target"], "Eco");
+        assert_eq!(v["last_trigger"]["outcome"], "ok");
+
+        // POST schedule rules + on_mining_stopped while mining is active
+        let mut updated = v["settings"].clone();
+        updated["boot_autostart"] = json!(false);
+        updated["schedule"] = json!({
+            "enabled": true,
+            "utc_offset_minutes": 180,
+            "rules": [
+                {
+                    "enabled": true,
+                    "kind": "weekly",
+                    "minute": 1380,
+                    "days": [true, true, true, true, true, false, false],
+                    "action": "select_profile",
+                    "profile": "Eco",
+                    "restart_if_mining": true
+                },
+                {
+                    "enabled": true,
+                    "kind": "calendar",
+                    "minute": 420,
+                    "date": "2026-12-31",
+                    "action": "select_pool",
+                    "pool": "preset-eu"
+                }
+            ]
+        });
+        updated["on_mining_stopped"] = json!({
+            "enabled": true,
+            "profile": "Boost"
+        });
+        let post_body = json!({
+            "expected_revision": 5,
+            "settings": updated
+        })
+        .to_string();
+        let (st_post, _, body_post) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/operating/settings HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                post_body.len(),
+                post_body
+            ),
+        );
+        assert_eq!(st_post, 200);
+        let saved: Value = serde_json::from_str(&body_post).unwrap();
+        assert_eq!(saved["revision"], 6);
+        assert_eq!(saved["settings"]["boot_autostart"], false);
+        assert_eq!(saved["settings"]["schedule"]["utc_offset_minutes"], 180);
+        assert_eq!(
+            saved["settings"]["schedule"]["rules"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            saved["settings"]["schedule"]["rules"][0]["restart_if_mining"],
+            true
+        );
+        assert_eq!(
+            saved["settings"]["schedule"]["rules"][1]["pool"],
+            "preset-eu"
+        );
+        assert_eq!(saved["settings"]["on_mining_stopped"]["enabled"], true);
+        assert_eq!(saved["settings"]["on_mining_stopped"]["profile"], "Boost");
     }
 }

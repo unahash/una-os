@@ -123,6 +123,9 @@ let operatingSettingsReading = false;
 let operatingSettingsSaving = false;
 let editingProfileOriginalName = null;
 let profileEditorOpen = false;
+const SCHEDULE_MAX_RULES = 16;
+let scheduleDraft = null;
+let scheduleDirty = false;
 
 function demoAction() {
   if (demoOperatingSnapshot?.canStart) return 'start';
@@ -419,13 +422,25 @@ async function loadOperatingSettings(authenticate = false) {
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       headers: { Accept: 'application/json' }
     });
+    if (response.status === 401) {
+      operatingAuthRequired = true;
+      if (authenticate && $('schedule-auth-message')) text('schedule-auth-message', t('updateSignInFailed'));
+      renderScheduleView();
+      if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
+      return;
+    }
     if (!response.ok) return;
     const data = await response.json();
     if (!data || !Number.isSafeInteger(data.revision) || !data.settings || !Array.isArray(data.settings.templates)) {
       return;
     }
+    operatingAuthRequired = false;
     operatingSettingsSnapshot = data;
+    if (!scheduleDirty) scheduleDraft = buildScheduleDraft(data.settings);
+    if ($('schedule-auth-message')) text('schedule-auth-message', '');
     renderOperatingSettings();
+    renderScheduleView();
+    if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
   } catch {
     // Full settings endpoint is absent in preview/demo builds.
   } finally {
@@ -471,12 +486,14 @@ async function saveOperatingSettings(nextSettings, messageId, successKey, closeE
     const saved = await response.json();
     if (saved && Number.isSafeInteger(saved.revision) && saved.settings) {
       operatingSettingsSnapshot = saved;
+      if (!scheduleDirty) scheduleDraft = buildScheduleDraft(saved.settings);
       if (closeEditorOnSuccess) closeProfileEditor();
       if (successKey && $('op-settings-message')) text('op-settings-message', t(successKey));
       if (!closeEditorOnSuccess && successKey && messageId && messageId !== 'op-settings-message' && $(messageId)) {
         text(messageId, t(successKey));
       }
       renderOperatingSettings();
+      renderScheduleView();
       void loadOperating();
       return true;
     }
@@ -487,6 +504,7 @@ async function saveOperatingSettings(nextSettings, messageId, successKey, closeE
   } finally {
     operatingSettingsSaving = false;
     renderOperatingSettings();
+    renderScheduleView();
   }
 }
 
@@ -989,6 +1007,681 @@ function bindOperating() {
       voltMv.disabled = voltAuto.checked;
     });
   }
+  bindSchedule();
+}
+
+// ---------------------------------------------------------------------------
+// Profile Scheduler (/overview/schedule)
+// ---------------------------------------------------------------------------
+const SCHEDULE_DAY_KEYS = [
+  'scheduleDayMon', 'scheduleDayTue', 'scheduleDayWed',
+  'scheduleDayThu', 'scheduleDayFri', 'scheduleDaySat', 'scheduleDaySun'
+];
+
+function formatUtcOffset(minutes) {
+  const raw = Number.isFinite(Number(minutes)) ? Math.trunc(Number(minutes)) : 0;
+  const clamped = Math.max(-720, Math.min(840, raw));
+  const sign = clamped < 0 ? '-' : '+';
+  const abs = Math.abs(clamped);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `${sign}${hh}:${mm}`;
+}
+
+function parseUtcOffset(value) {
+  const trimmed = String(value ?? '').trim();
+  const match = /^([+-])(0\d|1[0-4]):([0-5]\d)$/.exec(trimmed);
+  if (!match) return null;
+  const sign = match[1] === '-' ? -1 : 1;
+  const total = sign * (Number(match[2]) * 60 + Number(match[3]));
+  if (total < -720 || total > 840) return null;
+  return total;
+}
+
+function formatMinuteAsTime(minute) {
+  const clamped = Math.max(0, Math.min(1439, Math.trunc(Number(minute) || 0)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function parseTimeToMinute(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function isValidCalendarDate(value) {
+  const trimmed = String(value ?? '').trim();
+  let match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    if (y < 2000 || y > 2199 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+  match = /^(\d{2})-(\d{2})$/.exec(trimmed);
+  if (match) {
+    const m = Number(match[1]);
+    const d = Number(match[2]);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(2024, m - 1, d));
+    return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+  return false;
+}
+
+function formatDeviceLocalTime(unixSecs, offsetMinutes) {
+  const ts = Number(unixSecs);
+  if (!Number.isFinite(ts) || ts <= 0) return '—';
+  const offset = Number.isFinite(Number(offsetMinutes)) ? Number(offsetMinutes) : 0;
+  const dt = new Date((ts + offset * 60) * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
+}
+
+function scheduleActionLabel(action) {
+  switch (action) {
+    case 'start': return t('scheduleActionStart');
+    case 'stop': return t('scheduleActionStop');
+    case 'select_profile': return t('scheduleActionSelectProfile');
+    case 'select_pool': return t('scheduleActionSelectPool');
+    default: return String(action || '');
+  }
+}
+
+function formatLastTriggerSummary(trigger, offsetMinutes) {
+  if (!trigger || typeof trigger !== 'object') return t('scheduleLastTriggerNone');
+  const parts = [];
+  if (trigger.unix) parts.push(formatDeviceLocalTime(trigger.unix, offsetMinutes));
+  const kindMap = {
+    weekly: 'scheduleTriggerKindWeekly',
+    calendar: 'scheduleTriggerKindCalendar',
+    mining_stopped: 'scheduleTriggerKindStopped'
+  };
+  if (trigger.kind && kindMap[trigger.kind]) parts.push(t(kindMap[trigger.kind]));
+  if (trigger.action) {
+    const actText = scheduleActionLabel(trigger.action);
+    parts.push(trigger.target ? `${actText} (${trigger.target})` : actText);
+  }
+  const outcomeMap = {
+    ok: 'scheduleOutcomeOk',
+    skipped: 'scheduleOutcomeSkipped',
+    error: 'scheduleOutcomeError'
+  };
+  if (trigger.outcome && outcomeMap[trigger.outcome]) parts.push(t(outcomeMap[trigger.outcome]));
+  if (typeof trigger.detail === 'string' && trigger.detail.trim()) parts.push(trigger.detail.trim());
+  return parts.length ? parts.join(' · ') : t('scheduleLastTriggerNone');
+}
+
+function normalizeScheduleRule(raw) {
+  const kind = raw?.kind === 'calendar' ? 'calendar' : 'weekly';
+  const days = Array.isArray(raw?.days) && raw.days.length === 7
+    ? raw.days.map(Boolean)
+    : [true, true, true, true, true, true, true];
+  const action = ['start', 'stop', 'select_profile', 'select_pool'].includes(raw?.action)
+    ? raw.action : 'select_profile';
+  const minute = Number.isFinite(Number(raw?.minute))
+    ? Math.max(0, Math.min(1439, Math.trunc(Number(raw.minute)))) : 0;
+  return {
+    enabled: raw?.enabled !== false,
+    kind,
+    minute,
+    time: formatMinuteAsTime(minute),
+    days,
+    date: typeof raw?.date === 'string' ? raw.date : '',
+    action,
+    profile: typeof raw?.profile === 'string' ? raw.profile : '',
+    restart_if_mining: Boolean(raw?.restart_if_mining),
+    pool: typeof raw?.pool === 'string' ? raw.pool : ''
+  };
+}
+
+function buildScheduleDraft(settings) {
+  const sched = (settings?.schedule && typeof settings.schedule === 'object') ? settings.schedule : {};
+  const stopped = (settings?.on_mining_stopped && typeof settings.on_mining_stopped === 'object')
+    ? settings.on_mining_stopped : {};
+  const templates = Array.isArray(settings?.templates) ? settings.templates : [];
+  const defaultProfile = settings?.selected || templates[0]?.name || '';
+  return {
+    enabled: Boolean(sched.enabled),
+    zoneText: formatUtcOffset(sched.utc_offset_minutes ?? 0),
+    rules: Array.isArray(sched.rules) ? sched.rules.slice(0, SCHEDULE_MAX_RULES).map(normalizeScheduleRule) : [],
+    boot_autostart: Boolean(settings?.boot_autostart),
+    on_mining_stopped: {
+      enabled: Boolean(stopped.enabled),
+      profile: typeof stopped.profile === 'string' && stopped.profile ? stopped.profile : defaultProfile
+    }
+  };
+}
+
+function renderScheduleView() {
+  const authCard = $('schedule-auth-card');
+  const workspace = $('schedule-workspace');
+  if (!workspace) return;
+
+  const needsAuth = operatingAuthRequired || (!operatingSettingsSnapshot && typeof authState !== 'undefined' && authState === 'unauthenticated');
+  if (authCard) authCard.hidden = !needsAuth;
+
+  const snapshot = operatingSettingsSnapshot;
+  workspace.hidden = needsAuth || !snapshot || Boolean(main.dataset.demoOperating);
+  if (workspace.hidden) return;
+
+  if (!scheduleDraft) scheduleDraft = buildScheduleDraft(snapshot.settings);
+
+  const settings = snapshot.settings || {};
+  const templates = Array.isArray(settings.templates) ? settings.templates : [];
+  const presets = Array.isArray(poolConfigSnapshot?.presets) ? poolConfigSnapshot.presets : [];
+  const canEdit = snapshot.can_edit !== false;
+  const busy = operatingSettingsSaving;
+  const disabled = busy || !canEdit;
+
+  const ntpWarn = $('schedule-ntp-warning');
+  if (ntpWarn) ntpWarn.hidden = snapshot.clock_synced !== false;
+
+  const enabledInput = $('schedule-enabled');
+  if (enabledInput) {
+    enabledInput.checked = Boolean(scheduleDraft.enabled);
+    enabledInput.disabled = disabled;
+  }
+  const zoneInput = $('schedule-zone');
+  if (zoneInput) {
+    if (zoneInput.value !== scheduleDraft.zoneText) zoneInput.value = scheduleDraft.zoneText;
+    zoneInput.disabled = disabled;
+  }
+  const zoneLocalBtn = $('schedule-zone-local');
+  if (zoneLocalBtn) zoneLocalBtn.disabled = disabled;
+
+  const effectiveOffset = parseUtcOffset(scheduleDraft.zoneText) ?? Number(settings.schedule?.utc_offset_minutes ?? 0);
+  if ($('schedule-device-time')) {
+    text('schedule-device-time', formatDeviceLocalTime(snapshot.device_time_unix, effectiveOffset));
+  }
+  if ($('schedule-selected-profile')) {
+    text('schedule-selected-profile', settings.selected || '—');
+  }
+  if ($('schedule-last-trigger')) {
+    text('schedule-last-trigger', formatLastTriggerSummary(snapshot.last_trigger, effectiveOffset));
+  }
+
+  // Rules card
+  const rules = scheduleDraft.rules;
+  if ($('schedule-rules-count')) text('schedule-rules-count', `${rules.length} / ${SCHEDULE_MAX_RULES}`);
+  const addBtn = $('schedule-add-rule');
+  if (addBtn) addBtn.disabled = disabled || rules.length >= SCHEDULE_MAX_RULES;
+  const emptyHint = $('schedule-rules-empty');
+  if (emptyHint) emptyHint.hidden = rules.length > 0;
+  const priorityHint = $('schedule-priority-hint');
+  if (priorityHint) priorityHint.hidden = rules.length < 2;
+
+  const list = $('schedule-rules-list');
+  if (list) {
+    list.replaceChildren();
+    rules.forEach((rule, index) => {
+      const card = element('div', `schedule-rule-card${rule.enabled ? '' : ' is-disabled'}`);
+      card.dataset.ruleIndex = String(index);
+
+      const head = element('div', 'schedule-rule-head');
+      const headLeft = element('div', 'schedule-rule-head-left');
+      const enableLabel = element('label', 'checkbox-inline schedule-rule-enable');
+      const enableCheck = element('input');
+      enableCheck.type = 'checkbox';
+      enableCheck.checked = Boolean(rule.enabled);
+      enableCheck.disabled = disabled;
+      enableCheck.addEventListener('change', () => {
+        rule.enabled = enableCheck.checked;
+        scheduleDirty = true;
+        renderScheduleView();
+      });
+      enableLabel.append(enableCheck, element('span', '', t('scheduleRuleEnabled')));
+
+      const summaryTitle = element(
+        'strong',
+        'schedule-rule-title tabular-nums',
+        `${t('scheduleRuleNumber', { num: String(index + 1) })} · ${rule.time || '00:00'} · ${scheduleActionLabel(rule.action)}`
+      );
+      headLeft.append(enableLabel, summaryTitle);
+
+      const delBtn = element('button', 'secondary-button danger-button btn-sm', t('scheduleRuleDelete'));
+      delBtn.type = 'button';
+      delBtn.disabled = disabled;
+      delBtn.addEventListener('click', () => {
+        scheduleDraft.rules.splice(index, 1);
+        scheduleDirty = true;
+        renderScheduleView();
+      });
+      head.append(headLeft, delBtn);
+
+      const fields = element('div', 'schedule-rule-fields');
+
+      const kindWrap = element('label', 'schedule-field');
+      kindWrap.append(element('span', '', t('scheduleKindLabel')));
+      const kindSelect = element('select');
+      kindSelect.disabled = disabled;
+      kindSelect.append(
+        new Option(t('scheduleKindWeekly'), 'weekly'),
+        new Option(t('scheduleKindCalendar'), 'calendar')
+      );
+      kindSelect.value = rule.kind;
+      kindSelect.addEventListener('change', () => {
+        rule.kind = kindSelect.value === 'calendar' ? 'calendar' : 'weekly';
+        scheduleDirty = true;
+        renderScheduleView();
+      });
+      kindWrap.append(kindSelect);
+
+      const timeWrap = element('label', 'schedule-field');
+      timeWrap.append(element('span', '', t('scheduleTimeLabel')));
+      const timeInput = element('input');
+      timeInput.type = 'time';
+      timeInput.value = rule.time || formatMinuteAsTime(rule.minute);
+      timeInput.disabled = disabled;
+      timeInput.addEventListener('change', () => {
+        rule.time = timeInput.value;
+        const parsedMin = parseTimeToMinute(timeInput.value);
+        if (parsedMin !== null) rule.minute = parsedMin;
+        scheduleDirty = true;
+        summaryTitle.textContent = `${t('scheduleRuleNumber', { num: String(index + 1) })} · ${rule.time || '00:00'} · ${scheduleActionLabel(rule.action)}`;
+      });
+      timeWrap.append(timeInput);
+
+      const actionWrap = element('label', 'schedule-field');
+      actionWrap.append(element('span', '', t('scheduleActionLabel')));
+      const actionSelect = element('select');
+      actionSelect.disabled = disabled;
+      actionSelect.append(
+        new Option(t('scheduleActionStart'), 'start'),
+        new Option(t('scheduleActionStop'), 'stop'),
+        new Option(t('scheduleActionSelectProfile'), 'select_profile'),
+        new Option(t('scheduleActionSelectPool'), 'select_pool')
+      );
+      actionSelect.value = rule.action;
+      actionSelect.addEventListener('change', () => {
+        rule.action = actionSelect.value;
+        if (rule.action === 'select_profile' && !rule.profile && templates.length > 0) {
+          rule.profile = templates[0].name;
+        }
+        if (rule.action === 'select_pool' && !rule.pool && presets.length > 0) {
+          rule.pool = presets[0].id;
+        }
+        scheduleDirty = true;
+        renderScheduleView();
+      });
+      actionWrap.append(actionSelect);
+
+      fields.append(kindWrap, timeWrap, actionWrap);
+
+      if (rule.action === 'start' || rule.action === 'select_profile') {
+        const profWrap = element('label', 'schedule-field');
+        profWrap.append(element('span', '', t('scheduleProfileLabel')));
+        const profSelect = element('select');
+        profSelect.disabled = disabled;
+        if (rule.action === 'start') {
+          profSelect.append(new Option(t('scheduleCurrentSelectedOpt'), ''));
+        }
+        for (const tpl of templates) {
+          profSelect.append(new Option(tpl.name, tpl.name));
+        }
+        if (rule.profile && !templates.some(tpl => tpl.name === rule.profile)) {
+          profSelect.append(new Option(rule.profile, rule.profile));
+        }
+        profSelect.value = rule.action === 'select_profile'
+          ? (rule.profile || templates[0]?.name || '')
+          : (rule.profile || '');
+        if (rule.action === 'select_profile' && !rule.profile && profSelect.value) {
+          rule.profile = profSelect.value;
+        }
+        profSelect.addEventListener('change', () => {
+          rule.profile = profSelect.value;
+          scheduleDirty = true;
+        });
+        profWrap.append(profSelect);
+        fields.append(profWrap);
+      } else if (rule.action === 'select_pool') {
+        const poolWrap = element('label', 'schedule-field');
+        poolWrap.append(element('span', '', t('schedulePoolPresetLabel')));
+        const poolSelect = element('select');
+        poolSelect.disabled = disabled || (presets.length === 0 && !rule.pool);
+        for (const preset of presets) {
+          poolSelect.append(new Option(preset.name || preset.id, preset.id));
+        }
+        if (rule.pool && !presets.some(p => p.id === rule.pool)) {
+          poolSelect.append(new Option(rule.pool, rule.pool));
+        }
+        poolSelect.value = rule.pool || presets[0]?.id || '';
+        if (!rule.pool && poolSelect.value) rule.pool = poolSelect.value;
+        poolSelect.addEventListener('change', () => {
+          rule.pool = poolSelect.value;
+          scheduleDirty = true;
+        });
+        poolWrap.append(poolSelect);
+        if (presets.length === 0) {
+          poolWrap.append(element('span', 'field-hint', t('scheduleNoPoolPresetsHint')));
+        }
+        fields.append(poolWrap);
+      }
+
+      const extraRow = element('div', 'schedule-rule-extra');
+      if (rule.kind === 'weekly') {
+        const daysWrap = element('div', 'schedule-days-wrap');
+        daysWrap.append(element('span', 'schedule-field-caption', t('scheduleDaysLabel')));
+        const pills = element('div', 'schedule-day-pills');
+        for (let d = 0; d < 7; d++) {
+          const pill = element('button', `schedule-day-pill${rule.days[d] ? ' is-selected' : ''}`, t(SCHEDULE_DAY_KEYS[d]));
+          pill.type = 'button';
+          pill.disabled = disabled;
+          pill.setAttribute('aria-pressed', String(Boolean(rule.days[d])));
+          pill.addEventListener('click', () => {
+            rule.days[d] = !rule.days[d];
+            scheduleDirty = true;
+            pill.classList.toggle('is-selected', rule.days[d]);
+            pill.setAttribute('aria-pressed', String(rule.days[d]));
+          });
+          pills.append(pill);
+        }
+        daysWrap.append(pills);
+        extraRow.append(daysWrap);
+      } else {
+        const dateWrap = element('label', 'schedule-field schedule-date-field');
+        dateWrap.append(element('span', '', t('scheduleDateLabel')));
+        const dateInput = element('input');
+        dateInput.type = 'text';
+        dateInput.maxLength = 10;
+        dateInput.placeholder = '2026-12-31 / 12-31';
+        dateInput.value = rule.date || '';
+        dateInput.disabled = disabled;
+        dateInput.spellcheck = false;
+        dateInput.autocomplete = 'off';
+        dateInput.addEventListener('input', () => {
+          rule.date = dateInput.value;
+          scheduleDirty = true;
+        });
+        dateWrap.append(dateInput, element('span', 'field-hint', t('scheduleDateHint')));
+        extraRow.append(dateWrap);
+      }
+
+      if (rule.action === 'select_profile') {
+        const restartLabel = element('label', 'checkbox-inline schedule-restart-check');
+        const restartInput = element('input');
+        restartInput.type = 'checkbox';
+        restartInput.checked = Boolean(rule.restart_if_mining);
+        restartInput.disabled = disabled;
+        restartInput.addEventListener('change', () => {
+          rule.restart_if_mining = restartInput.checked;
+          scheduleDirty = true;
+        });
+        restartLabel.append(restartInput, element('span', '', t('scheduleRestartIfMining')));
+        extraRow.append(restartLabel);
+      }
+
+      card.append(head, fields, extraRow);
+      list.append(card);
+    });
+  }
+
+  const bootAuto = $('schedule-boot-autostart');
+  if (bootAuto) {
+    bootAuto.checked = Boolean(scheduleDraft.boot_autostart);
+    bootAuto.disabled = disabled;
+  }
+  const stopEnabled = $('schedule-stop-enabled');
+  const stopProfile = $('schedule-stop-profile');
+  if (stopEnabled) {
+    stopEnabled.checked = Boolean(scheduleDraft.on_mining_stopped.enabled);
+    stopEnabled.disabled = disabled;
+  }
+  if (stopProfile) {
+    stopProfile.replaceChildren();
+    for (const tpl of templates) {
+      stopProfile.append(new Option(tpl.name, tpl.name));
+    }
+    const chosen = scheduleDraft.on_mining_stopped.profile || settings.selected || templates[0]?.name || '';
+    if (chosen && !templates.some(tpl => tpl.name === chosen)) {
+      stopProfile.append(new Option(chosen, chosen));
+    }
+    stopProfile.value = chosen;
+    scheduleDraft.on_mining_stopped.profile = stopProfile.value;
+    stopProfile.disabled = disabled || !scheduleDraft.on_mining_stopped.enabled || templates.length === 0;
+  }
+
+  const saveBtn = $('schedule-save-btn');
+  if (saveBtn) saveBtn.disabled = disabled;
+  const resetBtn = $('schedule-reset-btn');
+  if (resetBtn) resetBtn.disabled = busy || !scheduleDirty;
+}
+
+function addScheduleRule() {
+  if (!operatingSettingsSnapshot) return;
+  if (!scheduleDraft) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+  if (scheduleDraft.rules.length >= SCHEDULE_MAX_RULES) return;
+  const templates = Array.isArray(operatingSettingsSnapshot.settings?.templates)
+    ? operatingSettingsSnapshot.settings.templates : [];
+  scheduleDraft.rules.push({
+    enabled: true,
+    kind: 'weekly',
+    minute: 1380,
+    time: '23:00',
+    days: [true, true, true, true, true, true, true],
+    date: '',
+    action: 'select_profile',
+    profile: operatingSettingsSnapshot.settings?.selected || templates[0]?.name || '',
+    restart_if_mining: false,
+    pool: ''
+  });
+  scheduleDirty = true;
+  if ($('schedule-save-message')) text('schedule-save-message', '');
+  renderScheduleView();
+}
+
+function resetScheduleDraft() {
+  if (!operatingSettingsSnapshot) return;
+  scheduleDirty = false;
+  scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+  if ($('schedule-save-message')) text('schedule-save-message', '');
+  renderScheduleView();
+}
+
+async function saveSchedule() {
+  if (!operatingSettingsSnapshot || operatingSettingsSaving) return;
+  if (!scheduleDraft) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+
+  const msgId = 'schedule-save-message';
+  const offsetMinutes = parseUtcOffset(scheduleDraft.zoneText);
+  if (offsetMinutes === null) {
+    text(msgId, t('scheduleErrInvalidZone'));
+    return;
+  }
+
+  const templates = Array.isArray(operatingSettingsSnapshot.settings?.templates)
+    ? operatingSettingsSnapshot.settings.templates : [];
+  const templateNames = new Set(templates.map(tpl => tpl.name));
+  const serializedRules = [];
+
+  for (let i = 0; i < scheduleDraft.rules.length; i++) {
+    const rule = scheduleDraft.rules[i];
+    const num = String(i + 1);
+    const minute = parseTimeToMinute(rule.time);
+    if (minute === null) {
+      text(msgId, t('scheduleErrInvalidTime', { num }));
+      return;
+    }
+    if (rule.kind === 'weekly') {
+      const days = Array.isArray(rule.days) && rule.days.length === 7
+        ? rule.days.map(Boolean)
+        : [false, false, false, false, false, false, false];
+      if (rule.enabled && !days.some(Boolean)) {
+        text(msgId, t('scheduleErrNoDays', { num }));
+        return;
+      }
+      const entry = {
+        enabled: Boolean(rule.enabled),
+        kind: 'weekly',
+        minute,
+        days,
+        action: rule.action
+      };
+      if (rule.action === 'start') {
+        entry.profile = rule.profile || null;
+      } else if (rule.action === 'select_profile') {
+        if (!rule.profile || !templateNames.has(rule.profile)) {
+          text(msgId, t('scheduleErrMissingProfile', { num }));
+          return;
+        }
+        entry.profile = rule.profile;
+        entry.restart_if_mining = Boolean(rule.restart_if_mining);
+      } else if (rule.action === 'select_pool') {
+        if (!rule.pool) {
+          text(msgId, t('scheduleErrMissingPool', { num }));
+          return;
+        }
+        entry.pool = rule.pool;
+      }
+      serializedRules.push(entry);
+    } else {
+      const dateStr = String(rule.date ?? '').trim();
+      if (!isValidCalendarDate(dateStr)) {
+        text(msgId, t('scheduleErrInvalidDate', { num }));
+        return;
+      }
+      const entry = {
+        enabled: Boolean(rule.enabled),
+        kind: 'calendar',
+        minute,
+        date: dateStr,
+        action: rule.action
+      };
+      if (rule.action === 'start') {
+        entry.profile = rule.profile || null;
+      } else if (rule.action === 'select_profile') {
+        if (!rule.profile || !templateNames.has(rule.profile)) {
+          text(msgId, t('scheduleErrMissingProfile', { num }));
+          return;
+        }
+        entry.profile = rule.profile;
+        entry.restart_if_mining = Boolean(rule.restart_if_mining);
+      } else if (rule.action === 'select_pool') {
+        if (!rule.pool) {
+          text(msgId, t('scheduleErrMissingPool', { num }));
+          return;
+        }
+        entry.pool = rule.pool;
+      }
+      serializedRules.push(entry);
+    }
+  }
+
+  const stopEnabled = Boolean(scheduleDraft.on_mining_stopped.enabled);
+  const stopProfile = scheduleDraft.on_mining_stopped.profile || '';
+  if (stopEnabled && (!stopProfile || !templateNames.has(stopProfile))) {
+    text(msgId, t('scheduleErrStopProfile'));
+    return;
+  }
+
+  const nextSettings = {
+    ...operatingSettingsSnapshot.settings,
+    boot_autostart: Boolean(scheduleDraft.boot_autostart),
+    schedule: {
+      enabled: Boolean(scheduleDraft.enabled),
+      utc_offset_minutes: offsetMinutes,
+      rules: serializedRules
+    },
+    on_mining_stopped: {
+      enabled: stopEnabled,
+      profile: stopProfile || null
+    }
+  };
+
+  scheduleDraft.zoneText = formatUtcOffset(offsetMinutes);
+  const ok = await saveOperatingSettings(nextSettings, msgId, 'scheduleSaved', false);
+  if (ok) {
+    scheduleDirty = false;
+    scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+    renderScheduleView();
+  }
+}
+
+function bindSchedule() {
+  const signInBtn = $('schedule-sign-in-btn');
+  if (signInBtn) {
+    signInBtn.addEventListener('click', () => {
+      if (typeof triggerSignIn === 'function') void triggerSignIn('schedule-auth-message');
+      else void loadOperatingSettings(true);
+    });
+  }
+  const enabledInput = $('schedule-enabled');
+  if (enabledInput) {
+    enabledInput.addEventListener('change', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.enabled = enabledInput.checked;
+      scheduleDirty = true;
+      renderScheduleView();
+    });
+  }
+  const zoneInput = $('schedule-zone');
+  if (zoneInput) {
+    zoneInput.addEventListener('input', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.zoneText = zoneInput.value;
+      scheduleDirty = true;
+      const parsed = parseUtcOffset(zoneInput.value);
+      if (parsed !== null && operatingSettingsSnapshot && $('schedule-device-time')) {
+        text('schedule-device-time', formatDeviceLocalTime(operatingSettingsSnapshot.device_time_unix, parsed));
+      }
+      const resetBtn = $('schedule-reset-btn');
+      if (resetBtn) resetBtn.disabled = operatingSettingsSaving || !scheduleDirty;
+    });
+  }
+  const zoneLocalBtn = $('schedule-zone-local');
+  if (zoneLocalBtn) {
+    zoneLocalBtn.addEventListener('click', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.zoneText = formatUtcOffset(-new Date().getTimezoneOffset());
+      scheduleDirty = true;
+      renderScheduleView();
+    });
+  }
+  const addBtn = $('schedule-add-rule');
+  if (addBtn) addBtn.addEventListener('click', addScheduleRule);
+
+  const bootAuto = $('schedule-boot-autostart');
+  if (bootAuto) {
+    bootAuto.addEventListener('change', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.boot_autostart = bootAuto.checked;
+      scheduleDirty = true;
+      renderScheduleView();
+    });
+  }
+  const stopEnabled = $('schedule-stop-enabled');
+  if (stopEnabled) {
+    stopEnabled.addEventListener('change', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.on_mining_stopped.enabled = stopEnabled.checked;
+      scheduleDirty = true;
+      renderScheduleView();
+    });
+  }
+  const stopProfile = $('schedule-stop-profile');
+  if (stopProfile) {
+    stopProfile.addEventListener('change', () => {
+      if (!scheduleDraft && operatingSettingsSnapshot) scheduleDraft = buildScheduleDraft(operatingSettingsSnapshot.settings);
+      if (!scheduleDraft) return;
+      scheduleDraft.on_mining_stopped.profile = stopProfile.value;
+      scheduleDirty = true;
+      const resetBtn = $('schedule-reset-btn');
+      if (resetBtn) resetBtn.disabled = operatingSettingsSaving || !scheduleDirty;
+    });
+  }
+  const saveBtn = $('schedule-save-btn');
+  if (saveBtn) saveBtn.addEventListener('click', () => void saveSchedule());
+  const resetBtn = $('schedule-reset-btn');
+  if (resetBtn) resetBtn.addEventListener('click', resetScheduleDraft);
 }
 
 function readPoolRoute(readings, prefix, used) {
@@ -1495,6 +2188,7 @@ function renderPoolConfig() {
   if (presetBtn) presetBtn.disabled = poolConfigSaving || !poolConfigAvailable;
   renderPoolPresets();
   renderOverviewQuickControls();
+  if (typeof renderScheduleView === 'function') renderScheduleView();
   if (!poolConfigAvailable || !poolConfigSnapshot || poolConfigDirty) return;
   const pools = Array.isArray(poolConfigSnapshot.pools) ? poolConfigSnapshot.pools : [];
   for (let i = 0; i < 3; i++) {

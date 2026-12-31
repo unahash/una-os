@@ -752,3 +752,114 @@ fn una_catalog_localization_and_ota_nand_channel_reapply_ui() {
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn profile_scheduler_ui_loads_validates_and_saves_rules_while_mining() {
+    let ru_checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      async function contract() {
+        harnessMain.dataset.view = 'schedule';
+        let posted = null;
+        const initialSettings = {
+          revision: 7,
+          state: 'mining',
+          voltage_available: false,
+          can_edit: true,
+          scheduler_available: true,
+          clock_synced: false,
+          device_time_unix: 1798725600,
+          last_trigger: {
+            unix: 1798722000,
+            kind: 'weekly',
+            action: 'select_profile',
+            target: 'Eco',
+            outcome: 'ok'
+          },
+          profile_ids: { Eco: '0'.repeat(32), Boost: '1'.repeat(32) },
+          settings: {
+            templates: [
+              { name: 'Eco', frequency_mhz: 550, board_mhz: [null, null, null], chip_mhz: [[null, null, null], [null, null, null], [null, null, null]] },
+              { name: 'Boost', frequency_mhz: 800, board_mhz: [null, null, null], chip_mhz: [[null, null, null], [null, null, null], [null, null, null]] }
+            ],
+            selected: 'Eco',
+            boot_autostart: true,
+            schedule: { enabled: false, utc_offset_minutes: 180, rules: [] },
+            on_mining_stopped: { enabled: false, profile: 'Eco' }
+          }
+        };
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href.startsWith('/api/v1/operating/settings') && opts?.method === 'POST') {
+            posted = JSON.parse(opts.body);
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ ...initialSettings, revision: posted.expected_revision + 1, settings: posted.settings })
+            };
+          }
+          if (href.startsWith('/api/v1/operating/settings')) {
+            return { ok: true, status: 200, json: async () => initialSettings };
+          }
+          if (href.startsWith('/api/v1/pools')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                revision: 2,
+                pools: [],
+                presets: [{ id: 'preset-eu', name: 'EU Pool', pools: [] }]
+              })
+            };
+          }
+          return { ok: true, status: 200, json: async () => ({ revision: 8, profiles: [], state: 'mining' }) };
+        };
+
+        await loadPoolConfig(false);
+        await loadOperatingSettings(false);
+        eq(get('schedule-ntp-warning').hidden, false, 'ntp warning shown when unsynced');
+        eq(get('schedule-zone').value, '+03:00', 'utc offset formatted');
+        eq(get('schedule-selected-profile').textContent, 'Eco', 'selected profile shown');
+        eq(get('schedule-last-trigger').textContent.includes('Переключить профиль (Eco)'), true, 'last trigger localized');
+        eq(get('schedule-rules-count').textContent, '0 / 16', 'empty rules count');
+
+        // Reject invalid UTC offset
+        scheduleDraft.zoneText = '+25:00';
+        await saveSchedule();
+        eq(posted, null, 'invalid utc offset blocked save');
+        eq(get('schedule-save-message').textContent, t('scheduleErrInvalidZone'), 'invalid zone message');
+
+        // Add weekly + calendar rules, enable schedule & on_mining_stopped, and save while mining
+        scheduleDraft.enabled = true;
+        scheduleDraft.zoneText = '+03:00';
+        addScheduleRule();
+        scheduleDraft.rules[0].action = 'select_profile';
+        scheduleDraft.rules[0].profile = 'Boost';
+        scheduleDraft.rules[0].restart_if_mining = true;
+        addScheduleRule();
+        scheduleDraft.rules[1].kind = 'calendar';
+        scheduleDraft.rules[1].date = '12-31';
+        scheduleDraft.rules[1].time = '07:00';
+        scheduleDraft.rules[1].action = 'select_pool';
+        scheduleDraft.rules[1].pool = 'preset-eu';
+        scheduleDraft.on_mining_stopped.enabled = true;
+        scheduleDraft.on_mining_stopped.profile = 'Eco';
+        renderScheduleView();
+        eq(get('schedule-priority-hint').hidden, false, 'priority hint visible with 2 rules');
+
+        await saveSchedule();
+        eq(posted.expected_revision, 7, 'expected_revision sent');
+        eq(posted.settings.schedule.enabled, true, 'schedule enabled saved');
+        eq(posted.settings.schedule.utc_offset_minutes, 180, 'utc offset saved');
+        eq(posted.settings.schedule.rules.length, 2, '2 rules saved');
+        eq(posted.settings.schedule.rules[0].restart_if_mining, true, 'restart_if_mining saved');
+        eq(posted.settings.schedule.rules[1].date, '12-31', 'calendar date saved');
+        eq(posted.settings.schedule.rules[1].pool, 'preset-eu', 'pool preset saved');
+        eq(posted.settings.on_mining_stopped.enabled, true, 'on_mining_stopped enabled saved');
+        eq(get('schedule-save-message').textContent, t('scheduleSaved'), 'saved confirmation shown');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}

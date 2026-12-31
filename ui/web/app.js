@@ -8,7 +8,7 @@ const mobileMenu = $('una-menu');
 const mobileNavigation = matchMedia('(max-width: 760px)');
 const scenario = new URLSearchParams(location.search).get('scenario');
 const viewNames = { overview: 'summary', boards: 'hashboards', profiles: 'profiles', pools: 'pools',
-  hardware: 'hardware', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
+  schedule: 'schedule', hardware: 'hardware', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
 const overviewMetrics = new Map([
   ['hashrate', 'rate'],
   ['max-chip-temperature', 'temperature'],
@@ -49,7 +49,7 @@ const statusLabels = {
 };
 let restoredView;
 let deviceReadings = new Map();
-const installedViews = { profiles: false, pools: false, hardware: false, scanner: false, debug: false, system: false, users: false, components: false };
+const installedViews = { profiles: false, pools: false, schedule: false, hardware: false, scanner: false, debug: false, system: false, users: false, components: false };
 const views = {
   summary: {
     section: $('view-overview'),
@@ -76,6 +76,11 @@ const views = {
     section: $('view-pools'),
     title: t('pools'),
     description: t('poolsDescription')
+  },
+  schedule: {
+    section: $('view-schedule'),
+    title: t('scheduleTitle'),
+    description: t('scheduleDescription')
   },
   hardware: {
     section: $('view-hardware'),
@@ -1091,14 +1096,14 @@ function refresh() {
   if (main.dataset.view === 'summary') {
     void loadTelemetryHistory();
   }
-  if (main.dataset.view === 'profiles' || main.dataset.view === 'summary' || main.dataset.demoOperating
+  if (main.dataset.view === 'profiles' || main.dataset.view === 'schedule' || main.dataset.view === 'summary' || main.dataset.demoOperating
       || (!operatingAvailable && !operatingAuthRequired)) {
     void loadOperating();
   }
-  if (main.dataset.view === 'profiles' && !main.dataset.demoOperating && typeof loadOperatingSettings === 'function') {
+  if ((main.dataset.view === 'profiles' || main.dataset.view === 'schedule') && !main.dataset.demoOperating && typeof loadOperatingSettings === 'function') {
     void loadOperatingSettings();
   }
-  if (main.dataset.view === 'pools' || main.dataset.view === 'summary'
+  if (main.dataset.view === 'pools' || main.dataset.view === 'schedule' || main.dataset.view === 'summary'
       || (!poolConfigAvailable && !poolConfigAuthRequired)) {
     void loadPoolConfig();
   }
@@ -1130,7 +1135,7 @@ function refresh() {
   }
   if (main.dataset.view === 'components' || main.dataset.view === 'system' || main.dataset.view === 'users'
       || main.dataset.view === 'hardware' || main.dataset.view === 'hashboards' || main.dataset.view === 'debug'
-      || main.dataset.view === 'summary' || authState === 'unknown') {
+      || main.dataset.view === 'schedule' || main.dataset.view === 'summary' || authState === 'unknown') {
     void loadAuthStatus();
   }
   if (main.dataset.view === 'components') void loadBoardSupport();
@@ -1173,7 +1178,7 @@ function restoreView() {
       link.removeAttribute('aria-current');
     }
   }
-  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
+  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', schedule: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
   if ($('profiles-tabs')) $('profiles-tabs').hidden = group !== 'profiles';
   if ($('hardware-tabs')) $('hardware-tabs').hidden = group !== 'hardware';
@@ -1197,7 +1202,7 @@ function restoreView() {
 }
 
 function renderOperatingNavigation() {
-  const profiles = Boolean(main.dataset.demoOperating) || operatingAvailable || operatingAuthRequired || installedViews.profiles || main.dataset.view === 'profiles';
+  const profiles = Boolean(main.dataset.demoOperating) || operatingAvailable || operatingAuthRequired || installedViews.profiles || main.dataset.view === 'profiles' || main.dataset.view === 'schedule';
   const pools = poolConfigAvailable || poolConfigAuthRequired || installedViews.pools || main.dataset.view === 'pools';
   $('operating-navigation').hidden = !profiles && !pools;
   $('profiles-nav-link').hidden = !profiles;
@@ -1205,8 +1210,11 @@ function renderOperatingNavigation() {
   if ($('profiles-mobile-link')) $('profiles-mobile-link').hidden = !profiles;
   $('pools-nav-link').hidden = !pools;
   $('pools-shortcut').hidden = !pools;
+  if ($('schedule-nav-link')) $('schedule-nav-link').hidden = !profiles;
+  if ($('schedule-shortcut')) $('schedule-shortcut').hidden = !profiles;
   if ($('tab-profiles')) $('tab-profiles').hidden = !profiles;
   if ($('tab-pools')) $('tab-pools').hidden = !pools;
+  if ($('tab-schedule')) $('tab-schedule').hidden = !profiles;
 }
 
 function showNavigation({ toggle, links }, open) {

@@ -464,6 +464,7 @@ mod tests {
     async fn users_debug_views_metrics_and_new_scripts_are_served_with_strict_csp() {
         assert!(assets::is_view(assets::USERS));
         assert!(assets::is_view(assets::DEBUG));
+        assert!(assets::is_view(assets::SCHEDULE));
         assert!(is_allowed_api_path("/metrics", false));
         assert!(is_allowed_api_path("/api/v1/users", false));
         assert!(is_allowed_api_path("/api/v1/cooling", false));
@@ -496,7 +497,7 @@ mod tests {
         let app_srv = Arc::clone(&app);
 
         let ui_task = tokio::spawn(async move {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let (socket, _) = ui_listener.accept().await.unwrap();
                 let app = Arc::clone(&app_srv);
                 let service = service_fn(move |req: Request<Incoming>| {
@@ -544,6 +545,14 @@ mod tests {
         assert!(dbg_js.starts_with("HTTP/1.1 200"));
         assert!(dbg_js.contains("text/javascript; charset=utf-8"));
         assert!(dbg_js.contains("/api/v1/debug/snapshot"));
+
+        let sched_resp =
+            send("GET /overview/schedule HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(sched_resp.starts_with("HTTP/1.1 200"));
+        assert!(sched_resp.contains("data-view=\"schedule\""));
+        assert!(sched_resp.contains("id=\"view-schedule\""));
+        assert!(sched_resp.contains("script-src 'self'"));
 
         let _ = ui_task.await;
     }

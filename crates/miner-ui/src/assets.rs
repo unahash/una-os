@@ -14,6 +14,7 @@ pub const SUMMARY: &str = "/overview/summary";
 pub const HASHBOARDS: &str = "/overview/hashboards";
 pub const PROFILES: &str = "/overview/profiles";
 pub const POOLS: &str = "/overview/pools";
+pub const SCHEDULE: &str = "/overview/schedule";
 pub const HARDWARE: &str = "/overview/hardware";
 pub const SCANNER: &str = "/overview/scanner";
 pub const DEBUG: &str = "/overview/debug";
@@ -28,6 +29,7 @@ pub fn is_view(path: &str) -> bool {
             | HASHBOARDS
             | PROFILES
             | POOLS
+            | SCHEDULE
             | HARDWARE
             | SCANNER
             | DEBUG
@@ -139,6 +141,7 @@ struct Overview {
     hashboards: bool,
     profiles: bool,
     pools: bool,
+    schedule: bool,
     hardware: bool,
     scanner: bool,
     debug: bool,
@@ -161,6 +164,7 @@ struct Overview {
     hashboards_link: String,
     profiles_link: String,
     pools_link: String,
+    schedule_link: String,
     hardware_link: String,
     scanner_link: String,
     debug_link: String,
@@ -177,6 +181,7 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         HASHBOARDS => ("hashboards", "hashboards", "hashboardsDescription"),
         PROFILES => ("profiles", "profiles", "profilesDescription"),
         POOLS => ("pools", "pools", "poolsDescription"),
+        SCHEDULE => ("schedule", "scheduleTitle", "scheduleDescription"),
         HARDWARE => ("hardware", "hardware", "hardwareDescription"),
         SCANNER => ("scanner", "scannerTitle", "scannerDescription"),
         DEBUG => ("debug", "debugTitle", "debugDescription"),
@@ -197,6 +202,7 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         hashboards: path == HASHBOARDS,
         profiles: path == PROFILES,
         pools: path == POOLS,
+        schedule: path == SCHEDULE,
         hardware: path == HARDWARE,
         scanner: path == SCANNER,
         debug: path == DEBUG,
@@ -206,7 +212,7 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         system_group: matches!(path, SYSTEM | USERS),
         components: path == COMPONENTS,
         overview: matches!(path, SUMMARY | HASHBOARDS),
-        operating: matches!(path, PROFILES | POOLS),
+        operating: matches!(path, PROFILES | POOLS | SCHEDULE),
         demo_operating,
         title: catalog.get(title_key),
         description: catalog.get(description_key),
@@ -219,6 +225,7 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         hashboards_link: format!("{HASHBOARDS}{query}"),
         profiles_link: format!("{PROFILES}{query}"),
         pools_link: format!("{POOLS}{query}"),
+        schedule_link: format!("{SCHEDULE}{query}"),
         hardware_link: format!("{HARDWARE}{query}"),
         scanner_link: format!("{SCANNER}{query}"),
         debug_link: format!("{DEBUG}{query}"),

@@ -62,6 +62,7 @@
       <div class="una-nav-links" id="una-nav-profiles"{% if !operating %} hidden{% endif %}>
         <a href="{{ profiles_link }}" id="profiles-nav-link" data-goto="profiles" data-nav-route="profiles"{% if profiles %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("profileList") }}</a>
         <a href="{{ pools_link }}" id="pools-nav-link" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
+        <a href="{{ schedule_link }}" id="schedule-nav-link" data-goto="schedule" data-nav-route="schedule"{% if schedule %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("scheduleNav") }}</a>
       </div>
     </div>
     <div class="una-nav-group" data-nav-group="components">
@@ -130,6 +131,7 @@
         <div class="una-nav-links" id="mobile-menu-profiles" data-mobile-menu-group="profiles" hidden>
           <a href="{{ profiles_link }}" id="profiles-mobile-link" data-goto="profiles" data-nav-route="profiles"{% if profiles %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("profileList") }}</a>
           <a href="{{ pools_link }}" id="pools-shortcut" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
+          <a href="{{ schedule_link }}" id="schedule-shortcut" data-goto="schedule" data-nav-route="schedule"{% if schedule %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("scheduleNav") }}</a>
         </div>
         <div class="una-nav-links" id="mobile-menu-components" data-mobile-menu-group="components" hidden>
           <a href="{{ components_link }}" data-goto="components" data-nav-route="components" data-una-tab="overview">{{ catalog.get("unaNavOverview") }}</a>
@@ -221,8 +223,9 @@
       <a href="{{ hashboards_link }}" id="tab-boards" role="tab" data-view="boards" aria-controls="view-boards" aria-selected="{{ hashboards }}" tabindex="{% if hashboards %}0{% else %}-1{% endif %}">{{ catalog.get("hashboards") }}</a>
     </div>
     <nav class="settings-tabs" id="profiles-tabs" data-settings-group="profiles" aria-label="{{ catalog.get("profiles") }}"{% if !operating %} hidden{% endif %}>
-      <a href="{{ profiles_link }}" id="tab-profiles" data-goto="profiles" data-subtab="profiles"{% if profiles %} aria-current="page"{% endif %}>{{ catalog.get("profiles") }}</a>
+      <a href="{{ profiles_link }}" id="tab-profiles" data-goto="profiles" data-subtab="profiles"{% if profiles %} aria-current="page"{% endif %}>{{ catalog.get("profileList") }}</a>
       <a href="{{ pools_link }}" id="tab-pools" data-goto="pools" data-subtab="pools"{% if pools %} aria-current="page"{% endif %}>{{ catalog.get("pools") }}</a>
+      <a href="{{ schedule_link }}" id="tab-schedule" data-goto="schedule" data-subtab="schedule"{% if schedule %} aria-current="page"{% endif %}>{{ catalog.get("scheduleNav") }}</a>
     </nav>
     <nav class="settings-tabs" id="hardware-tabs" data-settings-group="hardware" aria-label="{{ catalog.get("hardware") }}"{% if !hardware_group %} hidden{% endif %}>
       <a href="{{ hardware_link }}" id="tab-hardware" data-goto="hardware" data-subtab="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
@@ -775,6 +778,106 @@
           </form>
         </div>
       </article>
+    </section>
+    <section class="view settings-panel{% if schedule %} active{% endif %}" id="view-schedule" aria-labelledby="page-title" aria-busy="true">
+      <div class="schedule-sections">
+        <article class="panel settings-card" id="schedule-auth-card" hidden>
+          <div class="settings-body workspace-actions">
+            <p class="muted">{{ catalog.get("scheduleSignInHint") }}</p>
+            <button type="button" class="secondary-button" id="schedule-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
+            <p id="schedule-auth-message" role="status" aria-live="polite"></p>
+          </div>
+        </article>
+        <div id="schedule-workspace" class="schedule-sections">
+          <article class="panel settings-card" id="schedule-config-card">
+            <div class="panel-heading">
+              <div>
+                <h2>{{ catalog.get("scheduleSettingsTitle") }}</h2>
+                <p class="muted">{{ catalog.get("scheduleSettingsDesc") }}</p>
+              </div>
+              <span class="tag tag-warning" id="schedule-ntp-warning" hidden>{{ catalog.get("scheduleNtpWarning") }}</span>
+            </div>
+            <div class="settings-body schedule-config-body">
+              <div class="schedule-top-controls">
+                <label class="checkbox-inline schedule-enable-toggle">
+                  <input type="checkbox" id="schedule-enabled">
+                  <span>{{ catalog.get("scheduleEnabledLabel") }}</span>
+                </label>
+                <div class="schedule-zone-group">
+                  <label class="schedule-zone-label" for="schedule-zone">{{ catalog.get("scheduleZoneLabel") }}</label>
+                  <div class="schedule-zone-controls">
+                    <input type="text" id="schedule-zone" class="tabular-nums" maxlength="6" placeholder="+03:00" value="+00:00" spellcheck="false" autocomplete="off">
+                    <button type="button" class="secondary-button btn-sm" id="schedule-zone-local">{{ catalog.get("scheduleZoneLocalBtn") }}</button>
+                  </div>
+                </div>
+              </div>
+              <dl class="schedule-status-strip">
+                <div class="schedule-status-item">
+                  <dt>{{ catalog.get("scheduleDeviceTimeLabel") }}</dt>
+                  <dd class="tabular-nums" id="schedule-device-time">—</dd>
+                </div>
+                <div class="schedule-status-item">
+                  <dt>{{ catalog.get("scheduleSelectedProfileLabel") }}</dt>
+                  <dd id="schedule-selected-profile">—</dd>
+                </div>
+                <div class="schedule-status-item schedule-status-trigger">
+                  <dt>{{ catalog.get("scheduleLastTriggerLabel") }}</dt>
+                  <dd id="schedule-last-trigger">{{ catalog.get("scheduleLastTriggerNone") }}</dd>
+                </div>
+              </dl>
+            </div>
+          </article>
+
+          <article class="panel settings-card" id="schedule-rules-card">
+            <div class="panel-heading schedule-rules-heading">
+              <div>
+                <div class="schedule-rules-title-row">
+                  <h2>{{ catalog.get("scheduleRulesTitle") }}</h2>
+                  <span class="una-ver-pill tabular-nums" id="schedule-rules-count">0 / 16</span>
+                </div>
+                <p class="muted">{{ catalog.get("scheduleRulesDesc") }}</p>
+              </div>
+              <button type="button" class="secondary-button" id="schedule-add-rule">{{ catalog.get("scheduleAddRuleBtn") }}</button>
+            </div>
+            <div class="settings-body schedule-rules-body">
+              <p class="market-empty" id="schedule-rules-empty">{{ catalog.get("scheduleRulesEmpty") }}</p>
+              <div class="schedule-rules-list" id="schedule-rules-list"></div>
+              <p class="field-hint schedule-priority-hint" id="schedule-priority-hint" hidden>{{ catalog.get("schedulePriorityHint") }}</p>
+            </div>
+          </article>
+
+          <article class="panel settings-card" id="schedule-events-card">
+            <div class="panel-heading">
+              <div>
+                <h2>{{ catalog.get("scheduleEventsTitle") }}</h2>
+                <p class="muted">{{ catalog.get("scheduleEventsDesc") }}</p>
+              </div>
+            </div>
+            <div class="settings-body schedule-events-body">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="schedule-boot-autostart">
+                <span>{{ catalog.get("scheduleBootAutostartLabel") }}</span>
+              </label>
+              <div class="schedule-stop-event-row">
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="schedule-stop-enabled">
+                  <span>{{ catalog.get("scheduleStopEnabledLabel") }}</span>
+                </label>
+                <select id="schedule-stop-profile" aria-label="{{ catalog.get("scheduleProfileLabel") }}"></select>
+              </div>
+              <p class="field-hint">{{ catalog.get("scheduleStopProfileHint") }}</p>
+            </div>
+          </article>
+
+          <div class="panel schedule-save-bar">
+            <div class="schedule-save-actions">
+              <button type="button" class="primary-button" id="schedule-save-btn">{{ catalog.get("scheduleSaveBtn") }}</button>
+              <button type="button" class="secondary-button" id="schedule-reset-btn">{{ catalog.get("scheduleResetBtn") }}</button>
+            </div>
+            <p id="schedule-save-message" class="schedule-save-message" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
     </section>
     <section class="view settings-panel{% if hardware %} active{% endif %}" id="view-hardware" aria-labelledby="page-title" aria-busy="true">
       <div class="settings-columns hardware-grid">

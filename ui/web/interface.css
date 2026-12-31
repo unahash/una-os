@@ -2770,3 +2770,296 @@ main,
     justify-content: flex-end;
   }
 }
+
+/* ==========================================================================
+   Profile Scheduler View (/overview/schedule)
+   ========================================================================== */
+.schedule-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+}
+.schedule-config-body,
+.schedule-rules-body,
+.schedule-events-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.schedule-top-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+.schedule-enable-toggle {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.schedule-zone-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.schedule-zone-label {
+  font-size: 12px;
+  color: var(--subtle);
+}
+.schedule-zone-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#schedule-zone {
+  width: 92px;
+  height: 36px;
+  padding: 0 10px;
+  text-align: center;
+  border-radius: 7px;
+  border: 1px solid var(--line-input);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 13px;
+}
+.schedule-status-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 12px;
+  margin: 0;
+}
+.schedule-status-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  min-width: 0;
+}
+.schedule-status-item dt {
+  font-size: 11px;
+  color: var(--subtle);
+}
+.schedule-status-item dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.schedule-rules-heading {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.schedule-rules-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.schedule-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.schedule-rule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  min-width: 0;
+}
+.schedule-rule-card.is-disabled {
+  opacity: 0.72;
+}
+.schedule-rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.schedule-rule-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+.schedule-rule-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.schedule-rule-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.schedule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--subtle);
+}
+.schedule-field input,
+.schedule-field select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-input);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.schedule-rule-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+.schedule-days-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.schedule-field-caption {
+  font-size: 12px;
+  color: var(--subtle);
+}
+.schedule-day-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.schedule-day-pill {
+  min-width: 38px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-input);
+  background: var(--surface);
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.schedule-day-pill:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--accent-ink);
+}
+.schedule-day-pill.is-selected {
+  background: var(--accent-surface);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.schedule-date-field {
+  flex: 0 1 260px;
+  max-width: 100%;
+}
+.schedule-restart-check {
+  font-size: 13px;
+  color: var(--ink);
+  padding-bottom: 4px;
+}
+.schedule-stop-event-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+#schedule-stop-profile {
+  min-width: 180px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-input);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 13px;
+}
+.schedule-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 16px 20px;
+}
+.schedule-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.schedule-save-message {
+  font-size: 13px;
+  color: var(--subtle);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .schedule-status-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .schedule-status-trigger {
+    grid-column: 1 / -1;
+  }
+  .schedule-rule-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .schedule-status-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .schedule-rule-card {
+    padding: 13px;
+  }
+  .schedule-rule-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .schedule-day-pill {
+    min-width: 34px;
+    padding: 0 6px;
+  }
+  .schedule-stop-event-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #schedule-stop-profile {
+    width: 100%;
+  }
+  .schedule-save-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px 16px;
+  }
+  .schedule-save-actions > button {
+    flex: 1 1 140px;
+  }
+}
