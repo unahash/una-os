@@ -1240,7 +1240,7 @@
       text('mcp-config-message', '');
       mcpRevealedToken = '';
       showDialogById('mcp-config-dialog');
-      void loadMcpService(true);
+      void loadMcpService(true, true);
     }
   }
 
@@ -1293,6 +1293,11 @@
       if ($('energy-poll-interval')) $('energy-poll-interval').value = String(cfg.poll_interval_secs ?? 15);
       if ($('energy-price-kwh')) {
         $('energy-price-kwh').value = cfg.electricity_price != null ? String(cfg.electricity_price) : '';
+      }
+      const guide = $('energy-setup-guide');
+      if (guide) {
+        const configured = Boolean(String(cfg.host || '').trim() || connected);
+        guide.open = !configured;
       }
     }
 
@@ -1488,6 +1493,14 @@
       }
       if ($('smartlife-device-id')) $('smartlife-device-id').value = cfg.device_id || '';
       if ($('smartlife-poll-interval')) $('smartlife-poll-interval').value = String(cfg.poll_interval_secs ?? 30);
+      const guide = $('smartlife-setup-guide');
+      if (guide) {
+        const configured = Boolean(
+          (String(cfg.client_id || '').trim() && String(cfg.device_id || '').trim() && cfg.client_secret_set)
+          || connected
+        );
+        guide.open = !configured;
+      }
     }
 
     const solEntry = normalizeSolutions(solutionsSnapshot).find(e => isSmartlifeId(String(e.id ?? '')));
@@ -1637,7 +1650,7 @@
     return `${origin}/mcp`;
   }
 
-  function renderMcpDialog() {
+  function renderMcpDialog(syncGuide = false) {
     const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
     const data = mcpSnapshot || {};
     const enabled = Boolean(data.enabled);
@@ -1645,6 +1658,10 @@
     const readOnly = data.read_only !== false;
     const toolsCount = Number(data.tools_count ?? (readOnly ? 9 : 16));
     const endpoint = currentMcpEndpointUrl();
+    if (syncGuide) {
+      const guide = $('mcp-setup-guide');
+      if (guide) guide.open = !enabled;
+    }
 
     const pill = $('mcp-status-pill');
     if (pill) {
@@ -1693,14 +1710,14 @@
     if ($('mcp-client-snippet')) text('mcp-client-snippet', snippet);
   }
 
-  async function loadMcpService(silent = false) {
+  async function loadMcpService(silent = false, syncGuide = false) {
     try {
       const data = await apiJson(mcpApiPath);
       mcpSnapshot = data;
     } catch {
       if (!silent) mcpSnapshot = null;
     } finally {
-      renderMcpDialog();
+      renderMcpDialog(syncGuide);
       renderCatalogSolutions();
     }
   }
@@ -1795,6 +1812,11 @@
       badge.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
     }
     text('ssh-port-value', String(port));
+    const sshGuideCmd = $('ssh-guide-command');
+    if (sshGuideCmd) {
+      const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '<device-ip>';
+      sshGuideCmd.textContent = Number(port) === 22 ? `ssh root@${host}` : `ssh -p ${port} root@${host}`;
+    }
 
     const toggleBtn = $('ssh-toggle-btn');
     if (toggleBtn) {

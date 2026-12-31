@@ -4101,3 +4101,123 @@ main,
     margin-inline-start: 0;
   }
 }
+
+.setup-guide {
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+.module-config-form + .setup-guide,
+.ssh-service-card .setup-guide {
+  margin: 16px 0 0;
+}
+.pool-mode-panel .setup-guide {
+  margin: 4px 0 0;
+  background: var(--surface);
+}
+.setup-guide-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color 140ms ease;
+}
+.setup-guide-summary::-webkit-details-marker {
+  display: none;
+}
+.setup-guide-summary::after {
+  content: '';
+  margin-inline-start: auto;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-inline-end: 1.75px solid var(--subtle);
+  border-bottom: 1.75px solid var(--subtle);
+  transform: rotate(45deg);
+  transition: transform 160ms ease, border-color 140ms ease;
+}
+.setup-guide[open] > .setup-guide-summary {
+  border-bottom: 1px solid var(--line);
+}
+.setup-guide[open] > .setup-guide-summary::after {
+  transform: rotate(225deg);
+  border-color: var(--accent-ink);
+}
+.setup-guide-summary:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.setup-guide-summary:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+}
+.setup-guide-body {
+  padding: 12px 14px 13px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--subtle);
+}
+.setup-guide-steps {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.setup-guide-steps li {
+  padding-inline-start: 2px;
+}
+.setup-guide-steps strong {
+  color: var(--ink);
+  font-weight: 560;
+}
+.setup-guide-note {
+  margin: 0;
+}
+.setup-guide-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.setup-guide code {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.pool-mode-panel .setup-guide code {
+  background: var(--surface-inset);
+}
+.setup-guide code.setup-guide-cmd {
+  color: var(--accent-ink);
+}
+@media (max-width: 640px) {
+  .setup-guide-summary {
+    padding: 9px 12px;
+    font-size: 12px;
+  }
+  .setup-guide-body {
+    padding: 10px 12px 12px;
+    font-size: 12px;
+  }
+  .setup-guide-steps {
+    padding-inline-start: 18px;
+    gap: 6px;
+  }
+}

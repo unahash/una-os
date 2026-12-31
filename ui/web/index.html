@@ -750,6 +750,15 @@
                 <button type="button" class="secondary-button" id="una-proxy-apply">{{ catalog.get("poolBuilderFillSlots") }}</button>
                 <p class="muted" id="una-proxy-message" role="status" aria-live="polite"></p>
               </div>
+              <details class="setup-guide" id="una-proxy-setup-guide">
+                <summary class="setup-guide-summary">{{ catalog.get("proxyGuideTitle") }}</summary>
+                <div class="setup-guide-body">
+                  <p class="setup-guide-note">{{ catalog.get("proxyGuideBody") }}</p>
+                  <div class="setup-guide-chips">
+                    <code>wss://.../zec/proxy/&lt;alias&gt;</code>
+                  </div>
+                </div>
+              </details>
             </div>
             <div class="pool-mode-panel" id="pool-mode-custom-proxy" hidden>
               <p class="field-hint">{{ catalog.get("poolCustomProxyDesc") }}</p>
@@ -786,6 +795,16 @@
                 <button type="button" class="secondary-button" id="custom-proxy-apply">{{ catalog.get("poolBuilderFillSlots") }}</button>
                 <p class="muted" id="custom-proxy-message" role="status" aria-live="polite"></p>
               </div>
+              <details class="setup-guide" id="custom-proxy-setup-guide">
+                <summary class="setup-guide-summary">{{ catalog.get("customProxyGuideTitle") }}</summary>
+                <div class="setup-guide-body">
+                  <p class="setup-guide-note">{{ catalog.get("customProxyGuideBody") }}</p>
+                  <div class="setup-guide-chips">
+                    <code>wss://&lt;domain&gt;:443/zec/proxy/&lt;alias&gt;</code>
+                    <code>ws://&lt;ip&gt;:&lt;port&gt;/...</code>
+                  </div>
+                </div>
+              </details>
             </div>
           </div>
           <form id="pools-config-form" novalidate>
@@ -2022,6 +2041,27 @@
                   <p id="ssh-message" role="status" aria-live="polite"></p>
                 </div>
               </form>
+              <details class="setup-guide" id="ssh-setup-guide">
+                <summary class="setup-guide-summary">{{ catalog.get("sshGuideTitle") }}</summary>
+                <div class="setup-guide-body">
+                  <ol class="setup-guide-steps">
+                    <li>
+                      <span>{{ catalog.get("sshGuideStep1") }}</span>
+                      <div class="setup-guide-chips">
+                        <code id="ssh-guide-command" class="setup-guide-cmd">ssh root@&lt;device-ip&gt;</code>
+                      </div>
+                    </li>
+                    <li>
+                      <span>{{ catalog.get("sshGuideStep2") }}</span>
+                      <div class="setup-guide-chips">
+                        <code>ssh-keygen -t ed25519</code>
+                        <code>~/.ssh/id_ed25519.pub</code>
+                      </div>
+                    </li>
+                    <li>{{ catalog.get("sshGuideStep3") }}</li>
+                  </ol>
+                </div>
+              </details>
             </div>
           </article>
         </div>
@@ -2075,6 +2115,28 @@
             </div>
             <div class="energy-discovered-list" id="energy-discovered-list" hidden></div>
           </div>
+          <details class="setup-guide" id="energy-setup-guide">
+            <summary class="setup-guide-summary">{{ catalog.get("energyGuideTitle") }}</summary>
+            <div class="setup-guide-body">
+              <ol class="setup-guide-steps">
+                <li>
+                  <strong>{{ catalog.get("energyGuideStep1Title") }}:</strong>
+                  {{ catalog.get("energyGuideStep1Body") }}
+                  <div class="setup-guide-chips">
+                    <code>P110</code><code>P115</code><code>P110M</code><code>Tapo KLAP v2</code>
+                    <code>HS110</code><code>KP115</code><code>KP125</code><code>Kasa TCP :9999</code>
+                  </div>
+                </li>
+                <li>
+                  <strong>{{ catalog.get("energyGuideStep2Title") }}:</strong>
+                  {{ catalog.get("energyGuideStep2Body") }}
+                </li>
+                <li>{{ catalog.get("energyGuideStep3") }}</li>
+                <li>{{ catalog.get("energyGuideStep4") }}</li>
+                <li>{{ catalog.get("energyGuideStep5") }}</li>
+              </ol>
+            </div>
+          </details>
           <form id="energy-config-form" class="module-config-form" novalidate>
             <div class="settings-fields module-config-fields">
               <label>{{ catalog.get("energyProtocolLabel") }}
@@ -2168,6 +2230,33 @@
               <button type="button" class="text-button btn-sm danger-text-btn" id="smartlife-uninstall-btn">{{ catalog.get("catalogUninstallBtn") }}</button>
             </div>
           </form>
+          <details class="setup-guide" id="smartlife-setup-guide">
+            <summary class="setup-guide-summary">{{ catalog.get("smartlifeGuideTitle") }}</summary>
+            <div class="setup-guide-body">
+              <ol class="setup-guide-steps">
+                <li>
+                  {{ catalog.get("smartlifeGuideStep1") }}
+                  <div class="setup-guide-chips">
+                    <code>iot.tuya.com</code><code>EU</code>
+                  </div>
+                </li>
+                <li>
+                  {{ catalog.get("smartlifeGuideStep2") }}
+                  <div class="setup-guide-chips">
+                    <code>IoT Core</code>
+                  </div>
+                </li>
+                <li>{{ catalog.get("smartlifeGuideStep3") }}</li>
+                <li>
+                  {{ catalog.get("smartlifeGuideStep4") }}
+                  <div class="setup-guide-chips">
+                    <code>Access ID</code><code>Access Secret</code><code>Device ID</code>
+                  </div>
+                </li>
+                <li>{{ catalog.get("smartlifeGuideStep5") }}</li>
+              </ol>
+            </div>
+          </details>
         </dialog>
         <dialog id="mcp-config-dialog" class="market-dialog module-config-dialog" aria-labelledby="mcp-config-title">
           <div class="market-dialog-head">
@@ -2185,6 +2274,23 @@
             <button type="button" class="icon-button catalog-dialog-close" id="mcp-config-close" aria-label="{{ catalog.get("catalogClose") }}">×</button>
           </div>
           <div class="mcp-config-body">
+            <details class="setup-guide" id="mcp-setup-guide">
+              <summary class="setup-guide-summary">{{ catalog.get("mcpGuideTitle") }}</summary>
+              <div class="setup-guide-body">
+                <ol class="setup-guide-steps">
+                  <li>{{ catalog.get("mcpGuideStep1") }}</li>
+                  <li>{{ catalog.get("mcpGuideStep2") }}</li>
+                  <li>
+                    {{ catalog.get("mcpGuideStep3") }}
+                    <div class="setup-guide-chips">
+                      <code>mcpServers</code>
+                      <code>http://&lt;device-ip&gt;/mcp</code>
+                    </div>
+                  </li>
+                  <li>{{ catalog.get("mcpGuideStep4") }}</li>
+                </ol>
+              </div>
+            </details>
             <div class="mcp-field-row">
               <span class="field-label">{{ catalog.get("mcpEndpointLabel") }}</span>
               <div class="mcp-copy-row">
