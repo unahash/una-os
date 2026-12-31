@@ -180,6 +180,16 @@ function renderDemoOperating() {
 }
 
 function renderOverviewQuickControls() {
+  const headerToggle = $('header-mining-toggle');
+  const action = demoAction();
+  if (headerToggle) {
+    headerToggle.hidden = !action;
+    headerToggle.disabled = demoSending || Boolean(demoApply);
+    if (action) {
+      headerToggle.textContent = t(action === 'start' ? 'profileStart' : 'profileStop');
+      headerToggle.className = action === 'start' ? 'primary-button header-mining-btn' : 'secondary-button header-mining-btn';
+    }
+  }
   const strip = $('overview-quick-controls');
   if (!strip) return;
   const snapshot = demoOperatingSnapshot;
@@ -211,10 +221,10 @@ function renderOverviewQuickControls() {
     if (lastError) text('overview-error-text', lastError);
   }
 
+  // Keep Overview clean like v1: Start/Stop lives in .top-actions; only show quick strip if unauthenticated sign-in prompt is needed.
   const hasAuthPrompt = !snapshot && (operatingAuthRequired || (typeof authState !== 'undefined' && authState === 'unauthenticated'));
-  const hasAny = Boolean(snapshot || rawState || activeProfile !== '—' || activePool !== '—' || coolingMode || hasAuthPrompt);
-  strip.hidden = !hasAny;
-  if (!hasAny) return;
+  strip.hidden = !hasAuthPrompt;
+  if (!hasAuthPrompt) return;
 
   text('quick-mining-state', stateKey ? t(stateKey) : rawState || '—');
   text('quick-profile-name', activeProfile);
@@ -233,7 +243,6 @@ function renderOverviewQuickControls() {
 
   const toggleBtn = $('overview-mining-toggle');
   const signInBtn = $('overview-sign-in');
-  const action = demoAction();
   if (toggleBtn) {
     toggleBtn.hidden = !action;
     toggleBtn.disabled = demoSending || Boolean(demoApply);
@@ -367,6 +376,13 @@ function bindOperating() {
       if (action && demoOperatingSnapshot?.selected) void sendOperating(demoOperatingSnapshot.selected, action);
     });
   }
+  const headerToggle = $('header-mining-toggle');
+  if (headerToggle) {
+    headerToggle.addEventListener('click', () => {
+      const action = demoAction();
+      if (action && demoOperatingSnapshot?.selected) void sendOperating(demoOperatingSnapshot.selected, action);
+    });
+  }
   const overviewToggle = $('overview-mining-toggle');
   if (overviewToggle) {
     overviewToggle.addEventListener('click', () => {
@@ -418,24 +434,59 @@ function renderPools(widgets, used, unavailable) {
   $('pools-session').hidden = !liveVisible;
   $('pools-state').hidden = !status;
   $('pools-empty').hidden = available || poolConfigAvailable || poolConfigAuthRequired || unavailable;
-  text('pool-endpoint', current.endpoint || '—');
+  const cleanEndpoint = current.endpoint ? current.endpoint.replace(/^stratum\+(?:tcp|ssl):\/\//i, '') : '—';
+  text('pool-endpoint', cleanEndpoint);
   text('pools-state', status);
+  if ($('pools-state')) {
+    $('pools-state').className = state?.value === 'connected' ? 'tag tag-good' : 'tag tag-warning';
+  }
 
   const tbody = $('pools-table');
   tbody.replaceChildren();
-  for (const [label, route] of [['poolNow', current], ['poolNextStart', next]]) {
-    const fields = Object.values(route);
-    if (!fields.some(Boolean)) continue;
-    const row = element('tr');
-    const title = element('th', '', t(label));
-    title.scope = 'row';
-    row.append(title);
-    for (const field of fields) {
-      const cell = element('td');
-      cell.append(element('bdi', '', field || '—'));
-      row.append(cell);
+  const stats = typeof lastPoolStats !== 'undefined' ? lastPoolStats : {};
+  const configuredPools = Array.isArray(poolConfigSnapshot?.pools) ? poolConfigSnapshot.pools : [];
+  if (liveVisible || nextVisible) {
+    const rows = [
+      { route: current, statusText: status || '—', priority: t('poolPriorityPrimary'), live: true },
+      { route: next, statusText: t('poolNextStart'), priority: t('poolPriorityBackup1'), live: false }
+    ];
+    for (const item of rows) {
+      if (!Object.values(item.route).some(Boolean)) continue;
+      const row = element('tr');
+      const urlCell = element('th');
+      urlCell.scope = 'row';
+      urlCell.append(element('bdi', '', item.route.endpoint || '—'));
+      const workerCell = element('td');
+      workerCell.append(element('bdi', '', item.route.worker || '—'));
+      const statusCell = element('td');
+      statusCell.append(element('span', `tag ${item.live && state?.value === 'connected' ? 'tag-good' : ''}`.trim(), item.statusText));
+      const prioCell = element('td', '', item.priority);
+      const accCell = element('td', 'num-cell', item.live && stats.accepted != null ? displayValue(stats.accepted) : '—');
+      const rejCell = element('td', 'num-cell', item.live && stats.rejected != null ? displayValue(stats.rejected) : '—');
+      const diffCell = element('td', 'num-cell', item.live && stats.difficulty ? stats.difficulty : '—');
+      row.append(urlCell, workerCell, statusCell, prioCell, accCell, rejCell, diffCell);
+      tbody.append(row);
     }
-    tbody.append(row);
+  } else if (configuredPools.length) {
+    const labels = [t('poolPriorityPrimary'), t('poolPriorityBackup1'), t('poolPriorityBackup2')];
+    configuredPools.forEach((p, idx) => {
+      const row = element('tr');
+      const urlCell = element('th');
+      urlCell.scope = 'row';
+      urlCell.append(element('bdi', '', p.url || '—'));
+      const workerCell = element('td');
+      workerCell.append(element('bdi', '', p.worker || '—'));
+      row.append(
+        urlCell,
+        workerCell,
+        element('td', 'muted', t('poolConfigured')),
+        element('td', '', labels[idx] || `#${idx + 1}`),
+        element('td', 'num-cell', '—'),
+        element('td', 'num-cell', '—'),
+        element('td', 'num-cell', '—')
+      );
+      tbody.append(row);
+    });
   }
   $('pools-details').hidden = !tbody.children.length;
   renderOverviewQuickControls();
@@ -512,6 +563,39 @@ function renderPoolPresets() {
 
   const presets = Array.isArray(poolConfigSnapshot.presets) ? poolConfigSnapshot.presets : [];
   const activeId = poolConfigSnapshot.active_preset_id ?? null;
+
+  // Populate active preset selector dropdown & quick 3-slot summary
+  const presetSelect = $('pool-active-preset-select');
+  const presetApplyBtn = $('pool-active-preset-apply');
+  if (presetSelect) {
+    presetSelect.replaceChildren();
+    const emptyOpt = new Option(t('poolSelectPresetPlaceholder'), '');
+    presetSelect.append(emptyOpt);
+    for (const preset of presets) {
+      presetSelect.append(new Option(preset.name || preset.id, preset.id));
+    }
+    presetSelect.value = activeId || '';
+    presetSelect.disabled = poolConfigSaving || presets.length === 0;
+  }
+  if (presetApplyBtn) {
+    presetApplyBtn.disabled = poolConfigSaving || presets.length === 0;
+  }
+  const slotSummary = $('pool-slots-summary');
+  if (slotSummary) {
+    slotSummary.replaceChildren();
+    const curPools = Array.isArray(poolConfigSnapshot.pools) ? poolConfigSnapshot.pools : [];
+    const slotNames = [t('poolPrimary'), t('poolBackup1'), t('poolBackup2')];
+    for (let i = 0; i < 3; i++) {
+      const entry = curPools[i];
+      const item = element('div', 'pool-slot-pill');
+      item.append(
+        element('span', 'muted', slotNames[i]),
+        element('strong', '', entry?.url ? entry.url.replace(/^stratum\+(?:tcp|ssl):\/\//i, '') : '—')
+      );
+      slotSummary.append(item);
+    }
+  }
+
   if (empty) empty.hidden = presets.length > 0;
   list.replaceChildren();
 
@@ -928,6 +1012,17 @@ function bindPoolConfig() {
   if (templateApply) {
     templateApply.addEventListener('click', applyPoolTemplate);
   }
+  const reconnectBtn = $('pools-reconnect-btn');
+  if (reconnectBtn) {
+    reconnectBtn.addEventListener('click', () => void reconnectPool());
+  }
+  const presetApplyBtn = $('pool-active-preset-apply');
+  if (presetApplyBtn) {
+    presetApplyBtn.addEventListener('click', () => {
+      const id = $('pool-active-preset-select')?.value;
+      if (id) void activatePoolPreset(id);
+    });
+  }
   for (let i = 0; i < 3; i++) {
     for (const prefix of ['pool-url', 'pool-worker', 'pool-password']) {
       const input = $(`${prefix}-${i}`);
@@ -937,5 +1032,37 @@ function bindPoolConfig() {
         });
       }
     }
+  }
+}
+
+let poolReconnecting = false;
+
+async function reconnectPool() {
+  if (poolReconnecting) return;
+  poolReconnecting = true;
+  const btn = $('pools-reconnect-btn');
+  if (btn) btn.disabled = true;
+  text('pools-reconnect-message', t('poolReconnectingNow'));
+  try {
+    const response = await fetch(`${poolsApiPath}/reconnect`, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    if (response.status === 401 || response.status === 403) {
+      text('pools-reconnect-message', t('updateSignInFailed'));
+    } else if (!response.ok) {
+      text('pools-reconnect-message', t('errorUnavailable'));
+    } else {
+      text('pools-reconnect-message', t('poolReconnectSent'));
+    }
+  } catch {
+    text('pools-reconnect-message', t('errorUnavailable'));
+  } finally {
+    poolReconnecting = false;
+    if (btn) btn.disabled = false;
   }
 }

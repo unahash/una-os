@@ -21,10 +21,12 @@ type Output = UnsyncBoxBody<Bytes, hyper::Error>;
 
 const MAX_CONCURRENT_CONNECTIONS: usize = 256;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+const BASIC_AUTH_CHALLENGE: &str = "Basic realm=\"UNA OS Control\", charset=\"UTF-8\"";
 
 struct App {
     backend: proxy::Backend,
     demo_operating: bool,
+    require_auth: bool,
 }
 
 #[tokio::main]
@@ -45,6 +47,7 @@ async fn main() -> io::Result<()> {
     let app = Arc::new(App {
         backend: proxy::Backend::new(&backend)?,
         demo_operating: matches!(env::var("UNA_DEMO_OPERATING").as_deref(), Ok("1")),
+        require_auth: matches!(env::var("UNA_REQUIRE_AUTH").as_deref(), Ok("1")),
     });
     let listener = TcpListener::bind(&address).await?;
     let connections = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
@@ -85,9 +88,39 @@ fn is_allowed_api_path(path: &str, demo_operating: bool) -> bool {
         || (demo_operating && path.starts_with("/api/demo/"))
 }
 
+fn is_auth_exempt_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/healthz" | "/app.webmanifest" | "/icon-192.png" | "/icon-512.png"
+    )
+}
+
+fn unauthorized_response() -> Response<Output> {
+    let mut response = reply(
+        StatusCode::UNAUTHORIZED,
+        "text/plain; charset=utf-8",
+        "no-store",
+        "Authentication required\n",
+    );
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static(BASIC_AUTH_CHALLENGE),
+    );
+    response
+}
+
 impl App {
     async fn handle(&self, request: Request<Incoming>) -> Response<Output> {
         let path = request.uri().path();
+        if self.require_auth
+            && !is_auth_exempt_path(path)
+            && !self
+                .backend
+                .check_auth(request.headers().get(header::AUTHORIZATION))
+                .await
+        {
+            return security_headers(unauthorized_response());
+        }
         let response = if is_allowed_api_path(path, self.demo_operating) {
             self.backend.forward(request).await
         } else if path.starts_with("/api/") {
@@ -300,6 +333,7 @@ mod tests {
         let app = Arc::new(App {
             backend: proxy::Backend::new(&format!("http://{backend_addr}")).unwrap(),
             demo_operating: false,
+            require_auth: false,
         });
         let app_srv = Arc::clone(&app);
 
@@ -382,6 +416,7 @@ mod tests {
         let app = Arc::new(App {
             backend: proxy::Backend::new("http://127.0.0.1:1").unwrap(),
             demo_operating: false,
+            require_auth: false,
         });
         let app_srv = Arc::clone(&app);
 
@@ -442,6 +477,7 @@ mod tests {
         let app = Arc::new(App {
             backend: proxy::Backend::new("http://127.0.0.1:1").unwrap(),
             demo_operating: false,
+            require_auth: false,
         });
         let app_srv = Arc::clone(&app);
 
@@ -496,5 +532,135 @@ mod tests {
         assert!(dbg_js.contains("/api/v1/debug/snapshot"));
 
         let _ = ui_task.await;
+    }
+
+    #[tokio::test]
+    async fn require_auth_challenges_root_and_views_allows_healthz_and_passes_valid_basic_auth() {
+        const VALID_AUTH: &str = "Basic YWRtaW46c2VjcmV0";
+
+        let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let backend_task = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = backend_listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let service = service_fn(move |req: Request<Incoming>| async move {
+                        let ok = req.uri().path() == "/api/v1/auth/status"
+                            && req
+                                .headers()
+                                .get(header::AUTHORIZATION)
+                                .and_then(|v| v.to_str().ok())
+                                == Some(VALID_AUTH);
+                        let (status, body) = if ok {
+                            (
+                                StatusCode::OK,
+                                Bytes::from_static(
+                                    b"{\"authenticated\":true,\"username\":\"admin\",\"role\":\"admin\"}",
+                                ),
+                            )
+                        } else {
+                            (
+                                StatusCode::UNAUTHORIZED,
+                                Bytes::from_static(
+                                    b"{\"error\":{\"code\":\"authentication_required\"}}",
+                                ),
+                            )
+                        };
+                        let mut resp = Response::new(Full::new(body));
+                        *resp.status_mut() = status;
+                        resp.headers_mut().insert(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("application/json; charset=utf-8"),
+                        );
+                        resp.headers_mut()
+                            .insert(header::CONNECTION, HeaderValue::from_static("close"));
+                        Ok::<_, Infallible>(resp)
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(socket), service)
+                        .await;
+                });
+            }
+        });
+
+        let ui_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ui_addr = ui_listener.local_addr().unwrap();
+        let app = Arc::new(App {
+            backend: proxy::Backend::new(&format!("http://{backend_addr}")).unwrap(),
+            demo_operating: false,
+            require_auth: true,
+        });
+        let app_srv = Arc::clone(&app);
+
+        let ui_task = tokio::spawn(async move {
+            for _ in 0..5 {
+                let (socket, _) = ui_listener.accept().await.unwrap();
+                let app = Arc::clone(&app_srv);
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let app = Arc::clone(&app);
+                    async move { Ok::<_, Infallible>(app.handle(req).await) }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            }
+        });
+
+        let send = |raw: String| async move {
+            let mut client = tokio::net::TcpStream::connect(ui_addr).await.unwrap();
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).await.unwrap();
+            resp
+        };
+
+        // 1. Unauthenticated / returns 401 with Basic challenge
+        let root_unauth =
+            send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into()).await;
+        assert!(
+            root_unauth.starts_with("HTTP/1.1 401"),
+            "got: {root_unauth}"
+        );
+        assert!(
+            root_unauth.contains("www-authenticate: Basic realm=\"UNA OS Control\"")
+                || root_unauth.contains("WWW-Authenticate: Basic realm=\"UNA OS Control\""),
+            "missing realm challenge: {root_unauth}"
+        );
+
+        // 2. Unauthenticated /overview/pools returns 401 with Basic challenge
+        let pools_unauth = send(
+            "GET /overview/pools HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into(),
+        )
+        .await;
+        assert!(
+            pools_unauth.starts_with("HTTP/1.1 401"),
+            "got: {pools_unauth}"
+        );
+
+        // 3. /healthz stays exempt and returns 200
+        let health =
+            send("GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into())
+                .await;
+        assert!(health.starts_with("HTTP/1.1 200"), "got: {health}");
+
+        // 4. Invalid credentials return 401
+        let bad_auth = send(
+            "GET /overview/pools HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic d3Jvbmc6Y3JlZHM=\r\nConnection: close\r\n\r\n".into(),
+        )
+        .await;
+        assert!(bad_auth.starts_with("HTTP/1.1 401"), "got: {bad_auth}");
+
+        // 5. Valid Basic Auth passes and returns 200 for /overview/pools
+        let pools_ok = send(format!(
+            "GET /overview/pools HTTP/1.1\r\nHost: localhost\r\nAuthorization: {VALID_AUTH}\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        assert!(pools_ok.starts_with("HTTP/1.1 200"), "got: {pools_ok}");
+        assert!(pools_ok.contains("data-view=\"pools\""));
+
+        let _ = ui_task.await;
+        backend_task.abort();
     }
 }

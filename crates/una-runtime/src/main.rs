@@ -195,7 +195,7 @@ fn run_lab_mode(provision: &Path) -> Result<()> {
         .env("UNA_DEMO_ORIGIN", demo_origin.trim());
 
     let mut backend = backend.spawn()?;
-    let mut ui = build_ui_cmd(LAB_UI_ADDR).spawn()?;
+    let mut ui = build_ui_cmd(LAB_UI_ADDR, false).spawn()?;
     wait_listener(BACKEND_PORT, &mut backend)?;
     wait_listener(LAB_UI_PORT, &mut ui)?;
     persist_boot_state(&manifest, &record, &boot_id)?;
@@ -274,7 +274,9 @@ fn run_production_mode() -> Result<()> {
     wait_listener(BACKEND_PORT, &mut backend)?;
     let mut backend_service = ManagedService::running("una-backend", backend);
 
-    let mut ui = build_ui_cmd(PROD_UI_ADDR).spawn().context("spawn una-ui")?;
+    let mut ui = build_ui_cmd(PROD_UI_ADDR, true)
+        .spawn()
+        .context("spawn una-ui")?;
     wait_listener(PROD_UI_PORT, &mut ui)?;
     let mut ui_service = ManagedService::running("una-ui", ui);
 
@@ -302,7 +304,11 @@ fn run_production_mode() -> Result<()> {
                 .spawn()
                 .context("respawn una-backend")
         });
-        ui_service.poll(|| build_ui_cmd(PROD_UI_ADDR).spawn().context("respawn una-ui"));
+        ui_service.poll(|| {
+            build_ui_cmd(PROD_UI_ADDR, true)
+                .spawn()
+                .context("respawn una-ui")
+        });
         thread::sleep(Duration::from_secs(1));
     }
 }
@@ -458,11 +464,14 @@ fn build_prod_backend_cmd(has_board_agent: bool, feed_origin: &str) -> Command {
     command
 }
 
-fn build_ui_cmd(listen_addr: &str) -> Command {
+fn build_ui_cmd(listen_addr: &str, require_auth: bool) -> Command {
     let mut command = Command::new(UI_BIN);
     command
         .env("LISTEN_ADDR", listen_addr)
         .env("BACKEND_URL", format!("http://{BACKEND_ADDR}"));
+    if require_auth {
+        command.env("UNA_REQUIRE_AUTH", "1");
+    }
     command
 }
 
@@ -698,12 +707,16 @@ mod tests {
         assert!(!backend_env.contains_key("UNA_DEMO_GUEST_ADDR"));
         assert!(!backend_env.contains_key("UNA_DEMO_ORIGIN"));
 
-        let ui = build_ui_cmd(PROD_UI_ADDR);
+        let ui = build_ui_cmd(PROD_UI_ADDR, true);
         let ui_env = env_map(&ui);
         assert_eq!(ui_env["LISTEN_ADDR"].as_deref(), Some(PROD_UI_ADDR));
         assert_eq!(
             ui_env["BACKEND_URL"].as_deref(),
             Some("http://127.0.0.1:8081")
         );
+        assert_eq!(ui_env["UNA_REQUIRE_AUTH"].as_deref(), Some("1"));
+
+        let lab_ui = build_ui_cmd(LAB_UI_ADDR, false);
+        assert!(!env_map(&lab_ui).contains_key("UNA_REQUIRE_AUTH"));
     }
 }

@@ -335,25 +335,37 @@
     return kind === 'service' ? t('catalogKindService') : t('catalogKindSolution');
   }
 
+  function isSshId(id) {
+    return id === 'ssh-service' || id === 'ssh_service' || id === 'ssh';
+  }
+
+  function isTelemetryId(id) {
+    return id === 'telemetry-metrics' || id === 'telemetry_metrics' || id === 'telemetry';
+  }
+
+  function isDebugId(id) {
+    return id === 'debug-diagnostics' || id === 'debug_diagnostics' || id === 'debug';
+  }
+
   function solutionTitle(entry) {
     const id = String(entry.id ?? '');
-    if (id === 'ssh_service' || id === 'ssh') return t('catalogSshTitle');
-    if (id === 'telemetry_metrics' || id === 'telemetry') return t('catalogTelemetryTitle');
-    if (id === 'debug_diagnostics' || id === 'debug') return t('catalogDebugTitle');
+    if (isSshId(id)) return t('catalogSshTitle');
+    if (isTelemetryId(id)) return t('catalogTelemetryTitle');
+    if (isDebugId(id)) return t('catalogDebugTitle');
     return entry.name || entry.title || id;
   }
 
   function solutionDescription(entry) {
     const id = String(entry.id ?? '');
     if (entry.summary) return entry.summary;
-    if (id === 'ssh_service' || id === 'ssh') {
+    if (isSshId(id)) {
       const port = entry.port ?? 2244;
       const keys = entry.keys_count ?? entry.authorized_keys_count ?? 0;
       const pw = entry.password_auth === false ? t('sshPasswordDisabledShort') : t('sshPasswordEnabledShort');
       return t('catalogSshSummary', { port: String(port), keys: String(keys), passwordState: pw });
     }
-    if (id === 'telemetry_metrics' || id === 'telemetry') return t('catalogTelemetryDesc');
-    if (id === 'debug_diagnostics' || id === 'debug') return t('catalogDebugDesc');
+    if (isTelemetryId(id)) return t('catalogTelemetryDesc');
+    if (isDebugId(id)) return t('catalogDebugDesc');
     return entry.description || '';
   }
 
@@ -406,12 +418,15 @@
       toggleBtn.addEventListener('click', () => void toggleCatalogSolution(id, !enabled));
       footer.append(toggleBtn);
 
-      if (id === 'ssh_service' || id === 'ssh') {
+      if (isSshId(id)) {
         const cfgLink = element('a', 'secondary-button', t('catalogConfigureSsh'));
-        cfgLink.href = ($('system-nav-link')?.getAttribute('href') || '/overview/system');
-        cfgLink.dataset.goto = 'system';
+        cfgLink.href = ($('una-ssh-nav-link')?.getAttribute('href') || '/overview/components?tab=ssh');
+        cfgLink.dataset.goto = 'components';
+        cfgLink.dataset.unaTab = 'ssh';
         footer.append(cfgLink);
-      } else if (id === 'telemetry_metrics' || id === 'telemetry') {
+        const ovSsh = $('una-overview-ssh-summary');
+        if (ovSsh) ovSsh.textContent = solutionDescription(entry);
+      } else if (isTelemetryId(id)) {
         const metricsLink = element('a', 'text-button', '/metrics');
         metricsLink.href = '/metrics';
         metricsLink.target = '_blank';
@@ -420,11 +435,15 @@
         chartsLink.href = ($('summary-nav-link')?.getAttribute('href') || '/overview/summary');
         chartsLink.dataset.goto = 'overview';
         footer.append(metricsLink, chartsLink);
-      } else if (id === 'debug_diagnostics' || id === 'debug') {
+        const ovTel = $('una-overview-telemetry-summary');
+        if (ovTel) ovTel.textContent = entry.summary || t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+      } else if (isDebugId(id)) {
         const debugLink = element('a', 'secondary-button', t('catalogOpenDebug'));
         debugLink.href = ($('debug-nav-link')?.getAttribute('href') || '/overview/debug');
         debugLink.dataset.goto = 'debug';
         footer.append(debugLink);
+        const ovDbg = $('una-overview-debug-summary');
+        if (ovDbg) ovDbg.textContent = entry.summary || t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
       }
 
       card.append(head, desc, footer);
@@ -467,13 +486,13 @@
       });
       await loadCatalogSolutions(false);
       if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
-      if ((id === 'ssh_service' || id === 'ssh') && main.dataset.view === 'system') {
+      if (isSshId(id)) {
         void loadSshService(false);
       }
-      if (id === 'telemetry_metrics' || id === 'telemetry') {
+      if (isTelemetryId(id)) {
         if (typeof loadTelemetryHistory === 'function') void loadTelemetryHistory();
       }
-      if (id === 'debug_diagnostics' || id === 'debug') {
+      if (isDebugId(id)) {
         if (typeof loadDebugPage === 'function' && main.dataset.view === 'debug') void loadDebugPage(false);
       }
     } catch (error) {
@@ -508,6 +527,15 @@
     const port = sshSnapshot.port ?? 2244;
     const passwordAuth = sshSnapshot.password_auth !== false;
     const keys = Array.isArray(sshSnapshot.authorized_keys) ? sshSnapshot.authorized_keys : [];
+    const sshSummaryText = t('catalogSshSummary', {
+      port: String(port),
+      keys: String(keys.length),
+      passwordState: passwordAuth ? t('sshPasswordEnabledShort') : t('sshPasswordDisabledShort')
+    });
+    const ovSsh = $('una-overview-ssh-summary');
+    if (ovSsh) ovSsh.textContent = sshSummaryText;
+    const sysSsh = $('system-ssh-summary');
+    if (sysSsh) sysSsh.textContent = `${t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')} · ${sshSummaryText}`;
 
     const badge = $('ssh-status-badge');
     if (badge) {
@@ -611,7 +639,7 @@
       text('ssh-message', t('sshKeyInvalid'));
       return;
     }
-    await mutateSsh({ action: 'add_key', key }, 'sshKeyAdded');
+    await mutateSsh({ action: 'add_key', public_key: key }, 'sshKeyAdded');
     if (input && !textContentEquals('ssh-message', t('sshActionFailed'))) input.value = '';
   }
 
@@ -623,9 +651,7 @@
     if (!window.confirm(t('sshRemoveKeyConfirm'))) return;
     await mutateSsh({
       action: 'remove_key',
-      id: item.id,
-      fingerprint: item.fingerprint,
-      key: item.key
+      id: item.id || item.fingerprint
     }, 'sshKeyRemoved');
   }
 
@@ -743,6 +769,7 @@
     }
     syncManualPwmState();
     if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
+    if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
   }
 
   async function loadCooling(authenticate = false) {
@@ -889,14 +916,22 @@
     if (sshToggle) {
       sshToggle.addEventListener('click', () => {
         if (!sshSnapshot) return;
-        void mutateSsh({ action: 'set_enabled', enabled: !sshSnapshot.enabled }, 'sshUpdated');
+        void mutateSsh({
+          action: 'configure',
+          enabled: !sshSnapshot.enabled,
+          password_auth: sshSnapshot.password_auth !== false
+        }, 'sshUpdated');
       });
     }
     const sshPwToggle = $('ssh-password-auth-toggle');
     if (sshPwToggle) {
       sshPwToggle.addEventListener('change', () => {
         if (!sshSnapshot) return;
-        void mutateSsh({ action: 'set_password_auth', password_auth: sshPwToggle.checked }, 'sshUpdated');
+        void mutateSsh({
+          action: 'configure',
+          enabled: Boolean(sshSnapshot.enabled),
+          password_auth: sshPwToggle.checked
+        }, 'sshUpdated');
       });
     }
     const sshKeyForm = $('ssh-add-key-form');

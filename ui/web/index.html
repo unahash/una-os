@@ -30,6 +30,10 @@
 <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></symbol>
 <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
 <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></symbol>
+<symbol id="activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+<symbol id="bug" viewBox="0 0 24 24"><rect x="8" y="6" width="8" height="12" rx="4"/><path d="M10 6V4m4 2V4M3 10h5m8 0h5M3 15h5m8 0h5"/></symbol>
 <symbol id="una-wordmark" viewBox="0 0 70 35">
       <g transform="translate(1 6.5)" fill="none" stroke="currentColor" stroke-width="7.2">
         <path id="una-turn" d="M3 2v12c0 6 3.6 10 9.7 10s9.7-4 9.7-10V2"/>
@@ -59,7 +63,10 @@
     <div class="una-nav-group" data-nav-group="components">
       <button type="button" class="una-group-toggle{% if components %} active{% endif %}" id="components-nav-toggle" aria-expanded="{{ components }}" aria-controls="una-nav-components"><svg aria-hidden="true"><use href="#grid"/></svg>UNA<svg class="una-chevron" aria-hidden="true"><use href="#chevron"/></svg></button>
       <div class="una-nav-links" id="una-nav-components"{% if !components %} hidden{% endif %}>
-        <a href="{{ components_link }}" data-goto="components" data-nav-route="components"{% if components %} aria-current="page"{% endif %}>{{ catalog.get("componentCatalog") }}</a>
+        <a href="{{ components_link }}" id="una-overview-nav-link" data-goto="components" data-nav-route="components" data-una-tab="overview"{% if components %} aria-current="page"{% endif %}>{{ catalog.get("unaNavOverview") }}</a>
+        <a href="{{ components_catalog_link }}" id="una-catalog-nav-link" data-goto="components" data-nav-route="components" data-una-tab="catalog">{{ catalog.get("unaNavCatalog") }}</a>
+        <a href="{{ components_updates_link }}" id="una-updates-nav-link" data-goto="components" data-nav-route="components" data-una-tab="updates">{{ catalog.get("unaNavUpdates") }}</a>
+        <a href="{{ components_ssh_link }}" id="una-ssh-nav-link" data-goto="components" data-nav-route="components" data-una-tab="ssh">SSH</a>
       </div>
     </div>
     <div class="una-nav-group" data-nav-group="hardware">
@@ -106,7 +113,10 @@
       </div>
       <div class="una-menu" id="una-menu" hidden>
         <div class="una-nav-links">
-          <a href="{{ components_link }}" data-goto="components" data-nav-route="components"{% if components %} aria-current="page"{% endif %}>{{ catalog.get("componentCatalog") }}</a>
+          <a href="{{ components_link }}" data-goto="components" data-nav-route="components" data-una-tab="overview">{{ catalog.get("unaNavOverview") }}</a>
+          <a href="{{ components_catalog_link }}" data-goto="components" data-nav-route="components" data-una-tab="catalog">{{ catalog.get("unaNavCatalog") }}</a>
+          <a href="{{ components_updates_link }}" data-goto="components" data-nav-route="components" data-una-tab="updates">{{ catalog.get("unaNavUpdates") }}</a>
+          <a href="{{ components_ssh_link }}" data-goto="components" data-nav-route="components" data-una-tab="ssh">SSH</a>
           <a href="{{ hashboards_link }}" data-goto="boards" data-nav-route="boards"{% if hashboards %} aria-current="page"{% endif %}>{{ catalog.get("hashboards") }}</a>
           <a href="{{ pools_link }}" id="pools-shortcut" data-goto="pools" data-nav-route="pools"{% if pools %} aria-current="page"{% else %} hidden{% endif %}>{{ catalog.get("pools") }}</a>
           <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
@@ -116,6 +126,20 @@
       </div>
     </nav>
     <div class="top-actions">
+      <button type="button" class="primary-button header-mining-btn" id="header-mining-toggle" hidden></button>
+      <div class="header-alerts-wrap">
+        <button type="button" class="icon-button header-alerts-btn" id="header-alerts-btn" aria-label="{{ catalog.get("alertsBellLabel") }}" title="{{ catalog.get("alertsBellLabel") }}" aria-expanded="false" aria-controls="header-alerts-popover">
+          <svg aria-hidden="true"><use href="#bell"/></svg>
+          <span class="alerts-badge tabular-nums" id="header-alerts-badge" hidden>0</span>
+        </button>
+        <div class="panel header-alerts-popover" id="header-alerts-popover" role="region" aria-label="{{ catalog.get("alertsBellLabel") }}" hidden>
+          <div class="alerts-popover-head">
+            <strong>{{ catalog.get("alertsBellLabel") }}</strong>
+          </div>
+          <p class="muted alerts-empty" id="header-alerts-empty">{{ catalog.get("alertsEmpty") }}</p>
+          <ul class="alerts-list" id="header-alerts-list"></ul>
+        </div>
+      </div>
       <button type="button" class="secondary-button header-auth-btn" id="header-sign-in" hidden>{{ catalog.get("headerSignIn") }}</button>
       <a class="tag header-user-pill" id="header-user-pill" href="{{ system_link }}" data-goto="system" hidden><i class="small-dot mint" aria-hidden="true"></i><span id="header-user-name"></span></a>
       <select class="locale-select secondary-button" id="locale-select" name="lang" aria-label="{{ catalog.get("language") }}" title="{{ catalog.get("language") }}">
@@ -202,7 +226,13 @@
         <article class="metric"><div class="metric-label">{{ catalog.get("chipTemperature") }}</div><div class="metric-value"><span id="temperature">—</span><small id="temperature-unit" hidden></small></div><div class="metric-note"><span id="temperature-caption"></span><span class="note-divider" id="temperature-divider" hidden>·</span>{{ catalog.get("peak") }} <strong id="peak-temperature">—</strong><span id="peak-temperature-unit" hidden></span><span class="note-divider">·</span><span id="temp-limit">—</span></div></article>
       </div>
       <article class="panel connection-summary" id="overview-pool" aria-labelledby="overview-pool-title" hidden>
-        <div class="section-title"><h2 id="overview-pool-title">{{ catalog.get("poolConnection") }}</h2><a class="text-button" href="{{ pools_link }}" data-goto="pools">{{ catalog.get("pools") }} <svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
+        <div class="section-title">
+          <div class="overview-pool-heading-left">
+            <h2 id="overview-pool-title">{{ catalog.get("poolConnection") }}</h2>
+            <span class="tag tabular-nums" id="overview-pool-diff" hidden></span>
+          </div>
+          <a class="text-button" href="{{ pools_link }}" data-goto="pools">{{ catalog.get("pools") }} <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
         <div class="connection-columns">
           <div id="overview-pool-live-section" hidden><h3>{{ catalog.get("poolNow") }}</h3><div id="overview-pool-live"></div></div>
           <div id="overview-pool-next-section" hidden><h3>{{ catalog.get("poolNextStart") }}</h3><div id="overview-pool-next"></div></div>
@@ -268,24 +298,67 @@
     </section>
     <section class="view{% if hashboards %} active{% endif %}" id="view-boards" role="tabpanel" aria-labelledby="tab-boards" tabindex="0" aria-busy="true">
       <p class="board-connect-note" id="board-empty-note" hidden>{{ catalog.get("connectBoards") }}</p>
-      <div id="board-details" hidden>
-        <div class="board-grid" id="hashboard-cards"></div>
-        <article class="panel board-inspector">
-          <div class="panel-heading">
-            <div><h2 id="board-device-name">{{ catalog.get("hashboards") }}</h2><p id="board-device-count"></p></div>
+      <div id="board-details" class="boards-workspace" hidden>
+        <div class="boards-toolbar">
+          <div>
+            <h2 id="board-device-name">{{ catalog.get("hashboards") }}</h2>
+            <p class="muted" id="board-device-count"></p>
           </div>
-          <div id="board-table">
-            <div class="board-table-filter"><label for="board-table-filter">{{ catalog.get("board") }}</label><select id="board-table-filter"><option value="">{{ catalog.get("allBoards") }}</option></select></div>
-            <div class="table-scroll" tabindex="0" role="region" aria-label="{{ catalog.get("chipTable") }}">
-              <table><thead><tr id="chip-table-heading"><th scope="col">{{ catalog.get("boardChip") }}</th></tr></thead><tbody id="chip-table"></tbody></table>
-            </div>
-            <div class="board-pagination" id="board-pagination" hidden>
-              <button type="button" class="secondary-button" id="board-page-previous">{{ catalog.get("previous") }}</button>
-              <span id="board-page-range" aria-live="polite"></span>
-              <button type="button" class="secondary-button" id="board-page-next">{{ catalog.get("next") }}</button>
-            </div>
+          <div class="segmented" role="group" aria-label="{{ catalog.get("boardsViewModeLabel") }}">
+            <button type="button" id="boards-view-schematic" class="active" aria-pressed="true">{{ catalog.get("boardsViewSchematic") }}</button>
+            <button type="button" id="boards-view-table" aria-pressed="false">{{ catalog.get("boardsViewTable") }}</button>
           </div>
-        </article>
+        </div>
+        <div id="boards-schematic-panel" class="boards-schematic-panel">
+          <div class="boards-legend-row">
+            <div class="boards-legend-items">
+              <span class="legend-item"><i class="chip-dot dot-ok" aria-hidden="true"></i>{{ catalog.get("chipStatusRunning") }}</span>
+              <span class="legend-item"><i class="chip-dot dot-warning" aria-hidden="true"></i>{{ catalog.get("chipStatusAttention") }}</span>
+              <span class="legend-item"><i class="chip-dot dot-offline" aria-hidden="true"></i>{{ catalog.get("chipStatusNoData") }}</span>
+            </div>
+            <span class="muted boards-legend-hint">{{ catalog.get("boardsInspectHint") }}</span>
+          </div>
+          <div class="schematic-board-grid" id="hashboard-schematic-grid"></div>
+          <article class="panel chip-inspector-strip" id="chip-inspector-strip" hidden>
+            <div class="chip-inspector-head">
+              <strong id="chip-inspector-title">—</strong>
+              <span class="tag" id="chip-inspector-status">—</span>
+              <span class="chip-inspector-warning" id="chip-inspector-warning" hidden></span>
+            </div>
+            <dl class="chip-inspector-metrics">
+              <div><dt>{{ catalog.get("profileFrequency") }}</dt><dd id="chip-inspector-freq" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("temperature") }}</dt><dd id="chip-inspector-temp" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("debugColValidTotal") }}</dt><dd id="chip-inspector-valid" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("debugColHwTotal") }}</dt><dd id="chip-inspector-hw" class="tabular-nums">—</dd></div>
+            </dl>
+          </article>
+          <article class="panel boards-fans-panel" id="boards-fans-panel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h3 id="boards-fans-pwm">{{ catalog.get("controllerFans") }}</h3>
+                <p class="muted" id="boards-cooling-summary"></p>
+              </div>
+              <a class="secondary-button btn-sm" href="{{ hardware_link }}" data-goto="hardware">{{ catalog.get("coolingControlTitle") }}</a>
+            </div>
+            <div class="boards-fan-bars" id="boards-fan-bars"></div>
+          </article>
+        </div>
+        <div id="boards-table-panel" hidden>
+          <div class="board-grid" id="hashboard-cards"></div>
+          <article class="panel board-inspector">
+            <div id="board-table">
+              <div class="board-table-filter"><label for="board-table-filter">{{ catalog.get("board") }}</label><select id="board-table-filter"><option value="">{{ catalog.get("allBoards") }}</option></select></div>
+              <div class="table-scroll" tabindex="0" role="region" aria-label="{{ catalog.get("chipTable") }}">
+                <table><thead><tr id="chip-table-heading"><th scope="col">{{ catalog.get("boardChip") }}</th></tr></thead><tbody id="chip-table"></tbody></table>
+              </div>
+              <div class="board-pagination" id="board-pagination" hidden>
+                <button type="button" class="secondary-button" id="board-page-previous">{{ catalog.get("previous") }}</button>
+                <span id="board-page-range" aria-live="polite"></span>
+                <button type="button" class="secondary-button" id="board-page-next">{{ catalog.get("next") }}</button>
+              </div>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
     <section class="view settings-panel{% if profiles %} active{% endif %}" id="view-tuning" aria-labelledby="page-title" aria-busy="true">
@@ -329,26 +402,65 @@
           </div>
         </div>
       </article>
-      <article class="panel pool-session" id="pools-session" aria-labelledby="pools-title" hidden>
+      <article class="panel settings-card pool-session" id="pools-session" aria-labelledby="pools-title" hidden>
         <div class="panel-heading">
-          <div class="pool-session-heading"><h2 id="pools-title">{{ catalog.get("poolConnection") }}</h2><p id="pool-endpoint">—</p></div>
-          <span class="tag" id="pools-state" hidden></span>
+          <div class="pool-session-heading">
+            <div class="pool-session-title-row">
+              <h2 id="pools-title">{{ catalog.get("poolConnection") }}</h2>
+              <span class="tag" id="pools-state" hidden></span>
+            </div>
+            <p id="pool-endpoint">—</p>
+          </div>
+          <div class="pool-session-actions">
+            <button type="button" class="secondary-button" id="pools-reconnect-btn">{{ catalog.get("poolReconnectButton") }}</button>
+          </div>
         </div>
-      </article>
-      <article class="panel" id="pools-details" aria-labelledby="pools-details-title" hidden>
-        <div class="panel-heading"><h2 id="pools-details-title">{{ catalog.get("poolsDetails") }}</h2></div>
-        <div class="table-scroll" role="region" aria-labelledby="pools-details-title" tabindex="0">
-          <table><thead><tr><th scope="col">{{ catalog.get("poolConnection") }}</th><th scope="col">{{ catalog.get("poolsMethod") }}</th><th scope="col">{{ catalog.get("poolsEndpoint") }}</th><th scope="col">{{ catalog.get("poolsWorker") }}</th></tr></thead><tbody id="pools-table"></tbody></table>
+        <div class="settings-body">
+          <dl class="pool-stats">
+            <div><dt>{{ catalog.get("acceptedShares") }}</dt><dd id="pools-stat-accepted">—</dd></div>
+            <div><dt>{{ catalog.get("rejected") }}</dt><dd id="pools-stat-rejected">—</dd></div>
+            <div><dt>{{ catalog.get("poolLatencyLabel") }}</dt><dd id="pools-stat-latency">—</dd></div>
+          </dl>
+          <p id="pools-reconnect-message" role="status" aria-live="polite"></p>
         </div>
       </article>
       <article class="panel settings-card" id="pools-presets-card" aria-labelledby="pools-presets-title" hidden>
         <div class="panel-heading">
-          <h2 id="pools-presets-title">{{ catalog.get("poolBookTitle") }}</h2>
+          <h2 id="pools-presets-title">{{ catalog.get("poolMyPoolsTitle") }}</h2>
           <p id="pools-presets-message" role="status" aria-live="polite"></p>
         </div>
         <div class="settings-body">
+          <div class="pool-preset-selector-bar">
+            <label for="pool-active-preset-select">{{ catalog.get("poolActivePresetLabel") }}</label>
+            <div class="pool-template-controls">
+              <select id="pool-active-preset-select"></select>
+              <button type="button" class="secondary-button" id="pool-active-preset-apply">{{ catalog.get("poolPresetActivate") }}</button>
+            </div>
+          </div>
+          <div class="pool-slots-summary" id="pool-slots-summary"></div>
           <p class="muted" id="pools-presets-empty" hidden>{{ catalog.get("poolBookEmpty") }}</p>
           <ul class="preset-list" id="pools-presets-list"></ul>
+        </div>
+      </article>
+      <article class="panel settings-card" id="pools-details" aria-labelledby="pools-details-title" hidden>
+        <div class="panel-heading"><h2 id="pools-details-title">{{ catalog.get("poolsDetails") }}</h2></div>
+        <div class="settings-body">
+          <div class="table-scroll" role="region" aria-labelledby="pools-details-title" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{{ catalog.get("poolUrlLabel") }}</th>
+                  <th scope="col">{{ catalog.get("poolsWorker") }}</th>
+                  <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                  <th scope="col">{{ catalog.get("poolPriorityLabel") }}</th>
+                  <th scope="col" class="num-cell">{{ catalog.get("acceptedShares") }}</th>
+                  <th scope="col" class="num-cell">{{ catalog.get("rejected") }}</th>
+                  <th scope="col" class="num-cell">{{ catalog.get("poolDifficultyLabel") }}</th>
+                </tr>
+              </thead>
+              <tbody id="pools-table"></tbody>
+            </table>
+          </div>
         </div>
       </article>
       <article class="panel settings-card" id="pools-config-card" aria-labelledby="pools-config-title" hidden>
@@ -824,43 +936,15 @@
             </div>
           </div>
         </article>
-        <article class="panel settings-card ssh-service-card" id="ssh-service-card" aria-labelledby="ssh-service-title" hidden>
+        <article class="panel settings-card" id="system-ssh-shortcut-card" aria-labelledby="system-ssh-shortcut-title">
           <div class="panel-heading">
-            <div>
-              <h2 id="ssh-service-title">{{ catalog.get("sshServiceTitle") }}</h2>
-              <p class="muted">{{ catalog.get("sshServicePortLabel") }} <strong id="ssh-port-value" class="tabular-nums">2244</strong></p>
-            </div>
-            <span class="tag" id="ssh-status-badge">—</span>
+            <h2 id="system-ssh-shortcut-title">{{ catalog.get("sshServiceTitle") }}</h2>
           </div>
-          <div class="settings-body" id="ssh-auth-box" hidden>
-            <p class="muted">{{ catalog.get("sshSignInHint") }}</p>
+          <div class="settings-body">
+            <p class="muted" id="system-ssh-summary">{{ catalog.get("sshManageInUnaHint") }}</p>
             <div class="form-actions">
-              <button type="button" class="secondary-button" id="ssh-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
+              <a class="secondary-button" href="{{ components_ssh_link }}" data-goto="components" data-una-tab="ssh">{{ catalog.get("catalogConfigureSsh") }}</a>
             </div>
-          </div>
-          <div class="settings-body" id="ssh-workspace" hidden>
-            <div class="ssh-controls-row">
-              <button type="button" class="secondary-button" id="ssh-toggle-btn">{{ catalog.get("catalogEnable") }}</button>
-              <label class="checkbox-inline ssh-pw-check">
-                <input id="ssh-password-auth-toggle" type="checkbox" checked>
-                <span>{{ catalog.get("sshPasswordAuthLabel") }}</span>
-              </label>
-            </div>
-            <p class="field-hint" id="ssh-password-safety-note" hidden>{{ catalog.get("sshPasswordSafetyNote") }}</p>
-            <div class="ssh-keys-section">
-              <h3>{{ catalog.get("sshAuthorizedKeysTitle") }}</h3>
-              <p class="muted" id="ssh-keys-empty" hidden>{{ catalog.get("sshAuthorizedKeysEmpty") }}</p>
-              <ul class="ssh-keys-list" id="ssh-keys-list"></ul>
-            </div>
-            <form id="ssh-add-key-form" class="ssh-add-key-form" novalidate>
-              <label for="ssh-new-key-input">{{ catalog.get("sshAddKeyLabel") }}
-                <textarea id="ssh-new-key-input" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA... user@host"></textarea>
-              </label>
-              <div class="form-actions">
-                <button type="submit" class="secondary-button" id="ssh-add-key-btn">{{ catalog.get("sshAddKeyButton") }}</button>
-                <p id="ssh-message" role="status" aria-live="polite"></p>
-              </div>
-            </form>
           </div>
         </article>
       </div>
@@ -928,6 +1012,12 @@
     </section>
     <section class="view settings-panel catalog-view{% if components %} active{% endif %}" id="view-components" aria-labelledby="page-title" aria-busy="true">
       <div class="market-content catalog-sections">
+        <div class="segmented una-section-tabs" role="tablist" aria-label="UNA">
+          <button type="button" role="tab" id="una-tab-btn-overview" data-una-tab-switch="overview" class="active" aria-selected="true">{{ catalog.get("unaNavOverview") }}</button>
+          <button type="button" role="tab" id="una-tab-btn-catalog" data-una-tab-switch="catalog" aria-selected="false">{{ catalog.get("unaNavCatalog") }}</button>
+          <button type="button" role="tab" id="una-tab-btn-updates" data-una-tab-switch="updates" aria-selected="false">{{ catalog.get("unaNavUpdates") }}</button>
+          <button type="button" role="tab" id="una-tab-btn-ssh" data-una-tab-switch="ssh" aria-selected="false">SSH</button>
+        </div>
         <article class="panel settings-card catalog-password-card" id="catalog-password-notice" hidden>
           <div class="panel-heading">
             <h2>{{ catalog.get("catalogPasswordTitle") }}</h2>
@@ -940,54 +1030,159 @@
             </div>
           </div>
         </article>
-        <section class="catalog-section" id="catalog-solutions-section" aria-labelledby="catalog-solutions-title" hidden>
-          <div class="section-title">
-            <div>
-              <h2 id="catalog-solutions-title">{{ catalog.get("catalogSolutionsTitle") }}</h2>
-              <p class="muted">{{ catalog.get("catalogSolutionsDesc") }}</p>
-            </div>
-          </div>
-          <article class="panel settings-card" id="catalog-solutions-auth" hidden>
-            <div class="settings-body workspace-actions">
-              <p class="muted">{{ catalog.get("catalogSolutionsSignInHint") }}</p>
-              <button type="button" class="secondary-button" id="catalog-solutions-sign-in">{{ catalog.get("headerSignIn") }}</button>
-            </div>
-          </article>
-          <p id="catalog-solutions-message" role="status" aria-live="polite"></p>
-          <div class="catalog-solutions-grid" id="catalog-solutions-grid"></div>
-        </section>
-        <section class="catalog-section" id="board-support-catalog" aria-labelledby="ota-updates-title" hidden>
-          <div class="section-title">
-            <h2 id="ota-updates-title">{{ catalog.get("catalogOtaTitle") }}</h2>
-          </div>
-          <article class="panel settings-card ota-update-card" data-component="z15e-zynq7000">
+        <div id="una-tab-overview" class="catalog-sections">
+          <article class="panel settings-card">
             <div class="panel-heading">
               <div>
-                <h3>{{ catalog.get("zynqBoardSupport") }}</h3>
-                <p id="board-support-status" role="status"></p>
-              </div>
-              <div class="ota-card-actions">
-                <button class="secondary-button" id="board-support-check" type="button">{{ catalog.get("catalogCheckUpdates") }}</button>
-                <button class="primary-button" id="board-support-action" type="button" hidden></button>
+                <h2>{{ catalog.get("unaInstalledSolutionsTitle") }}</h2>
+                <p class="muted">{{ catalog.get("unaInstalledSolutionsDesc") }}</p>
               </div>
             </div>
-            <div class="settings-body ota-version-grid">
-              <div class="ota-version-item">
-                <span class="muted">{{ catalog.get("installedVersion") }}</span>
-                <bdi class="market-version tabular-nums" id="board-support-installed">—</bdi>
+            <ul class="una-installed-list">
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#grid"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>UNA OS</strong>
+                  <span class="muted">{{ catalog.get("unaRowOsDesc") }}</span>
+                </div>
+                <a class="secondary-button btn-sm" href="{{ summary_link }}" data-goto="overview">{{ catalog.get("unaActionOpen") }}</a>
+              </li>
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#chip"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>{{ catalog.get("unaRowFirmwareTitle") }}</strong>
+                  <span class="muted tabular-nums" id="una-overview-firmware-version">—</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaActionDetails") }}</button>
+              </li>
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#terminal"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>SSH</strong>
+                  <span class="muted" id="una-overview-ssh-summary">{{ catalog.get("catalogSshTitle") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="ssh">{{ catalog.get("unaActionConfigure") }}</button>
+              </li>
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#activity"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>{{ catalog.get("catalogTelemetryTitle") }}</strong>
+                  <span class="muted" id="una-overview-telemetry-summary">{{ catalog.get("catalogTelemetryDesc") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="catalog">{{ catalog.get("unaActionConfigure") }}</button>
+              </li>
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#bug"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>{{ catalog.get("catalogDebugTitle") }}</strong>
+                  <span class="muted" id="una-overview-debug-summary">{{ catalog.get("catalogDebugDesc") }}</span>
+                </div>
+                <a class="secondary-button btn-sm" href="{{ debug_link }}" data-goto="debug">{{ catalog.get("unaActionOpen") }}</a>
+              </li>
+              <li class="una-installed-row">
+                <span class="una-row-icon"><svg aria-hidden="true"><use href="#download"/></svg></span>
+                <div class="una-row-meta">
+                  <strong>{{ catalog.get("unaRowUpdateAgentTitle") }}</strong>
+                  <span class="muted" id="una-overview-update-summary">{{ catalog.get("catalogOtaTitle") }}</span>
+                </div>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaActionDetails") }}</button>
+              </li>
+            </ul>
+          </article>
+          <section class="catalog-section" aria-labelledby="component-list-title">
+            <div class="section-title"><h2 id="component-list-title">{{ catalog.get("installedSummarySources") }}</h2></div>
+            <div class="catalog-sources-grid" id="component-grid"></div>
+            <p class="market-empty" id="component-empty" hidden>{{ catalog.get("connectSummary") }}</p>
+          </section>
+        </div>
+        <div id="una-tab-catalog" class="catalog-sections" hidden>
+          <section class="catalog-section" id="catalog-solutions-section" aria-labelledby="catalog-solutions-title">
+            <div class="section-title">
+              <div>
+                <h2 id="catalog-solutions-title">{{ catalog.get("catalogSolutionsTitle") }}</h2>
+                <p class="muted">{{ catalog.get("catalogSolutionsDesc") }}</p>
               </div>
-              <div class="ota-version-item" id="board-support-target-line" hidden>
-                <span class="muted">{{ catalog.get("updateVersion") }}</span>
-                <bdi class="market-version tabular-nums" id="board-support-target"></bdi>
+            </div>
+            <article class="panel settings-card" id="catalog-solutions-auth" hidden>
+              <div class="settings-body workspace-actions">
+                <p class="muted">{{ catalog.get("catalogSolutionsSignInHint") }}</p>
+                <button type="button" class="secondary-button" id="catalog-solutions-sign-in">{{ catalog.get("headerSignIn") }}</button>
               </div>
+            </article>
+            <p id="catalog-solutions-message" role="status" aria-live="polite"></p>
+            <div class="catalog-solutions-grid" id="catalog-solutions-grid"></div>
+          </section>
+        </div>
+        <div id="una-tab-updates" class="catalog-sections" hidden>
+          <section class="catalog-section" id="board-support-catalog" aria-labelledby="ota-updates-title" hidden>
+            <div class="section-title">
+              <h2 id="ota-updates-title">{{ catalog.get("catalogOtaTitle") }}</h2>
+            </div>
+            <article class="panel settings-card ota-update-card" data-component="z15e-zynq7000">
+              <div class="panel-heading">
+                <div>
+                  <h3>{{ catalog.get("zynqBoardSupport") }}</h3>
+                  <p id="board-support-status" role="status"></p>
+                </div>
+                <div class="ota-card-actions">
+                  <button class="secondary-button" id="board-support-check" type="button">{{ catalog.get("catalogCheckUpdates") }}</button>
+                  <button class="primary-button" id="board-support-action" type="button" hidden></button>
+                </div>
+              </div>
+              <div class="settings-body ota-version-grid">
+                <div class="ota-version-item">
+                  <span class="muted">{{ catalog.get("installedVersion") }}</span>
+                  <bdi class="market-version tabular-nums" id="board-support-installed">—</bdi>
+                </div>
+                <div class="ota-version-item" id="board-support-target-line" hidden>
+                  <span class="muted">{{ catalog.get("updateVersion") }}</span>
+                  <bdi class="market-version tabular-nums" id="board-support-target"></bdi>
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+        <div id="una-tab-ssh" class="catalog-sections" hidden>
+          <article class="panel settings-card ssh-service-card" id="ssh-service-card" aria-labelledby="ssh-service-title" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2 id="ssh-service-title">{{ catalog.get("sshServiceTitle") }}</h2>
+                <p class="muted">{{ catalog.get("sshServicePortLabel") }} <strong id="ssh-port-value" class="tabular-nums">2244</strong></p>
+              </div>
+              <span class="tag" id="ssh-status-badge">—</span>
+            </div>
+            <div class="settings-body" id="ssh-auth-box" hidden>
+              <p class="muted">{{ catalog.get("sshSignInHint") }}</p>
+              <div class="form-actions">
+                <button type="button" class="secondary-button" id="ssh-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
+              </div>
+            </div>
+            <div class="settings-body" id="ssh-workspace" hidden>
+              <div class="ssh-controls-row">
+                <button type="button" class="secondary-button" id="ssh-toggle-btn">{{ catalog.get("catalogEnable") }}</button>
+                <label class="checkbox-inline ssh-pw-check">
+                  <input id="ssh-password-auth-toggle" type="checkbox" checked>
+                  <span>{{ catalog.get("sshPasswordAuthLabel") }}</span>
+                </label>
+              </div>
+              <p class="field-hint" id="ssh-password-safety-note" hidden>{{ catalog.get("sshPasswordSafetyNote") }}</p>
+              <div class="ssh-keys-section">
+                <h3>{{ catalog.get("sshAuthorizedKeysTitle") }}</h3>
+                <p class="muted" id="ssh-keys-empty" hidden>{{ catalog.get("sshAuthorizedKeysEmpty") }}</p>
+                <ul class="ssh-keys-list" id="ssh-keys-list"></ul>
+              </div>
+              <form id="ssh-add-key-form" class="ssh-add-key-form" novalidate>
+                <label for="ssh-new-key-input">{{ catalog.get("sshAddKeyLabel") }}
+                  <textarea id="ssh-new-key-input" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA... user@host"></textarea>
+                </label>
+                <div class="form-actions">
+                  <button type="submit" class="secondary-button" id="ssh-add-key-btn">{{ catalog.get("sshAddKeyButton") }}</button>
+                  <p id="ssh-message" role="status" aria-live="polite"></p>
+                </div>
+              </form>
             </div>
           </article>
-        </section>
-        <section class="catalog-section" aria-labelledby="component-list-title">
-          <div class="section-title"><h2 id="component-list-title">{{ catalog.get("installedSummarySources") }}</h2></div>
-          <div class="catalog-sources-grid" id="component-grid"></div>
-          <p class="market-empty" id="component-empty" hidden>{{ catalog.get("connectSummary") }}</p>
-        </section>
+        </div>
       </div>
     </section>
     <footer class="page-footer"><span><i class="small-dot mint"></i> UNAos</span></footer>

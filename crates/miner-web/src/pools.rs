@@ -19,6 +19,7 @@ use ureq::http::HeaderValue;
 pub const PATH: &str = "/api/v1/pools";
 pub const PRESETS_PATH: &str = "/api/v1/pools/presets";
 pub const PRESETS_ACTIVATE_PATH: &str = "/api/v1/pools/presets/activate";
+pub const RECONNECT_PATH: &str = "/api/v1/pools/reconnect";
 const MAX_REVISION: u64 = (1 << 53) - 1;
 const ALLOWED_METHODS: &str = "GET, HEAD, POST";
 
@@ -138,7 +139,10 @@ fn write_error(
 }
 
 pub fn owns(path: &str) -> bool {
-    matches!(path, PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH)
+    matches!(
+        path,
+        PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH
+    )
 }
 
 impl PoolsProxy {
@@ -205,10 +209,16 @@ impl PoolsProxy {
             ("POST", PATH, "") => (Route::PostPools, true),
             ("POST", PRESETS_PATH, "") => (Route::PostPresets, true),
             ("POST", PRESETS_ACTIVATE_PATH, "") => (Route::PostActivatePreset, true),
+            ("POST", RECONNECT_PATH, "") => (Route::PostReconnect, true),
             ("GET" | "HEAD" | "POST", _, _) if !request.query.is_empty() => {
                 return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
-            (_, path, "") if matches!(path, PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH) => {
+            (_, path, "")
+                if matches!(
+                    path,
+                    PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH
+                ) =>
+            {
                 let allow = if path == PATH {
                     ALLOWED_METHODS
                 } else {
@@ -240,6 +250,7 @@ impl PoolsProxy {
             Route::PostActivatePreset => upstream
                 .post_activate_preset(request)
                 .map(|body| (200, body)),
+            Route::PostReconnect => upstream.post_reconnect(request).map(|body| (200, body)),
         };
         match result {
             Ok((status, body)) => json_response(stream, status, &body, head, None),
@@ -253,6 +264,7 @@ enum Route {
     PostPools,
     PostPresets,
     PostActivatePreset,
+    PostReconnect,
 }
 
 impl Upstream {
@@ -369,6 +381,30 @@ impl Upstream {
             serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
         self.agent
             .post_json("/api/pools/presets/activate", &auth, &csrf, &payload)
+    }
+
+    fn post_reconnect(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !request.body.is_empty() {
+            if !is_json_content_type(request) {
+                return Err(AgentError::Invalid);
+            }
+            let parsed: Value =
+                serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+            if parsed.as_object().is_none_or(|map| !map.is_empty()) {
+                return Err(AgentError::Invalid);
+            }
+        }
+        let auth = self.resolve_auth(request)?;
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let csrf = self.agent.fetch_csrf_token(&auth)?;
+        self.agent
+            .post_json("/api/pools/reconnect", &auth, &csrf, &serde_json::json!({}))
     }
 }
 
@@ -876,6 +912,83 @@ mod tests {
         );
         assert_eq!(st, 405);
         assert!(hdrs.contains("Allow: POST"));
+
+        let _ = mock_agent.join();
+    }
+
+    #[test]
+    fn proxies_pool_reconnect_with_csrf_and_origin_enforcement() {
+        let auth = "Basic YWRtaW46c2VjcmV0";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let mock_agent = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                assert_eq!(req.header("authorization"), Some(auth));
+                match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => {
+                        let _ = json_response(
+                            &mut stream,
+                            200,
+                            &json!({"request_token": "csrf-reconnect-42"}),
+                            false,
+                            None,
+                        );
+                    }
+                    ("POST", "/api/pools/reconnect") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-reconnect-42"));
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-reconnect-42"));
+                        let _ = json_response(
+                            &mut stream,
+                            200,
+                            &json!({"ok": true, "reconnecting": true}),
+                            false,
+                            None,
+                        );
+                    }
+                    other => panic!("unexpected board agent request: {other:?}"),
+                }
+            }
+        });
+
+        let proxy = PoolsProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::Exact("http://localhost:8080".to_owned()),
+            None,
+        );
+
+        // Wrong origin rejected
+        let (st, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/reconnect HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nAuthorization: {auth}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // GET returns 405 with Allow: POST
+        let (st, hdrs, _) = send_http_raw(
+            &proxy,
+            "GET /api/v1/pools/reconnect HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert_eq!(st, 405);
+        assert!(hdrs.contains("Allow: POST"));
+
+        // Valid POST forwards with CSRF
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/reconnect HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: 2\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(st, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"ok": true, "reconnecting": true})
+        );
 
         mock_agent.join().unwrap();
     }

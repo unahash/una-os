@@ -167,6 +167,9 @@ struct Overview {
     system_link: String,
     users_link: String,
     components_link: String,
+    components_catalog_link: String,
+    components_updates_link: String,
+    components_ssh_link: String,
 }
 
 pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama::Result<String> {
@@ -222,6 +225,18 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         system_link: format!("{SYSTEM}{query}"),
         users_link: format!("{USERS}{query}"),
         components_link: format!("{COMPONENTS}{query}"),
+        components_catalog_link: format!(
+            "{COMPONENTS}{query}{}tab=catalog",
+            if query.is_empty() { "?" } else { "&" }
+        ),
+        components_updates_link: format!(
+            "{COMPONENTS}{query}{}tab=updates",
+            if query.is_empty() { "?" } else { "&" }
+        ),
+        components_ssh_link: format!(
+            "{COMPONENTS}{query}{}tab=ssh",
+            if query.is_empty() { "?" } else { "&" }
+        ),
     }
     .render()
 }

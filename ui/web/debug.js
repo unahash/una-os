@@ -10,6 +10,7 @@
   let debugDisabled = false;
   let debugLoading = false;
   let debugEnabling = false;
+  let debugAlerts = [];
 
   function timeoutSignal(ms) {
     return typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
@@ -56,6 +57,33 @@
       errBanner.hidden = !err;
       if (err) text('debug-last-error-text', err);
     }
+    debugAlerts = [];
+    if (typeof snap.last_error === 'string' && snap.last_error.trim()) {
+      debugAlerts.push({
+        id: 'debug-last-error',
+        severity: 'danger',
+        title: t('overviewErrorTitle'),
+        message: snap.last_error.trim(),
+        href: '/overview/debug',
+        goto: 'debug'
+      });
+    }
+    if (Array.isArray(snap.alerts)) {
+      for (const a of snap.alerts) {
+        const msg = typeof a === 'string' ? a : (a?.message || a?.detail || '');
+        if (msg) {
+          debugAlerts.push({
+            id: a?.id || msg,
+            severity: a?.severity === 'error' || a?.severity === 'critical' ? 'danger' : 'warning',
+            title: a?.title || t('debugTitle'),
+            message: msg,
+            href: '/overview/debug',
+            goto: 'debug'
+          });
+        }
+      }
+    }
+    if (typeof renderHeaderAlerts === 'function') renderHeaderAlerts();
   }
 
   function renderChipTable(snap) {
@@ -258,7 +286,7 @@
         credentials: 'same-origin',
         signal: timeoutSignal(10000),
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'debug_diagnostics', enabled: true })
+        body: JSON.stringify({ id: 'debug-diagnostics', enabled: true })
       });
       if (!response.ok) {
         text('debug-enable-message', response.status === 401 || response.status === 403
@@ -305,5 +333,6 @@
   }
 
   window.loadDebugPage = loadDebugPage;
+  window.getDebugAlerts = () => debugAlerts;
   window.bindDebug = bindDebug;
 })();

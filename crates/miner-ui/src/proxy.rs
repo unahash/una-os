@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::{reply, Output};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Full};
 use hyper::{
-    body::Incoming,
+    body::{Bytes, Incoming},
     header::{self, HeaderMap, HeaderName},
-    Request, Response, StatusCode, Uri, Version,
+    Method, Request, Response, StatusCode, Uri, Version,
 };
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::{
@@ -17,10 +17,12 @@ use std::{io, sync::Arc, time::Duration};
 use una_libs::contract::verify::is_valid_http_authority;
 
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(18);
+const AUTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_AUTH_CHECK_BODY_BYTES: usize = 64 * 1024;
 
 pub struct Backend {
     origin: Uri,
-    client: Client<HttpsConnector<HttpConnector>, Incoming>,
+    client: Client<HttpsConnector<HttpConnector>, Output>,
 }
 
 impl Backend {
@@ -91,7 +93,9 @@ impl Backend {
                 .headers
                 .insert(HeaderName::from_static("x-una-proxy-host"), host);
         }
-        let upstream = self.client.request(Request::from_parts(parts, body));
+        let upstream = self
+            .client
+            .request(Request::from_parts(parts, body.boxed_unsync()));
         let response = match tokio::time::timeout(UPSTREAM_TIMEOUT, upstream).await {
             Ok(Ok(response)) if response.status() != StatusCode::SWITCHING_PROTOCOLS => response,
             _ => return unavailable(),
@@ -100,6 +104,56 @@ impl Backend {
         remove_hop_headers(&mut parts.headers);
         parts.version = Version::HTTP_11;
         Response::from_parts(parts, body.boxed_unsync())
+    }
+
+    pub async fn check_auth(&self, authorization: Option<&header::HeaderValue>) -> bool {
+        let Some(auth) = authorization else {
+            return false;
+        };
+        let Ok(raw) = auth.to_str() else {
+            return false;
+        };
+        if !raw.starts_with("Basic ") || raw.len() <= 6 {
+            return false;
+        }
+        let mut target = self.origin.clone().into_parts();
+        target.path_and_query = Some("/api/v1/auth/status".parse().expect("valid auth path"));
+        let Ok(uri) = Uri::from_parts(target) else {
+            return false;
+        };
+        let empty = Full::new(Bytes::new())
+            .map_err(|never| match never {})
+            .boxed_unsync();
+        let Ok(request) = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .version(Version::HTTP_11)
+            .header(header::AUTHORIZATION, auth.clone())
+            .header(header::ACCEPT, "application/json")
+            .body(empty)
+        else {
+            return false;
+        };
+        let response =
+            match tokio::time::timeout(AUTH_CHECK_TIMEOUT, self.client.request(request)).await {
+                Ok(Ok(resp)) => resp,
+                _ => return false,
+            };
+        if response.status() != StatusCode::OK {
+            return false;
+        }
+        let collected =
+            match tokio::time::timeout(AUTH_CHECK_TIMEOUT, response.into_body().collect()).await {
+                Ok(Ok(body)) => body.to_bytes(),
+                _ => return false,
+            };
+        if collected.len() > MAX_AUTH_CHECK_BODY_BYTES {
+            return false;
+        }
+        serde_json::from_slice::<serde_json::Value>(&collected)
+            .ok()
+            .and_then(|v| v.get("authenticated").and_then(serde_json::Value::as_bool))
+            == Some(true)
     }
 }
 

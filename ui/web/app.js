@@ -31,6 +31,7 @@ const overviewMetrics = new Map([
 const unitlessOverviewMetrics = new Set(['accepted-shares', 'rejected-shares', 'controller-load-average']);
 const overviewCountMetrics = new Set(['hashboard-count', 'chip-count']);
 const deviceTextMetrics = new Set(['device-model', 'firmware-version', 'controller-hostname', 'controller-kernel']);
+const extraOverviewMetrics = new Set(['frequency', 'pll-frequency', 'chip-frequency', 'pool-difficulty', 'pool-latency']);
 const serviceErrorKeys = new Map([
   ['invalid_scenario', 'errorInvalidScenario'],
   ['source_unavailable', 'errorUnavailable'],
@@ -187,16 +188,81 @@ function renderDeviceViews() {
   text('device-model', model || adapter || t('device'));
   text('header-board-adapter', adapter || '—');
   text('header-board-count', boards == null ? '—' : displayValue(boards));
+  if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
+  const fwEl = $('una-overview-firmware-version');
+  if (fwEl) fwEl.textContent = metricValue('firmware-version') || boardSupport?.installed?.revision || '—';
 }
 
 let boardSupport;
 let summarySourcesUnavailable = false;
+let lastPoolStats = { accepted: null, rejected: null, latency: null, difficulty: null };
+
+function formatHashrateDisplay(value, unit) {
+  const trimmed = typeof unit === 'string' ? unit.trim() : '';
+  if (Number.isFinite(value) && /^sol\/s$/i.test(trimmed) && value >= 1000) {
+    return { text: displayValue(Number((value / 1000).toFixed(1))), unit: 'kSol/s' };
+  }
+  return { text: displayValue(value), unit: trimmed };
+}
+
+function formatUptimeDisplay(value, unit) {
+  if (typeof value === 'string' && value.includes(':')) {
+    return { text: value, unit: '' };
+  }
+  if (!Number.isFinite(value) || value < 0) {
+    return { text: displayValue(value), unit: unit ?? '' };
+  }
+  const u = (unit ?? '').trim().toLowerCase();
+  let totalSeconds = null;
+  if (u === 'h' || u === 'hr' || u === 'hrs' || u === 'hour' || u === 'hours' || u === 'ч') {
+    totalSeconds = Math.round(value * 3600);
+  } else if (u === 'm' || u === 'min' || u === 'mins' || u === 'minute' || u === 'minutes' || u === 'мин') {
+    totalSeconds = Math.round(value * 60);
+  } else if (u === 's' || u === 'sec' || u === 'secs' || u === 'second' || u === 'seconds' || u === 'с') {
+    totalSeconds = Math.round(value);
+  } else if (u === 'd' || u === 'day' || u === 'days' || u === 'д') {
+    totalSeconds = Math.round(value * 86400);
+  }
+  if (totalSeconds === null) {
+    return { text: displayValue(value), unit: unit ?? '' };
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return { text: `${pad(hours)}:${pad(mins)}:${pad(secs)}`, unit: '' };
+}
 
 function renderComponentPresence() {
   const hasSources = $('component-grid').children.length > 0;
   const hasSolutions = ($('catalog-solutions-grid')?.children.length ?? 0) > 0;
   installedViews.components = hasSources || hasSolutions || Boolean(boardSupport);
   $('component-empty').hidden = installedViews.components || summarySourcesUnavailable;
+}
+
+function activeUnaTab() {
+  const tab = new URLSearchParams(location.search).get('tab');
+  return ['catalog', 'updates', 'ssh'].includes(tab) ? tab : 'overview';
+}
+
+function renderUnaTabs() {
+  const tab = activeUnaTab();
+  for (const name of ['overview', 'catalog', 'updates', 'ssh']) {
+    const panel = $(`una-tab-${name}`);
+    if (panel) panel.hidden = tab !== name;
+    const btn = $(`una-tab-btn-${name}`);
+    if (btn) {
+      btn.classList.toggle('active', tab === name);
+      btn.setAttribute('aria-selected', String(tab === name));
+    }
+  }
+  for (const link of document.querySelectorAll('a[data-una-tab]')) {
+    if (!link.dataset.unaTab) continue;
+    const isCurrent = main.dataset.view === 'components' && link.dataset.unaTab === tab;
+    link.classList.toggle('active', isCurrent);
+    if (isCurrent) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
 }
 
 function renderSummarySources(widgets, unavailable) {
@@ -251,6 +317,12 @@ function renderBoardSupport() {
   action.hidden = !kind;
   action.disabled = boardSupportBusy || boardSupportOffline || Boolean(boardSupportReboot);
   text('board-support-action', kind ? t(labels[kind]) : '');
+  const updateSummaryEl = $('una-overview-update-summary');
+  if (updateSummaryEl) {
+    updateSummaryEl.textContent = update?.revision
+      ? t('unaUpdateAvailableSummary', { version: update.revision })
+      : (boardSupport?.installed?.revision ? `${t('installedVersion')} ${boardSupport.installed.revision}` : t('unaUpdateUpToDate'));
+  }
   renderComponentPresence();
 }
 
@@ -340,19 +412,65 @@ async function changeBoardSupport() {
 function renderSummary({ widgets: contributions, observedAt }, unavailable = false) {
   const metrics = contributions.flatMap(widget => widget.metrics);
   const readings = uniqueReadings(metrics.filter(metric =>
-    overviewMetrics.has(metric.id) || overviewCountMetrics.has(metric.id) || deviceTextMetrics.has(metric.id)));
+    overviewMetrics.has(metric.id) || overviewCountMetrics.has(metric.id)
+    || deviceTextMetrics.has(metric.id) || extraOverviewMetrics.has(metric.id)));
   const used = new Set();
   for (const [id, target] of overviewMetrics) {
     const metric = readings.get(id);
     if (metric) used.add(metric);
     const available = hasReading(metric);
-    const unit = available ? (metric.unit ?? '') : '';
-    text(target, available ? displayValue(metric.value) : '—');
+    let shown = available ? displayValue(metric.value) : '—';
+    let unit = available ? (metric.unit ?? '') : '';
+    if (available && id === 'hashrate') {
+      const formatted = formatHashrateDisplay(metric.value, unit);
+      shown = formatted.text;
+      unit = formatted.unit;
+    } else if (available && id === 'uptime') {
+      const formatted = formatUptimeDisplay(metric.value, unit);
+      shown = formatted.text;
+      unit = formatted.unit;
+    }
+    text(target, shown);
     text(`${target}-unit`, unit);
     $(`${target}-unit`).hidden = !unit;
     const emptyNote = $(`${target}-empty`);
     if (emptyNote) emptyNote.hidden = available;
   }
+
+  // Consume PLL frequency into Hashrate subtitle so it does not spill into stray boxes.
+  const freqMetric = readings.get('frequency') || readings.get('pll-frequency') || readings.get('chip-frequency');
+  if (freqMetric) {
+    used.add(freqMetric);
+    const freqText = hasReading(freqMetric)
+      ? [displayValue(freqMetric.value), freqMetric.unit || 'MHz'].filter(Boolean).join(' ')
+      : '';
+    if ($('rate-method')) text('rate-method', freqText);
+  } else if ($('rate-method')) {
+    text('rate-method', '');
+  }
+
+  // Consume pool difficulty & latency + shares into Pool cards so they do not spill into stray boxes.
+  const diffMetric = readings.get('pool-difficulty');
+  if (diffMetric) used.add(diffMetric);
+  const latMetric = readings.get('pool-latency');
+  if (latMetric) used.add(latMetric);
+  const accMetric = readings.get('accepted-shares');
+  const rejMetric = readings.get('rejected-shares');
+  lastPoolStats = {
+    accepted: hasReading(accMetric) ? accMetric.value : null,
+    rejected: hasReading(rejMetric) ? rejMetric.value : null,
+    latency: hasReading(latMetric) ? [displayValue(latMetric.value), latMetric.unit].filter(Boolean).join(' ') : null,
+    difficulty: hasReading(diffMetric) ? displayValue(diffMetric.value) : null
+  };
+  const overviewDiff = $('overview-pool-diff');
+  if (overviewDiff) {
+    overviewDiff.hidden = !lastPoolStats.difficulty;
+    if (lastPoolStats.difficulty) overviewDiff.textContent = `Diff ${lastPoolStats.difficulty}`;
+  }
+  if ($('pools-stat-accepted')) text('pools-stat-accepted', lastPoolStats.accepted != null ? displayValue(lastPoolStats.accepted) : '—');
+  if ($('pools-stat-rejected')) text('pools-stat-rejected', lastPoolStats.rejected != null ? displayValue(lastPoolStats.rejected) : '—');
+  if ($('pools-stat-latency')) text('pools-stat-latency', lastPoolStats.latency || '—');
+
   $('energy-overview').hidden = !(readings.get('power') || readings.get('energy-today'));
   const hasChipTemperature = hasReading(readings.get('max-chip-temperature'));
   text('temperature-caption', hasChipTemperature ? t('temperatureCurrentMax') : '');
@@ -542,9 +660,15 @@ function refresh() {
   if (main.dataset.view === 'components' && typeof loadCatalogSolutions === 'function') {
     void loadCatalogSolutions();
   }
+  if ((main.dataset.view === 'system' || main.dataset.view === 'components') && typeof loadSshService === 'function') {
+    void loadSshService();
+  }
+  if ((main.dataset.view === 'hardware' || main.dataset.view === 'hashboards') && typeof loadCooling === 'function') {
+    void loadCooling();
+  }
   if (main.dataset.view === 'components' || main.dataset.view === 'system' || main.dataset.view === 'users'
-      || main.dataset.view === 'hardware' || main.dataset.view === 'debug' || main.dataset.view === 'summary'
-      || authState === 'unknown') {
+      || main.dataset.view === 'hardware' || main.dataset.view === 'hashboards' || main.dataset.view === 'debug'
+      || main.dataset.view === 'summary' || authState === 'unknown') {
     void loadAuthStatus();
   }
   if (main.dataset.view === 'components') void loadBoardSupport();
@@ -558,13 +682,17 @@ function viewFromLocation() {
 
 function restoreView() {
   const name = viewFromLocation();
-  if (name === restoredView) return;
+  if (name === restoredView) {
+    if (name === 'components') renderUnaTabs();
+    return;
+  }
   restoredView = name;
   const activeView = views[name];
   main.dataset.view = name;
   headerDevice.open = false;
   for (const view of Object.values(views)) view.section.classList.toggle('active', view === activeView);
   for (const link of document.querySelectorAll('a[data-view], a[data-shortcut], a[data-nav-route]')) {
+    if (link.dataset.unaTab) continue;
     const tab = link.dataset.view !== undefined;
     const active = viewNames[link.dataset.view ?? link.dataset.goto] === name;
     link.classList.toggle('active', active);
@@ -573,6 +701,14 @@ function restoreView() {
       link.tabIndex = active ? 0 : -1;
     } else if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
+  }
+  if (name === 'components') renderUnaTabs();
+  else {
+    for (const link of document.querySelectorAll('a[data-una-tab]')) {
+      if (!link.dataset.unaTab) continue;
+      link.classList.remove('active');
+      link.removeAttribute('aria-current');
+    }
   }
   const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
@@ -717,6 +853,104 @@ function renderAuth() {
   if (saveButton) saveButton.disabled = authSaving;
   if (typeof renderInitialPasswordBanner === 'function') renderInitialPasswordBanner();
   if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
+  if (typeof renderHeaderAlerts === 'function') renderHeaderAlerts();
+  if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
+}
+
+function collectActiveAlerts() {
+  const list = [];
+  const seen = new Set();
+  const pushAlert = item => {
+    const key = `${item.id || ''}:${item.message || ''}`;
+    if (seen.has(key) || !item.message) return;
+    seen.add(key);
+    list.push(item);
+  };
+  if (authState === 'authenticated' && (authStatus?.initial_password === true || authStatus?.initialPassword === true)) {
+    pushAlert({
+      id: 'initial-password',
+      severity: 'warning',
+      title: t('alertsDefaultPasswordTitle'),
+      message: t('alertsDefaultPasswordBody'),
+      action: 'password'
+    });
+  }
+  if (authStatus?.last_error && typeof authStatus.last_error === 'string' && authStatus.last_error.trim()) {
+    pushAlert({
+      id: 'last-error',
+      severity: 'danger',
+      title: t('overviewErrorTitle'),
+      message: authStatus.last_error.trim(),
+      href: '/overview/hardware',
+      goto: 'hardware'
+    });
+  }
+  if (Array.isArray(authStatus?.alerts)) {
+    for (const alert of authStatus.alerts) {
+      const msg = typeof alert === 'string' ? alert : (alert?.message || alert?.detail || alert?.title || '');
+      if (!msg) continue;
+      pushAlert({
+        id: alert?.id || msg,
+        severity: alert?.severity === 'error' || alert?.severity === 'critical' ? 'danger' : 'warning',
+        title: alert?.title || t('alertsHardwareTitle'),
+        message: msg,
+        href: '/overview/hashboards',
+        goto: 'boards'
+      });
+    }
+  }
+  if (typeof getChipAnomalyAlerts === 'function') {
+    for (const anomaly of getChipAnomalyAlerts()) {
+      pushAlert(anomaly);
+    }
+  }
+  if (typeof getDebugAlerts === 'function') {
+    for (const dbgAlert of getDebugAlerts()) {
+      pushAlert(dbgAlert);
+    }
+  }
+  return list;
+}
+
+function renderHeaderAlerts() {
+  const badge = $('header-alerts-badge');
+  const listEl = $('header-alerts-list');
+  const emptyEl = $('header-alerts-empty');
+  if (!badge || !listEl) return;
+  const alerts = collectActiveAlerts();
+  badge.hidden = alerts.length === 0;
+  badge.textContent = alerts.length > 99 ? '99+' : String(alerts.length);
+  if (emptyEl) emptyEl.hidden = alerts.length > 0;
+  listEl.replaceChildren();
+  for (const alert of alerts) {
+    const li = element('li', `alert-item alert-${alert.severity || 'warning'}`);
+    const body = element('div', 'alert-item-body');
+    if (alert.title) body.append(element('strong', '', alert.title));
+    body.append(element('p', '', alert.message));
+    li.append(body);
+    if (alert.action === 'password') {
+      const btn = element('button', 'secondary-button btn-sm', t('initialPasswordSetNow'));
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        const pop = $('header-alerts-popover');
+        if (pop) pop.hidden = true;
+        $('header-alerts-btn')?.setAttribute('aria-expanded', 'false');
+        $('initial-password-open-btn')?.click();
+      });
+      li.append(btn);
+    } else if (alert.goto) {
+      const link = element('a', 'text-button btn-sm', t('alertsInspect'));
+      link.href = alert.href || '/overview/hashboards';
+      link.dataset.goto = alert.goto;
+      link.addEventListener('click', () => {
+        const pop = $('header-alerts-popover');
+        if (pop) pop.hidden = true;
+        $('header-alerts-btn')?.setAttribute('aria-expanded', 'false');
+      });
+      li.append(link);
+    }
+    listEl.append(li);
+  }
 }
 
 function refreshAfterSignIn() {
@@ -935,6 +1169,42 @@ function bindAuth() {
         const input = $('auth-new-password');
         if (input && !input.closest('[hidden]')) input.focus();
       }, 60);
+    });
+  }
+  const alertsBtn = $('header-alerts-btn');
+  const alertsPopover = $('header-alerts-popover');
+  if (alertsBtn && alertsPopover) {
+    alertsBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      const open = alertsPopover.hidden;
+      alertsPopover.hidden = !open;
+      alertsBtn.setAttribute('aria-expanded', String(open));
+      if (open) renderHeaderAlerts();
+    });
+    document.addEventListener('click', event => {
+      if (!alertsPopover.hidden && !alertsPopover.contains(event.target) && !alertsBtn.contains(event.target)) {
+        alertsPopover.hidden = true;
+        alertsBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !alertsPopover.hidden) {
+        alertsPopover.hidden = true;
+        alertsBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+  for (const btn of document.querySelectorAll('[data-una-tab-switch]')) {
+    if (!btn.dataset.unaTabSwitch) continue;
+    btn.addEventListener('click', () => {
+      const targetTab = btn.dataset.unaTabSwitch;
+      const url = new URL(location.href);
+      url.pathname = '/overview/components';
+      if (targetTab === 'overview') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', targetTab);
+      history.pushState(null, '', url.href);
+      restoreView();
+      renderUnaTabs();
     });
   }
 }

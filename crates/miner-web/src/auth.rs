@@ -244,6 +244,9 @@ impl Upstream {
             if let Some(last_error) = status.get("last_error").filter(|v| !v.is_null()) {
                 map.insert("last_error".to_owned(), last_error.clone());
             }
+            if let Some(alerts) = status.get("alerts").filter(|v| v.is_array()) {
+                map.insert("alerts".to_owned(), alerts.clone());
+            }
         }
         Ok(payload)
     }
@@ -402,6 +405,9 @@ mod tests {
                                 "telemetry_metrics": true,
                                 "debug_diagnostics": false
                             },
+                            "alerts": [
+                                {"id": "chip-temp", "severity": "warning", "message": "Chip temperature high"}
+                            ],
                             "settings_writes": {"blocked": false},
                             "device": {"ui_runtime_mode": "installed"}
                         }),
@@ -472,6 +478,7 @@ mod tests {
         assert_eq!(v["modules"]["ssh_service"], true);
         assert_eq!(v["modules"]["telemetry_metrics"], true);
         assert_eq!(v["modules"]["debug_diagnostics"], false);
+        assert_eq!(v["alerts"][0]["id"], "chip-temp");
     }
 
     #[test]
