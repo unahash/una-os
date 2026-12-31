@@ -365,7 +365,671 @@
   gap: 8px;
   align-items: center;
 }
+
+/* ============================================================================
+   Non-Overview Layout Polish, Semantic Badges & Stages 2–4 Components
+   ============================================================================ */
+.tabular-nums,
+.num-cell {
+  font-variant-numeric: tabular-nums;
+}
+.num-cell {
+  text-align: end;
+  white-space: nowrap;
+}
+.hw-err-cell,
+.hw-err-text {
+  color: var(--theme-warning, #edbc72);
+  font-weight: 600;
+}
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  min-block-size: 32px;
+}
+.tag-good {
+  color: var(--status-good-ink);
+  background: var(--status-good-surface);
+  border: 1px solid var(--theme-good-line, #506d65);
+}
+.tag-warning {
+  color: var(--theme-warning, #edbc72);
+  background: var(--theme-warning-surface, #342b1d);
+  border: 1px solid var(--theme-warning-line, #59472d);
+}
+.tag-accent {
+  color: var(--accent-ink);
+  background: var(--accent-surface);
+  border: 1px solid var(--line);
+}
+.field-hint {
+  display: block;
+  font-size: 12px;
+  color: var(--subtle);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+
+/* Normalize Settings Cards & Forms across all non-Overview pages */
+.settings-panel .settings-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.settings-panel .settings-card > .panel-heading {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.settings-panel .settings-card > .panel-heading h2,
+.settings-panel .settings-card > .panel-heading h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings-panel .settings-card > .settings-body {
+  padding: 18px 22px 22px;
+}
+.settings-panel .settings-card > .settings-pairs {
+  padding: 6px 22px 16px;
+}
+.settings-panel .settings-card > .settings-pairs > div:first-child {
+  border-top: 0;
+}
+.settings-panel .settings-card .settings-pairs + .settings-body {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.settings-panel .settings-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px 16px;
+  align-items: start;
+  margin: 0 0 16px;
+}
+.settings-panel .settings-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--subtle);
+  min-width: 0;
+}
+.settings-panel form input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+.settings-panel form select,
+.settings-panel form textarea,
+.initial-password-banner form input {
+  width: 100%;
+  min-block-size: 38px;
+  padding: 8px 11px;
+  margin: 0;
+  border: 1px solid var(--line-input);
+  border-radius: 7px;
+  background: var(--surface-inset);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.settings-panel form textarea {
+  min-block-size: 76px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settings-panel .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 16px;
+}
+.settings-panel .table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.settings-panel table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.settings-panel th,
+.settings-panel td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.settings-panel tbody tr:last-child th,
+.settings-panel tbody tr:last-child td {
+  border-bottom: 0;
+}
+.settings-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+  gap: 18px;
+}
+.table-actions-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Profiles & Pools polish */
+.profile-strip {
+  padding: 18px 22px;
+  gap: 16px 24px;
+  align-items: start;
+}
+.profile-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.profile-strip select,
+.profile-strip button {
+  max-width: 280px;
+}
+.pool-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.pool-editor {
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.pool-editor .settings-fields {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 0;
+  gap: 10px;
+}
+
+/* Hashboard cards & chip table polish */
+.board-card-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.board-quick-unit {
+  color: var(--subtle);
+}
+#view-boards .board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+#view-boards .board-card {
+  padding: 16px 18px;
+}
+#view-boards .table-scroll {
+  overflow-x: auto;
+}
+
+/* Immediate Initial Password Setup Banner */
+.initial-password-banner {
+  margin-bottom: 18px;
+  padding: 18px 22px;
+  border: 1px solid var(--theme-warning-line, #59472d);
+  background: var(--theme-warning-surface, #342b1d);
+  border-radius: 12px;
+}
+.initial-password-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+.initial-password-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.initial-password-copy h2 {
+  font-size: 16px;
+  color: var(--ink);
+}
+.initial-password-panel {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--theme-warning-line, #59472d);
+}
+.initial-password-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px 16px;
+  margin-bottom: 14px;
+}
+.initial-password-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-bottom: 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--theme-good-line, #506d65);
+  background: var(--status-good-surface);
+  color: var(--status-good-ink);
+  border-radius: 12px;
+}
+
+/* Overview Error Banner & Chart Module Note */
+.overview-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--theme-danger-line, #57393c);
+  background: var(--theme-danger-surface, #302327);
+  color: var(--theme-danger, #e19c9c);
+}
+.overview-error-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chart-module-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 23px 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+/* Catalog Page: Full-width structured Services/Solutions + OTA + Sources */
+.catalog-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+.catalog-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.catalog-section .section-title {
+  margin: 0;
+}
+.catalog-section .section-title p {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.catalog-solutions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+.solution-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+.solution-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.solution-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.solution-kind {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--subtle);
+}
+.solution-card-title h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.solution-summary {
+  font-size: 13px;
+  color: var(--subtle);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.solution-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.ota-update-card {
+  width: 100%;
+}
+.ota-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.ota-version-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px 24px;
+}
+.ota-version-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-inset);
+}
+.ota-version-item .market-version {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.catalog-sources-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+
+/* System -> SSH Service Card */
+.ssh-service-card {
+  grid-column: 1 / -1;
+}
+.ssh-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-bottom: 10px;
+}
+.ssh-pw-check {
+  font-size: 13px;
+  color: var(--ink);
+}
+.ssh-keys-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ssh-keys-section h3 {
+  margin-bottom: 10px;
+}
+.ssh-keys-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ssh-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-inset);
+}
+.ssh-key-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.ssh-key-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ssh-key-fp {
+  font-size: 12px;
+  color: var(--subtle);
+  overflow-wrap: anywhere;
+}
+.ssh-add-key-form {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ssh-add-key-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--subtle);
+}
+
+/* System -> Users Page */
+.users-layout {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+.user-name-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.users-editor-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.auth-password-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
+/* Hardware -> Cooling & Fan Control Card */
+.cooling-heading-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cooling-live-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.cooling-live-strip .field-label {
+  margin-bottom: 0;
+}
+.cooling-fan-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cooling-settings-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.cooling-mode-field {
+  grid-column: 1 / -1;
+}
+.cooling-curve-block {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cooling-curve-block h3 {
+  margin-bottom: 10px;
+}
+.cooling-curve-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.cooling-curve-point {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-inset);
+}
+.cooling-curve-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.cooling-curve-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+/* Hardware -> Debug Diagnostics Page */
+.debug-empty-card {
+  max-width: 640px;
+  margin: 24px auto;
+}
+.debug-empty-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 36px 24px !important;
+}
+.debug-empty-body p {
+  max-width: 48ch;
+}
+.debug-empty-body .form-actions {
+  justify-content: center;
+}
+.debug-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.debug-toolbar .overview-error-banner {
+  margin-bottom: 0;
+  flex: 1 1 320px;
+}
+.debug-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.debug-summary-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  margin-bottom: 0;
+}
+.debug-metric-sm {
+  font-size: 22px;
+  letter-spacing: -0.4px;
+}
+.debug-boards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+.debug-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 16px;
+}
+.debug-subbox {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-inset);
+}
+.debug-subbox h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.debug-kv {
+  padding: 0 !important;
+}
+.debug-kv > div {
+  padding: 5px 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  font-size: 12px;
+}
+.debug-kv > div:first-child {
+  border-top: 0;
+}
+
+@media (max-width: 960px) {
+  .users-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cooling-curve-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 760px) {
+  .settings-panel .settings-card > .panel-heading {
+    padding: 14px 16px;
+  }
+  .settings-panel .settings-card > .settings-body {
+    padding: 14px 16px 16px;
+  }
+  .settings-panel .settings-card > .settings-pairs {
+    padding: 4px 16px 12px;
+  }
+  .chart-module-note {
+    margin: 0 14px 10px;
+  }
+  .initial-password-banner {
+    padding: 14px 16px;
+  }
   #locale-select {
     min-block-size: 44px;
   }

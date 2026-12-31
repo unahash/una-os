@@ -39,6 +39,14 @@ function renderSummaryBoardCounts(boards, chips) {
   renderOverviewBoards();
 }
 
+const numericChipFields = new Set([
+  'frequency_mhz', 'valid_solutions', 'valid_hour', 'hw_errors', 'temperature', 'hashrate'
+]);
+
+function isNumericChipField(field) {
+  return numericChipFields.has(field?.id) || Boolean(field?.unit);
+}
+
 function renderBoardCards(cards, schema, boards) {
   cards.replaceChildren();
   for (const board of boards) {
@@ -47,14 +55,21 @@ function renderBoardCards(cards, schema, boards) {
     const header = element('header');
     const title = element('div', 'board-name');
     title.append(icon('chip'), element('span', '', board.label));
-    header.append(title, element('span', 'tag', t('chipCount', { count: displayValue(board.chips.length) })));
+    const badges = element('div', 'board-card-tags');
+    const hwErr = Number(board.values?.hw_errors ?? 0);
+    if (Number.isFinite(hwErr) && hwErr > 0) {
+      badges.append(element('span', 'tag tag-warning tabular-nums', `HW ${displayValue(hwErr)}`));
+    }
+    badges.append(element('span', 'tag tabular-nums', t('chipCount', { count: displayValue(board.chips.length) })));
+    header.append(title, badges);
     card.append(header);
 
     for (const field of schema.fields) {
       const row = element('div', 'board-quick-chip');
       const value = fieldValue(board.values, field.id);
-      row.append(element('span', '', field.label), element('strong', '', displayValue(value)),
-        element('span', '', value === null ? '' : field.unit));
+      const valNode = element('strong', field.id === 'hw_errors' && Number(value) > 0 ? 'tabular-nums hw-err-text' : 'tabular-nums', displayValue(value));
+      row.append(element('span', '', field.label), valNode,
+        element('span', 'board-quick-unit', value === null ? '' : (field.unit || '')));
       card.append(row);
     }
     cards.append(card);
@@ -79,7 +94,10 @@ function renderBoardTable() {
     for (const field of fields) {
       const value = fieldValue(chip.values, field.id);
       const display = displayValue(value);
-      row.append(element('td', '', value !== null && field.unit ? `${display} ${field.unit}` : display));
+      const numeric = isNumericChipField(field) || typeof value === 'number';
+      const isHwWarn = field.id === 'hw_errors' && Number(value) > 0;
+      const cls = [numeric ? 'num-cell' : '', isHwWarn ? 'hw-err-cell' : ''].filter(Boolean).join(' ');
+      row.append(element('td', cls, value !== null && field.unit ? `${display} ${field.unit}` : display));
     }
     return row;
   }));
@@ -128,9 +146,12 @@ function renderHashboards(data, unavailable = false) {
     boardFilter.replaceChildren(new Option(t('allBoards'), ''), ...boards.map(board => new Option(board.label, board.id)));
     boardFilter.value = boards.some(board => board.id === selected) ? selected : '';
     boardPage = 0;
-    const headings = [t('boardChip'), ...data.schema.chipFields.map(field => field.label)];
-    $('chip-table-heading').replaceChildren(...headings.map(label => {
-      const cell = element('th', '', label);
+    const headings = [
+      { label: t('boardChip'), numeric: false },
+      ...data.schema.chipFields.map(field => ({ label: field.label, numeric: isNumericChipField(field) }))
+    ];
+    $('chip-table-heading').replaceChildren(...headings.map(({ label, numeric }) => {
+      const cell = element('th', numeric ? 'num-cell' : '', label);
       cell.scope = 'col';
       return cell;
     }));

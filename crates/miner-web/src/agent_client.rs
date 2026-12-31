@@ -19,7 +19,14 @@ use ureq::{
 };
 
 pub const DEFAULT_GUEST_HOST: &str = "antminer-z15e.local";
-const MAX_AGENT_RESPONSE_BYTES: u64 = 1024 * 1024;
+const MAX_AGENT_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawAgentResponse {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentError {
@@ -284,12 +291,112 @@ impl BoardAgentClient {
                 .header("Host", self.guest_host.as_str())
                 .header("Authorization", auth.clone())
                 .header("Origin", format!("http://{}", self.guest_host))
-                // Wire CSRF header expected by the loopback board-support agent on hardware.
+                // Wire CSRF headers expected by the loopback board-support agent on hardware.
                 .header("X-Z15e-Token", csrf)
+                .header("X-UNA-Request-Token", csrf)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .send(body.to_string()),
         )
+    }
+
+    pub fn forward_raw(
+        &self,
+        method: &str,
+        path: &str,
+        auth: Option<&HeaderValue>,
+        csrf: Option<&str>,
+        accept: &str,
+        body: Option<&[u8]>,
+    ) -> Result<RawAgentResponse, AgentError> {
+        let url = format!("{}{path}", self.origin);
+        let result = match method {
+            "GET" | "HEAD" => {
+                let mut req = self
+                    .client
+                    .get(&url)
+                    .header("Host", self.guest_host.as_str())
+                    .header("X-Z15e-Status", "summary")
+                    .header("Accept", accept);
+                if let Some(auth) = auth {
+                    req = req.header("Authorization", auth.clone());
+                }
+                req.call()
+            }
+            "POST" => {
+                let mut req = self
+                    .client
+                    .post(&url)
+                    .header("Host", self.guest_host.as_str())
+                    .header("Origin", format!("http://{}", self.guest_host))
+                    .header("Accept", accept);
+                if let Some(auth) = auth {
+                    req = req.header("Authorization", auth.clone());
+                }
+                if let Some(csrf) = csrf {
+                    req = req
+                        .header("X-Z15e-Token", csrf)
+                        .header("X-UNA-Request-Token", csrf);
+                }
+                let payload = body.unwrap_or(b"{}");
+                req = req.header("Content-Type", "application/json");
+                req.send(payload)
+            }
+            "DELETE" => {
+                let mut req = self
+                    .client
+                    .delete(&url)
+                    .header("Host", self.guest_host.as_str())
+                    .header("Origin", format!("http://{}", self.guest_host))
+                    .header("Accept", accept);
+                if let Some(auth) = auth {
+                    req = req.header("Authorization", auth.clone());
+                }
+                if let Some(csrf) = csrf {
+                    req = req
+                        .header("X-Z15e-Token", csrf)
+                        .header("X-UNA-Request-Token", csrf);
+                }
+                if let Some(payload) = body.filter(|b| !b.is_empty()) {
+                    let mut raw_req = self
+                        .client
+                        .delete(&url)
+                        .force_send_body()
+                        .header("Host", self.guest_host.as_str())
+                        .header("Origin", format!("http://{}", self.guest_host))
+                        .header("Accept", accept)
+                        .header("Content-Type", "application/json");
+                    if let Some(auth) = auth {
+                        raw_req = raw_req.header("Authorization", auth.clone());
+                    }
+                    if let Some(csrf) = csrf {
+                        raw_req = raw_req
+                            .header("X-Z15e-Token", csrf)
+                            .header("X-UNA-Request-Token", csrf);
+                    }
+                    raw_req.send(payload)
+                } else {
+                    req.call()
+                }
+            }
+            _ => return Err(AgentError::Invalid),
+        };
+        let mut response = result.map_err(|_| AgentError::Unavailable)?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("application/json; charset=utf-8")
+            .to_owned();
+        let bytes = read_bounded(response.body_mut().as_reader(), MAX_AGENT_RESPONSE_BYTES)
+            .map_err(|_| AgentError::Unavailable)?;
+        Ok(RawAgentResponse {
+            status,
+            content_type,
+            body: bytes,
+        })
     }
 
     pub fn fetch_csrf_token(&self, auth: &HeaderValue) -> Result<String, AgentError> {

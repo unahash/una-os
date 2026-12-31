@@ -14,6 +14,7 @@ const overviewHistory = (() => {
   let mode = 'temperature';
   let failed = false;
   let received = false;
+  let telemetryModuleDisabled = false;
 
   function svgNode(name, attributes, value) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
@@ -43,6 +44,8 @@ const overviewHistory = (() => {
   }
 
   function render() {
+    const moduleNote = $('history-module-note');
+    if (moduleNote) moduleNote.hidden = !telemetryModuleDisabled;
     if (!received) return;
     const points = series[mode];
     const latest = points.at(-1);
@@ -140,6 +143,62 @@ const overviewHistory = (() => {
     render();
   }
 
+  function mergeSeriesPoints(name, incoming, unit) {
+    if (!incoming.length) return;
+    const now = Date.now();
+    const cutoff = now - 60 * minute;
+    const byTime = new Map();
+    for (const pt of series[name]) {
+      if (pt.at >= cutoff && pt.at <= now + minute) byTime.set(pt.at, pt);
+    }
+    for (const pt of incoming) {
+      if (pt.at >= cutoff && pt.at <= now + minute && Number.isFinite(pt.value)) {
+        byTime.set(pt.at, { at: pt.at, value: pt.value, unit, origin: 'telemetry-history' });
+      }
+    }
+    const sorted = [...byTime.values()].sort((a, b) => a.at - b.at);
+    const trimmed = sorted.length > maximumSamples ? sorted.slice(sorted.length - maximumSamples) : sorted;
+    let prev;
+    for (const pt of trimmed) {
+      pt.previous = prev?.at;
+      pt.connected = Boolean(prev && prev.unit === pt.unit && pt.at - prev.at <= 3 * minute);
+      prev = pt;
+    }
+    series[name] = trimmed;
+    interrupted[name] = false;
+  }
+
+  function ingestTelemetryHistory(payload) {
+    const samples = Array.isArray(payload) ? payload
+      : Array.isArray(payload?.local_history) ? payload.local_history : [];
+    if (!samples.length) return;
+    const temps = [];
+    const rates = [];
+    for (const sample of samples) {
+      const ts = Number(sample?.ts_unix);
+      if (!Number.isFinite(ts) || ts <= 0) continue;
+      const at = ts > 1e12 ? ts : ts * 1000;
+      if (sample.max_temp_c !== null && sample.max_temp_c !== undefined && Number.isFinite(Number(sample.max_temp_c))) {
+        temps.push({ at, value: Number(sample.max_temp_c) });
+      }
+      if (sample.hashrate_sol_s !== null && sample.hashrate_sol_s !== undefined && Number.isFinite(Number(sample.hashrate_sol_s))) {
+        rates.push({ at, value: Number(sample.hashrate_sol_s) });
+      }
+    }
+    if (temps.length || rates.length) {
+      received = true;
+      mergeSeriesPoints('temperature', temps, '°C');
+      mergeSeriesPoints('rate', rates, 'Sol/s');
+      render();
+    }
+  }
+
+  function setTelemetryModuleUnavailable(disabled) {
+    telemetryModuleDisabled = Boolean(disabled);
+    const moduleNote = $('history-module-note');
+    if (moduleNote) moduleNote.hidden = !telemetryModuleDisabled;
+  }
+
   for (const name of Object.keys(metricIds)) {
     $(`chart-${name}`).addEventListener('click', () => {
       mode = name;
@@ -156,5 +215,5 @@ const overviewHistory = (() => {
     new ResizeObserver(() => { if (svg.getBoundingClientRect().width) render(); }).observe(svg.parentElement);
   }
 
-  return { update, render };
+  return { update, render, ingestTelemetryHistory, setTelemetryModuleUnavailable };
 })();

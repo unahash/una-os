@@ -8,7 +8,7 @@ const mobileMenu = $('una-menu');
 const mobileNavigation = matchMedia('(max-width: 760px)');
 const scenario = new URLSearchParams(location.search).get('scenario');
 const viewNames = { overview: 'summary', boards: 'hashboards', profiles: 'profiles', pools: 'pools',
-  hardware: 'hardware', scanner: 'scanner', system: 'system', components: 'components' };
+  hardware: 'hardware', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
 const overviewMetrics = new Map([
   ['hashrate', 'rate'],
   ['max-chip-temperature', 'temperature'],
@@ -48,7 +48,7 @@ const statusLabels = {
 };
 let restoredView;
 let deviceReadings = new Map();
-const installedViews = { profiles: false, pools: false, hardware: false, scanner: false, system: false, components: false };
+const installedViews = { profiles: false, pools: false, hardware: false, scanner: false, debug: false, system: false, users: false, components: false };
 const views = {
   summary: {
     section: $('view-overview'),
@@ -86,10 +86,20 @@ const views = {
     title: t('scannerTitle'),
     description: t('scannerDescription')
   },
+  debug: {
+    section: $('view-debug'),
+    title: t('debugTitle'),
+    description: t('debugDescription')
+  },
   system: {
     section: $('view-system'),
     title: t('system'),
     description: t('systemDescription')
+  },
+  users: {
+    section: $('view-users'),
+    title: t('usersTitle'),
+    description: t('usersDescription')
   },
   components: {
     section: $('view-components'),
@@ -184,7 +194,8 @@ let summarySourcesUnavailable = false;
 
 function renderComponentPresence() {
   const hasSources = $('component-grid').children.length > 0;
-  installedViews.components = hasSources || Boolean(boardSupport);
+  const hasSolutions = ($('catalog-solutions-grid')?.children.length ?? 0) > 0;
+  installedViews.components = hasSources || hasSolutions || Boolean(boardSupport);
   $('component-empty').hidden = installedViews.components || summarySourcesUnavailable;
 }
 
@@ -466,10 +477,43 @@ async function load(name) {
   }
 }
 
+let telemetryHistoryLoading = false;
+
+async function loadTelemetryHistory() {
+  if (telemetryHistoryLoading || typeof overviewHistory?.ingestTelemetryHistory !== 'function') return;
+  telemetryHistoryLoading = true;
+  try {
+    const response = await fetch('/api/v1/telemetry/history', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      headers: { Accept: 'application/json' }
+    });
+    if (response.status === 503) {
+      const err = await response.json().catch(() => null);
+      if (err?.error === 'module_unavailable' || err?.error?.code === 'module_unavailable') {
+        overviewHistory.setTelemetryModuleUnavailable(true);
+      }
+      return;
+    }
+    if (!response.ok) return;
+    const data = await response.json().catch(() => null);
+    overviewHistory.setTelemetryModuleUnavailable(false);
+    if (data) overviewHistory.ingestTelemetryHistory(data);
+  } catch {
+    // Keep live summary points if history endpoint is temporarily unreachable.
+  } finally {
+    telemetryHistoryLoading = false;
+  }
+}
+
 function refresh() {
   if (document.hidden) return;
   load('summary');
   load('hashboards');
+  if (main.dataset.view === 'summary') {
+    void loadTelemetryHistory();
+  }
   if (main.dataset.view === 'profiles' || main.dataset.view === 'summary' || main.dataset.demoOperating
       || (!operatingAvailable && !operatingAuthRequired)) {
     void loadOperating();
@@ -478,12 +522,29 @@ function refresh() {
       || (!poolConfigAvailable && !poolConfigAuthRequired)) {
     void loadPoolConfig();
   }
-  if (main.dataset.view === 'scanner') {
+  if (main.dataset.view === 'scanner' && typeof loadScannerStatus === 'function') {
     void loadScannerStatus().then(() => {
-      if (scannerAvailable) void loadScannerReports();
+      if (scannerAvailable && typeof loadScannerReports === 'function') void loadScannerReports();
     });
   }
-  if (main.dataset.view === 'components' || main.dataset.view === 'system' || authState === 'unknown') {
+  if (main.dataset.view === 'hardware' && typeof loadCooling === 'function') {
+    void loadCooling();
+  }
+  if (main.dataset.view === 'debug' && typeof loadDebugPage === 'function') {
+    void loadDebugPage();
+  }
+  if (main.dataset.view === 'users' && typeof loadUsers === 'function') {
+    void loadUsers();
+  }
+  if (main.dataset.view === 'system' && typeof loadSshService === 'function') {
+    void loadSshService();
+  }
+  if (main.dataset.view === 'components' && typeof loadCatalogSolutions === 'function') {
+    void loadCatalogSolutions();
+  }
+  if (main.dataset.view === 'components' || main.dataset.view === 'system' || main.dataset.view === 'users'
+      || main.dataset.view === 'hardware' || main.dataset.view === 'debug' || main.dataset.view === 'summary'
+      || authState === 'unknown') {
     void loadAuthStatus();
   }
   if (main.dataset.view === 'components') void loadBoardSupport();
@@ -513,7 +574,7 @@ function restoreView() {
     } else if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware' }[name] ?? name;
+  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
   for (const [groupName, navigation] of Object.entries(navigationGroups)) {
     navigation.toggle.classList.toggle('active', groupName === group);
@@ -630,7 +691,8 @@ function renderAuth() {
   const headerUserPill = $('header-user-pill');
   const rebootCard = $('system-reboot-card');
   const rebootBtn = $('system-reboot-button');
-  const isDefault = authState === 'authenticated' && authStatus?.initialPassword === true;
+  const isDefault = authState === 'authenticated'
+    && (authStatus?.initialPassword === true || authStatus?.initial_password === true);
   const isAdmin = authState === 'authenticated' && authStatus?.role === 'admin';
   if (card) card.hidden = authState === 'unknown' || authState === 'unavailable';
   if (signInBox) signInBox.hidden = authState !== 'unauthenticated';
@@ -653,6 +715,7 @@ function renderAuth() {
     if (form) form.hidden = authStatus.role !== 'admin';
   }
   if (saveButton) saveButton.disabled = authSaving;
+  if (typeof renderInitialPasswordBanner === 'function') renderInitialPasswordBanner();
   if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
 }
 
@@ -664,6 +727,12 @@ function refreshAfterSignIn() {
       if (typeof loadScannerReports === 'function' && scannerAvailable) void loadScannerReports();
     });
   }
+  if (typeof loadUsers === 'function' && main.dataset.view === 'users') void loadUsers(false);
+  if (typeof loadCatalogSolutions === 'function') void loadCatalogSolutions(false);
+  if (typeof loadSshService === 'function') void loadSshService(false);
+  if (typeof loadCooling === 'function') void loadCooling(false);
+  if (typeof loadDebugPage === 'function' && main.dataset.view === 'debug') void loadDebugPage(false);
+  void loadTelemetryHistory();
   void loadBoardSupport(false);
 }
 
@@ -701,7 +770,7 @@ async function loadAuthStatus(authenticate = false, messageTargetId = 'auth-sign
     authState = 'authenticated';
     authStatus = data;
     authPasswordUpdated = false;
-    for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message']) {
+    for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message', 'users-auth-message', 'debug-auth-message']) {
       if ($(id)) text(id, '');
     }
     if (authenticate || wasUnauth) {
@@ -825,7 +894,7 @@ async function savePassword(event) {
     if ($('auth-new-password')) $('auth-new-password').value = '';
     if ($('auth-confirm-password')) $('auth-confirm-password').value = '';
     authPasswordUpdated = true;
-    if (authStatus) authStatus = { ...authStatus, initialPassword: false };
+    if (authStatus) authStatus = { ...authStatus, initialPassword: false, initial_password: false };
     text('auth-password-message', t('authPasswordUpdated'));
     renderAuth();
   } catch {
@@ -879,5 +948,7 @@ bindOperating();
 bindPoolConfig();
 bindAuth();
 if (typeof bindScanner === 'function') bindScanner();
+if (typeof bindServices === 'function') bindServices();
+if (typeof bindDebug === 'function') bindDebug();
 restoreView();
 window.setInterval(refresh, 5000);

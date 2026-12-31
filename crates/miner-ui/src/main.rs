@@ -80,7 +80,9 @@ async fn main() -> io::Result<()> {
 }
 
 fn is_allowed_api_path(path: &str, demo_operating: bool) -> bool {
-    path.starts_with("/api/v1/") || (demo_operating && path.starts_with("/api/demo/"))
+    path.starts_with("/api/v1/")
+        || path == "/metrics"
+        || (demo_operating && path.starts_with("/api/demo/"))
 }
 
 impl App {
@@ -418,6 +420,80 @@ mod tests {
         assert!(js_resp.starts_with("HTTP/1.1 200"));
         assert!(js_resp.contains("text/javascript; charset=utf-8"));
         assert!(js_resp.contains("/api/v1/scanner"));
+
+        let _ = ui_task.await;
+    }
+
+    #[tokio::test]
+    async fn users_debug_views_metrics_and_new_scripts_are_served_with_strict_csp() {
+        assert!(assets::is_view(assets::USERS));
+        assert!(assets::is_view(assets::DEBUG));
+        assert!(is_allowed_api_path("/metrics", false));
+        assert!(is_allowed_api_path("/api/v1/users", false));
+        assert!(is_allowed_api_path("/api/v1/cooling", false));
+        assert!(is_allowed_api_path("/api/v1/catalog/solutions", false));
+        assert!(is_allowed_api_path("/api/v1/services/ssh", false));
+        assert!(is_allowed_api_path("/api/v1/telemetry/history", false));
+        assert!(is_allowed_api_path("/api/v1/debug/snapshot", false));
+        assert!(is_allowed_api_path("/api/v1/debug/inventory", false));
+
+        let ui_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ui_addr = ui_listener.local_addr().unwrap();
+        let app = Arc::new(App {
+            backend: proxy::Backend::new("http://127.0.0.1:1").unwrap(),
+            demo_operating: false,
+        });
+        let app_srv = Arc::clone(&app);
+
+        let ui_task = tokio::spawn(async move {
+            for _ in 0..4 {
+                let (socket, _) = ui_listener.accept().await.unwrap();
+                let app = Arc::clone(&app_srv);
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let app = Arc::clone(&app);
+                    async move { Ok::<_, Infallible>(app.handle(req).await) }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            }
+        });
+
+        let send = |raw: &'static str| async move {
+            let mut client = tokio::net::TcpStream::connect(ui_addr).await.unwrap();
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).await.unwrap();
+            resp
+        };
+
+        let users_resp =
+            send("GET /overview/users HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(users_resp.starts_with("HTTP/1.1 200"));
+        assert!(users_resp.contains("data-view=\"users\""));
+        assert!(users_resp.contains("<script src=\"/services.js\" defer></script>"));
+        assert!(users_resp.contains("script-src 'self'"));
+
+        let debug_resp =
+            send("GET /overview/debug HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(debug_resp.starts_with("HTTP/1.1 200"));
+        assert!(debug_resp.contains("data-view=\"debug\""));
+        assert!(debug_resp.contains("<script src=\"/debug.js\" defer></script>"));
+        assert!(debug_resp.contains("script-src 'self'"));
+
+        let svc_js =
+            send("GET /services.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await;
+        assert!(svc_js.starts_with("HTTP/1.1 200"));
+        assert!(svc_js.contains("text/javascript; charset=utf-8"));
+        assert!(svc_js.contains("/api/v1/users"));
+
+        let dbg_js =
+            send("GET /debug.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await;
+        assert!(dbg_js.starts_with("HTTP/1.1 200"));
+        assert!(dbg_js.contains("text/javascript; charset=utf-8"));
+        assert!(dbg_js.contains("/api/v1/debug/snapshot"));
 
         let _ = ui_task.await;
     }

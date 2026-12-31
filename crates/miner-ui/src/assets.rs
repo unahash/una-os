@@ -16,13 +16,24 @@ pub const PROFILES: &str = "/overview/profiles";
 pub const POOLS: &str = "/overview/pools";
 pub const HARDWARE: &str = "/overview/hardware";
 pub const SCANNER: &str = "/overview/scanner";
+pub const DEBUG: &str = "/overview/debug";
 pub const SYSTEM: &str = "/overview/system";
+pub const USERS: &str = "/overview/users";
 pub const COMPONENTS: &str = "/overview/components";
 
 pub fn is_view(path: &str) -> bool {
     matches!(
         path,
-        SUMMARY | HASHBOARDS | PROFILES | POOLS | HARDWARE | SCANNER | SYSTEM | COMPONENTS
+        SUMMARY
+            | HASHBOARDS
+            | PROFILES
+            | POOLS
+            | HARDWARE
+            | SCANNER
+            | DEBUG
+            | SYSTEM
+            | USERS
+            | COMPONENTS
     )
 }
 
@@ -55,6 +66,14 @@ pub fn get(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/scanner.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../ui/web/scanner.js"),
+        ),
+        "/services.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../ui/web/services.js"),
+        ),
+        "/debug.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../ui/web/debug.js"),
         ),
         "/common.js" => (
             "text/javascript; charset=utf-8",
@@ -122,8 +141,11 @@ struct Overview {
     pools: bool,
     hardware: bool,
     scanner: bool,
+    debug: bool,
     hardware_group: bool,
     system: bool,
+    users: bool,
+    system_group: bool,
     components: bool,
     overview: bool,
     operating: bool,
@@ -141,7 +163,9 @@ struct Overview {
     pools_link: String,
     hardware_link: String,
     scanner_link: String,
+    debug_link: String,
     system_link: String,
+    users_link: String,
     components_link: String,
 }
 
@@ -152,7 +176,9 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         POOLS => ("pools", "pools", "poolsDescription"),
         HARDWARE => ("hardware", "hardware", "hardwareDescription"),
         SCANNER => ("scanner", "scannerTitle", "scannerDescription"),
+        DEBUG => ("debug", "debugTitle", "debugDescription"),
         SYSTEM => ("system", "system", "systemDescription"),
+        USERS => ("users", "usersTitle", "usersDescription"),
         COMPONENTS => (
             "components",
             "componentCatalog",
@@ -170,8 +196,11 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         pools: path == POOLS,
         hardware: path == HARDWARE,
         scanner: path == SCANNER,
-        hardware_group: matches!(path, HARDWARE | SCANNER),
+        debug: path == DEBUG,
+        hardware_group: matches!(path, HARDWARE | SCANNER | DEBUG),
         system: path == SYSTEM,
+        users: path == USERS,
+        system_group: matches!(path, SYSTEM | USERS),
         components: path == COMPONENTS,
         overview: matches!(path, SUMMARY | HASHBOARDS),
         operating: matches!(path, PROFILES | POOLS),
@@ -189,7 +218,9 @@ pub fn render(path: &str, options: &PageOptions, demo_operating: bool) -> askama
         pools_link: format!("{POOLS}{query}"),
         hardware_link: format!("{HARDWARE}{query}"),
         scanner_link: format!("{SCANNER}{query}"),
+        debug_link: format!("{DEBUG}{query}"),
         system_link: format!("{SYSTEM}{query}"),
+        users_link: format!("{USERS}{query}"),
         components_link: format!("{COMPONENTS}{query}"),
     }
     .render()

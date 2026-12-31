@@ -200,14 +200,36 @@ function renderOverviewQuickControls() {
     }
   }
 
+  const coolingMode = (typeof authStatus !== 'undefined' && authStatus?.cooling_mode)
+    || (typeof getCoolingSnapshot === 'function' ? getCoolingSnapshot()?.mode : undefined);
+  const lastErrorRaw = (typeof authStatus !== 'undefined' && authStatus?.last_error)
+    || snapshot?.lastError || snapshot?.last_error || '';
+  const lastError = typeof lastErrorRaw === 'string' ? lastErrorRaw.trim() : '';
+  const errorBanner = $('overview-error-banner');
+  if (errorBanner) {
+    errorBanner.hidden = !lastError;
+    if (lastError) text('overview-error-text', lastError);
+  }
+
   const hasAuthPrompt = !snapshot && (operatingAuthRequired || (typeof authState !== 'undefined' && authState === 'unauthenticated'));
-  const hasAny = Boolean(snapshot || rawState || activeProfile !== '—' || activePool !== '—' || hasAuthPrompt);
+  const hasAny = Boolean(snapshot || rawState || activeProfile !== '—' || activePool !== '—' || coolingMode || hasAuthPrompt);
   strip.hidden = !hasAny;
   if (!hasAny) return;
 
   text('quick-mining-state', stateKey ? t(stateKey) : rawState || '—');
   text('quick-profile-name', activeProfile);
   text('quick-pool-summary', activePool);
+
+  const coolingItem = $('quick-cooling-item');
+  const coolingBadge = $('quick-cooling-mode');
+  if (coolingItem && coolingBadge) {
+    coolingItem.hidden = !coolingMode;
+    if (coolingMode) {
+      const external = coolingMode === 'external_air_no_tach';
+      coolingBadge.textContent = t(external ? 'coolingModeExternalShort' : 'coolingModeStandardShort');
+      coolingBadge.className = `tag ${external ? 'tag-warning' : 'tag-good'}`;
+    }
+  }
 
   const toggleBtn = $('overview-mining-toggle');
   const signInBtn = $('overview-sign-in');

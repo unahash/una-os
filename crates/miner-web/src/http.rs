@@ -127,7 +127,7 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
         .unwrap_or("0")
         .parse()
         .map_err(io::Error::other)?;
-    if length > 4096 {
+    if length > 16384 {
         return Err(io::Error::other("body too large"));
     }
     let mut remaining = length
@@ -177,6 +177,7 @@ pub fn response_with(
 ) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
+        201 => "Created",
         202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
@@ -185,6 +186,9 @@ pub fn response_with(
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        422 => "Unprocessable Entity",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
         _ => "Service Unavailable",
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\n")?;

@@ -214,13 +214,38 @@ impl Upstream {
             && !initial_password
             && status["settings_writes"]["blocked"] == false
             && status["device"]["ui_runtime_mode"] == "installed";
-        Ok(json!({
+        let mut payload = json!({
             "authenticated": true,
             "username": username,
             "role": role,
             "initialPassword": initial_password,
+            "initial_password": initial_password,
             "canUpdate": can_update
-        }))
+        });
+        if let Some(map) = payload.as_object_mut() {
+            if let Some(cooling_mode) = status.get("cooling_mode").filter(|v| !v.is_null()) {
+                map.insert("cooling_mode".to_owned(), cooling_mode.clone());
+            }
+            if let Some(voltage_available) = status
+                .get("voltage_available")
+                .filter(|v| !v.is_null())
+                .or_else(|| {
+                    status
+                        .get("capabilities")
+                        .and_then(|caps| caps.get("voltage_available"))
+                        .filter(|v| !v.is_null())
+                })
+            {
+                map.insert("voltage_available".to_owned(), voltage_available.clone());
+            }
+            if let Some(modules) = status.get("modules").filter(|v| v.is_object()) {
+                map.insert("modules".to_owned(), modules.clone());
+            }
+            if let Some(last_error) = status.get("last_error").filter(|v| !v.is_null()) {
+                map.insert("last_error".to_owned(), last_error.clone());
+            }
+        }
+        Ok(payload)
     }
 
     fn rotate_password(&self, request: &Request) -> Result<Value, AgentError> {
@@ -258,6 +283,7 @@ impl Upstream {
             &auth,
             csrf,
             &json!({
+                "action": "save",
                 "username": username,
                 "role": "admin",
                 "password": parsed.password
@@ -369,6 +395,13 @@ mod tests {
                             "identity": {"username": "admin", "role": role},
                             "initial_password": initial_password,
                             "request_token": "csrf-auth-456",
+                            "cooling_mode": "standard",
+                            "voltage_available": true,
+                            "modules": {
+                                "ssh_service": true,
+                                "telemetry_metrics": true,
+                                "debug_diagnostics": false
+                            },
                             "settings_writes": {"blocked": false},
                             "device": {"ui_runtime_mode": "installed"}
                         }),
@@ -432,7 +465,13 @@ mod tests {
         assert_eq!(v["username"], "admin");
         assert_eq!(v["role"], "admin");
         assert_eq!(v["initialPassword"], true);
+        assert_eq!(v["initial_password"], true);
         assert_eq!(v["canUpdate"], false);
+        assert_eq!(v["cooling_mode"], "standard");
+        assert_eq!(v["voltage_available"], true);
+        assert_eq!(v["modules"]["ssh_service"], true);
+        assert_eq!(v["modules"]["telemetry_metrics"], true);
+        assert_eq!(v["modules"]["debug_diagnostics"], false);
     }
 
     #[test]
@@ -475,6 +514,7 @@ mod tests {
         assert_eq!(
             *captured.lock().unwrap(),
             Some(json!({
+                "action": "save",
                 "username": "admin",
                 "role": "admin",
                 "password": "strong-new-password"

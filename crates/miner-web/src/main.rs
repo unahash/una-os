@@ -3,6 +3,7 @@
 
 mod agent_client;
 mod auth;
+mod board_api;
 mod board_support;
 mod demo_operating;
 mod http;
@@ -61,6 +62,7 @@ fn main() -> io::Result<()> {
     let operating_proxy = Arc::new(operating::OperatingProxy::from_env()?);
     let auth_proxy = Arc::new(auth::AuthProxy::from_env()?);
     let scanner_proxy = Arc::new(scanner::ScannerProxy::from_env()?);
+    let board_api_proxy = Arc::new(board_api::BoardApiProxy::from_env()?);
     let mode = env::var("UNA_MODE").unwrap_or_default();
     let source = Arc::new(match mode.as_str() {
         "" | "production" => OverviewSource::Providers {
@@ -95,6 +97,7 @@ fn main() -> io::Result<()> {
         let operating_proxy = Arc::clone(&operating_proxy);
         let auth_proxy = Arc::clone(&auth_proxy);
         let scanner_proxy = Arc::clone(&scanner_proxy);
+        let board_api_proxy = Arc::clone(&board_api_proxy);
         let receiver = Arc::clone(&receiver);
         thread::spawn(move || loop {
             let stream = match receiver.lock() {
@@ -111,6 +114,7 @@ fn main() -> io::Result<()> {
                 &operating_proxy,
                 &auth_proxy,
                 &scanner_proxy,
+                &board_api_proxy,
             );
         });
     }
@@ -142,6 +146,7 @@ fn handle(
     operating_proxy: &operating::OperatingProxy,
     auth_proxy: &auth::AuthProxy,
     scanner_proxy: &scanner::ScannerProxy,
+    board_api_proxy: &board_api::BoardApiProxy,
 ) -> io::Result<()> {
     let request = match read_request(stream) {
         Ok(Some(request)) => request,
@@ -172,6 +177,9 @@ fn handle(
     }
     if scanner::owns(&request.path) {
         return scanner_proxy.handle(stream, &request);
+    }
+    if board_api::owns(&request.path) {
+        return board_api_proxy.handle(stream, &request);
     }
     if let Some(operating) = demo_operating.filter(|_| demo_operating::owns(&request.path)) {
         return operating.handle(stream, &request);

@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Thin authenticated pass-through proxy for board-agent management, cooling,
+//! catalog solutions, managed SSH service, telemetry/metrics, and diagnostics
+//! endpoints.
+
+use crate::{
+    agent_client::{
+        demo_guest_host_from_env, is_json_content_type, load_auth_file, parse_basic_auth,
+        parse_loopback_origin, AgentError, AllowedOrigin, BoardAgentClient, RawAgentResponse,
+    },
+    error_response, error_response_with,
+    http::{response_with, Request, ResponseOptions},
+};
+use std::{env, io, net::TcpStream, sync::Mutex, time::Duration};
+use ureq::http::HeaderValue;
+
+pub const USERS: &str = "/api/v1/users";
+pub const USERS_PREFIX: &str = "/api/v1/users/";
+pub const COOLING: &str = "/api/v1/cooling";
+pub const CATALOG_SOLUTIONS: &str = "/api/v1/catalog/solutions";
+pub const SERVICES_SSH: &str = "/api/v1/services/ssh";
+pub const TELEMETRY_HISTORY: &str = "/api/v1/telemetry/history";
+pub const METRICS: &str = "/metrics";
+pub const DEBUG_SNAPSHOT: &str = "/api/v1/debug/snapshot";
+pub const DEBUG_INVENTORY: &str = "/api/v1/debug/inventory";
+
+pub struct BoardApiProxy {
+    upstream: Option<Upstream>,
+}
+
+struct Upstream {
+    agent: BoardAgentClient,
+    browser_origin: AllowedOrigin,
+    default_auth: Option<HeaderValue>,
+    write_lock: Mutex<()>,
+}
+
+enum Route {
+    Users,
+    UserDelete(String),
+    Cooling,
+    CatalogSolutions,
+    ServicesSsh,
+    TelemetryHistory,
+    Metrics,
+    DebugSnapshot,
+    DebugInventory,
+}
+
+fn is_valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !matches!(name, "." | "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn match_route(path: &str) -> Option<Route> {
+    match path {
+        USERS => Some(Route::Users),
+        COOLING => Some(Route::Cooling),
+        CATALOG_SOLUTIONS => Some(Route::CatalogSolutions),
+        SERVICES_SSH => Some(Route::ServicesSsh),
+        TELEMETRY_HISTORY => Some(Route::TelemetryHistory),
+        METRICS => Some(Route::Metrics),
+        DEBUG_SNAPSHOT => Some(Route::DebugSnapshot),
+        DEBUG_INVENTORY => Some(Route::DebugInventory),
+        _ => path
+            .strip_prefix(USERS_PREFIX)
+            .map(|name| Route::UserDelete(name.to_owned())),
+    }
+}
+
+pub fn owns(path: &str) -> bool {
+    match_route(path).is_some()
+}
+
+fn write_error(
+    error: AgentError,
+    stream: &mut TcpStream,
+    head: bool,
+    challenge_on_auth: bool,
+) -> io::Result<()> {
+    let (status, code, text) = match error {
+        AgentError::Invalid => (400, "invalid_request", "Invalid request."),
+        AgentError::Authenticate => (
+            401,
+            "authentication_required",
+            "Authentication is required to access this endpoint.",
+        ),
+        AgentError::Forbidden => (403, "forbidden", "Action is not allowed."),
+        AgentError::NotFound => (404, "not_found", "Requested resource was not found."),
+        AgentError::Conflict => (
+            409,
+            "operating_conflict",
+            "Another device update is in progress.",
+        ),
+        AgentError::Unavailable => (
+            503,
+            "data_unavailable",
+            "Board agent service is unavailable.",
+        ),
+    };
+    error_response_with(
+        stream,
+        status,
+        code,
+        text,
+        head,
+        ResponseOptions {
+            www_authenticate: Some(status == 401 && challenge_on_auth),
+            ..ResponseOptions::default()
+        },
+    )
+}
+
+fn write_raw_response(
+    stream: &mut TcpStream,
+    upstream: RawAgentResponse,
+    head: bool,
+    challenge_on_auth: bool,
+) -> io::Result<()> {
+    response_with(
+        stream,
+        upstream.status,
+        &upstream.content_type,
+        &upstream.body,
+        head,
+        ResponseOptions {
+            www_authenticate: Some(upstream.status == 401 && challenge_on_auth),
+            ..ResponseOptions::default()
+        },
+    )
+}
+
+impl BoardApiProxy {
+    pub fn from_env() -> io::Result<Self> {
+        let addr_raw = env::var_os("UNA_OPERATING_AGENT_ADDR")
+            .or_else(|| env::var_os("UNA_AUTH_AGENT_ADDR"))
+            .or_else(|| env::var_os("UNA_BOARD_SUPPORT_ADDR"))
+            .or_else(|| env::var_os("UNA_BOARD_SUPPORT_UPDATER_ADDR"))
+            .or_else(|| env::var_os("UNA_POOLS_AGENT_ADDR"));
+        let Some(addr_raw) = addr_raw else {
+            return Ok(Self { upstream: None });
+        };
+
+        let agent_origin = parse_loopback_origin("board agent address", &addr_raw)?;
+        let guest_host = demo_guest_host_from_env()?;
+        let browser_origin = match env::var("UNA_BOARD_SUPPORT_ORIGIN")
+            .ok()
+            .filter(|v| !v.is_empty())
+        {
+            Some(raw) => AllowedOrigin::parse(&raw, "UNA_BOARD_SUPPORT_ORIGIN")?,
+            None => AllowedOrigin::same_host_from_env()?,
+        };
+        let default_auth = match env::var_os("UNA_DEMO_GUEST_AUTH_FILE").filter(|v| !v.is_empty()) {
+            Some(path) => Some(load_auth_file(&path)?),
+            None => None,
+        };
+        Ok(Self::with_upstream(
+            agent_origin,
+            guest_host,
+            browser_origin,
+            default_auth,
+        ))
+    }
+
+    fn with_upstream(
+        agent_origin: String,
+        guest_host: String,
+        browser_origin: AllowedOrigin,
+        default_auth: Option<HeaderValue>,
+    ) -> Self {
+        Self {
+            upstream: Some(Upstream {
+                agent: BoardAgentClient::new(agent_origin, guest_host, Duration::from_secs(10)),
+                browser_origin,
+                default_auth,
+                write_lock: Mutex::new(()),
+            }),
+        }
+    }
+
+    pub fn handle(&self, stream: &mut TcpStream, request: &Request) -> io::Result<()> {
+        let head = request.method == "HEAD";
+        let Some(route) = match_route(&request.path) else {
+            return error_response(stream, 404, "not_found", "Page not found.", head, None);
+        };
+
+        let (upstream_path, allowed_methods, is_mutation, is_metrics) = match &route {
+            Route::Users => {
+                let allowed = "GET, HEAD, POST, DELETE";
+                let mutation = matches!(request.method.as_str(), "POST" | "DELETE");
+                ("/api/users".to_owned(), allowed, mutation, false)
+            }
+            Route::UserDelete(name) => {
+                if !is_valid_username(name) {
+                    return error_response(
+                        stream,
+                        400,
+                        "invalid_request",
+                        "Invalid username.",
+                        head,
+                        None,
+                    );
+                }
+                (format!("/api/users/{name}"), "DELETE", true, false)
+            }
+            Route::Cooling => (
+                "/api/cooling".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::CatalogSolutions => (
+                "/api/catalog/solutions".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::ServicesSsh => (
+                "/api/services/ssh".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
+            Route::TelemetryHistory => (
+                "/api/telemetry/history".to_owned(),
+                "GET, HEAD",
+                false,
+                false,
+            ),
+            Route::Metrics => (
+                "/api/telemetry/metrics".to_owned(),
+                "GET, HEAD",
+                false,
+                true,
+            ),
+            Route::DebugSnapshot => ("/api/debug/snapshot".to_owned(), "GET, HEAD", false, false),
+            Route::DebugInventory => ("/api/debug/inventory".to_owned(), "GET, HEAD", false, false),
+        };
+
+        let method_ok = match &route {
+            Route::Users => matches!(request.method.as_str(), "GET" | "HEAD" | "POST" | "DELETE"),
+            Route::UserDelete(_) => request.method == "DELETE",
+            Route::Cooling | Route::CatalogSolutions | Route::ServicesSsh => {
+                matches!(request.method.as_str(), "GET" | "HEAD" | "POST")
+            }
+            Route::TelemetryHistory
+            | Route::Metrics
+            | Route::DebugSnapshot
+            | Route::DebugInventory => matches!(request.method.as_str(), "GET" | "HEAD"),
+        };
+        if !method_ok {
+            return error_response_with(
+                stream,
+                405,
+                "method_not_allowed",
+                "Method not allowed.",
+                head,
+                ResponseOptions {
+                    allow: Some(allowed_methods),
+                    ..ResponseOptions::default()
+                },
+            );
+        }
+
+        let challenge_on_auth = is_mutation || is_metrics || request.query == "authenticate=1";
+        if !request.query.is_empty() && (is_mutation || request.query != "authenticate=1") {
+            return error_response(stream, 404, "not_found", "Page not found.", head, None);
+        }
+
+        let Some(upstream) = &self.upstream else {
+            return write_error(AgentError::Unavailable, stream, head, false);
+        };
+
+        let result = if is_metrics {
+            upstream.forward_metrics(request, &upstream_path)
+        } else if is_mutation {
+            upstream.forward_mutation(request, &upstream_path)
+        } else {
+            upstream.forward_get(request, &upstream_path)
+        };
+
+        match result {
+            Ok(resp) => write_raw_response(stream, resp, head, challenge_on_auth),
+            Err(error) => write_error(error, stream, head, challenge_on_auth),
+        }
+    }
+}
+
+impl Upstream {
+    fn resolve_auth(&self, request: &Request) -> Result<HeaderValue, AgentError> {
+        if let Some(raw) = request.header("authorization") {
+            return parse_basic_auth(raw).ok_or(AgentError::Authenticate);
+        }
+        self.default_auth.clone().ok_or(AgentError::Authenticate)
+    }
+
+    fn resolve_optional_auth(&self, request: &Request) -> Result<Option<HeaderValue>, AgentError> {
+        if let Some(raw) = request.header("authorization") {
+            return parse_basic_auth(raw)
+                .map(Some)
+                .ok_or(AgentError::Authenticate);
+        }
+        Ok(self.default_auth.clone())
+    }
+
+    fn resolve_csrf(&self, request: &Request, auth: &HeaderValue) -> Result<String, AgentError> {
+        if let Some(token) = request
+            .header("x-una-request-token")
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && t.len() <= 256 && t.is_ascii())
+        {
+            return Ok(token.to_owned());
+        }
+        self.agent.fetch_csrf_token(auth)
+    }
+
+    fn forward_get(
+        &self,
+        request: &Request,
+        upstream_path: &str,
+    ) -> Result<RawAgentResponse, AgentError> {
+        let auth = self.resolve_auth(request)?;
+        self.agent.forward_raw(
+            &request.method,
+            upstream_path,
+            Some(&auth),
+            None,
+            "application/json",
+            None,
+        )
+    }
+
+    fn forward_metrics(
+        &self,
+        request: &Request,
+        upstream_path: &str,
+    ) -> Result<RawAgentResponse, AgentError> {
+        let auth = self.resolve_optional_auth(request)?;
+        self.agent.forward_raw(
+            &request.method,
+            upstream_path,
+            auth.as_ref(),
+            None,
+            "text/plain; version=0.0.4, */*;q=0.1",
+            None,
+        )
+    }
+
+    fn forward_mutation(
+        &self,
+        request: &Request,
+        upstream_path: &str,
+    ) -> Result<RawAgentResponse, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        if !request.body.is_empty() {
+            if !is_json_content_type(request) {
+                return Err(AgentError::Invalid);
+            }
+            if serde_json::from_slice::<serde_json::Value>(&request.body).is_err() {
+                return Err(AgentError::Invalid);
+            }
+        }
+        let auth = self.resolve_auth(request)?;
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let csrf = self.resolve_csrf(request, &auth)?;
+        let body = if request.body.is_empty() {
+            None
+        } else {
+            Some(request.body.as_slice())
+        };
+        self.agent.forward_raw(
+            &request.method,
+            upstream_path,
+            Some(&auth),
+            Some(&csrf),
+            "application/json",
+            body,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{json_response, read_request, response, BASIC_AUTH_REALM};
+    use serde_json::{json, Value};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        thread,
+    };
+
+    const AUTH: &str = "Basic YWRtaW46YWRtaW4="; // admin:admin
+
+    fn send_http(proxy: &BoardApiProxy, raw_request: &str) -> (u16, String, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let raw = raw_request.to_owned();
+        let client_thread = thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream.write_all(raw.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        });
+        let (mut server_stream, _) = listener.accept().unwrap();
+        let req = read_request(&mut server_stream).unwrap().unwrap();
+        proxy.handle(&mut server_stream, &req).unwrap();
+        drop(server_stream);
+        let resp = client_thread.join().unwrap();
+        let (headers, body) = resp.split_once("\r\n\r\n").unwrap();
+        let status = headers
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        (status, headers.to_owned(), body.to_owned())
+    }
+
+    type RequestLog = Arc<Mutex<Vec<(String, String, Option<String>)>>>;
+
+    fn spawn_mock_agent(metrics_enabled: Arc<AtomicBool>) -> (String, RequestLog) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let log_clone = Arc::clone(&log);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let Ok(Some(req)) = read_request(&mut stream) else {
+                    continue;
+                };
+                log_clone.lock().unwrap().push((
+                    req.method.clone(),
+                    req.path.clone(),
+                    req.header("x-una-request-token").map(str::to_owned),
+                ));
+                if req.path == "/api/telemetry/metrics" {
+                    if metrics_enabled.load(Ordering::Relaxed) {
+                        let _ = response(
+                            &mut stream,
+                            200,
+                            "text/plain; version=0.0.4",
+                            b"# TYPE una_hashrate gauge\nuna_hashrate 420.5\n",
+                            false,
+                            None,
+                        );
+                    } else {
+                        let _ = json_response(
+                            &mut stream,
+                            503,
+                            &json!({"error": "module_unavailable", "module": "telemetry_metrics"}),
+                            false,
+                            None,
+                        );
+                    }
+                    continue;
+                }
+                if req.header("authorization") != Some(AUTH) {
+                    let _ = error_response(&mut stream, 401, "auth", "Denied", false, None);
+                    continue;
+                }
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => (
+                        200,
+                        json!({
+                            "identity": {"username": "admin", "role": "admin"},
+                            "initial_password": false,
+                            "request_token": "csrf-board-789"
+                        }),
+                    ),
+                    ("GET", "/api/users") => (
+                        200,
+                        json!({"users": [{"username": "admin", "role": "admin", "bootstrap": false}]}),
+                    ),
+                    ("POST", "/api/users") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-board-789"));
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-board-789"));
+                        (200, json!({"ok": true}))
+                    }
+                    ("DELETE", "/api/users/alice") => {
+                        assert_eq!(req.header("x-una-request-token"), Some("client-tok-1"));
+                        (200, json!({"ok": true, "deleted": "alice"}))
+                    }
+                    ("GET", "/api/cooling") => (200, json!({"mode": "standard"})),
+                    ("POST", "/api/cooling") => (200, json!({"mode": "external_air_no_tach"})),
+                    ("GET", "/api/catalog/solutions") => (200, json!({"solutions": []})),
+                    ("POST", "/api/catalog/solutions") => (200, json!({"ok": true})),
+                    ("GET", "/api/services/ssh") => (200, json!({"enabled": true, "port": 2244})),
+                    ("POST", "/api/services/ssh") => (200, json!({"enabled": true, "port": 2244})),
+                    ("GET", "/api/telemetry/history") => {
+                        (200, json!({"local_history": [], "count": 0}))
+                    }
+                    ("GET", "/api/debug/snapshot") => (
+                        503,
+                        json!({"error": "module_unavailable", "module": "debug_diagnostics"}),
+                    ),
+                    ("GET", "/api/debug/inventory") => (200, json!({"model": "Z15e"})),
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+        (format!("http://{addr}"), log)
+    }
+
+    #[test]
+    fn proxies_all_board_api_routes_and_metrics_content_type() {
+        let metrics_enabled = Arc::new(AtomicBool::new(true));
+        let (origin, _log) = spawn_mock_agent(Arc::clone(&metrics_enabled));
+        let proxy = BoardApiProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        // GET /api/v1/users without auth returns 401 without WWW-Authenticate
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/users HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(!hdrs.to_ascii_lowercase().contains("www-authenticate:"));
+
+        // GET /api/v1/users?authenticate=1 challenges
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/users?authenticate=1 HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains(&format!(
+            "WWW-Authenticate: Basic realm=\"{BASIC_AUTH_REALM}\""
+        )));
+
+        // Authenticated GETs
+        for (path, expected_status) in [
+            ("/api/v1/users", 200),
+            ("/api/v1/cooling", 200),
+            ("/api/v1/catalog/solutions", 200),
+            ("/api/v1/services/ssh", 200),
+            ("/api/v1/telemetry/history", 200),
+            ("/api/v1/debug/snapshot", 503),
+            ("/api/v1/debug/inventory", 200),
+        ] {
+            let (st, _, body) = send_http(
+                &proxy,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: 192.168.1.10\r\nAuthorization: {AUTH}\r\n\r\n"
+                ),
+            );
+            assert_eq!(st, expected_status, "path={path}");
+            if expected_status == 503 {
+                let v: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(v["error"], "module_unavailable");
+            }
+        }
+
+        // POST /api/v1/users fetches CSRF and forwards both headers
+        let post_body =
+            r#"{"action":"save","username":"bob","password":"strongpassword1","role":"operator"}"#;
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/users HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{post_body}",
+                post_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+
+        // DELETE /api/v1/users/alice forwards incoming X-UNA-Request-Token
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "DELETE /api/v1/users/alice HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nAuthorization: {AUTH}\r\nX-UNA-Request-Token: client-tok-1\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["deleted"],
+            "alice"
+        );
+
+        // Invalid username rejected with 400
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "DELETE /api/v1/users/.. HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // Bad origin rejected with 403
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/cooling HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: 2\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // GET /metrics preserves text/plain; version=0.0.4 when enabled
+        let (st, hdrs, body) = send_http(
+            &proxy,
+            "GET /metrics HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 200);
+        assert!(hdrs.contains("Content-Type: text/plain; version=0.0.4"));
+        assert!(body.contains("una_hashrate 420.5"));
+
+        // GET /metrics preserves 503 when disabled
+        metrics_enabled.store(false, Ordering::Relaxed);
+        let (st, _, body) = send_http(
+            &proxy,
+            "GET /metrics HTTP/1.1\r\nHost: 192.168.1.10\r\n\r\n",
+        );
+        assert_eq!(st, 503);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            "module_unavailable"
+        );
+    }
+}
