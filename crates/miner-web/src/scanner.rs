@@ -78,6 +78,13 @@ fn is_valid_report_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
+fn is_valid_delete_report_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 fn write_error(
     error: AgentError,
     stream: &mut TcpStream,
@@ -176,6 +183,7 @@ impl ScannerProxy {
             Stop,
             Reports,
             Report(&'a str),
+            DeleteReport(&'a str),
             Apply,
         }
 
@@ -192,8 +200,11 @@ impl ScannerProxy {
             ("GET" | "HEAD", p, "authenticate=1") if p.starts_with(REPORTS_PREFIX) => {
                 (Route::Report(&p[REPORTS_PREFIX.len()..]), true)
             }
+            ("DELETE", p, "") if p.starts_with(REPORTS_PREFIX) => {
+                (Route::DeleteReport(&p[REPORTS_PREFIX.len()..]), true)
+            }
             ("POST", APPLY, "") => (Route::Apply, true),
-            ("GET" | "HEAD" | "POST", _, _) if !query.is_empty() => {
+            ("GET" | "HEAD" | "POST" | "DELETE", _, _) if !query.is_empty() => {
                 return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
             (_, p, "")
@@ -202,6 +213,8 @@ impl ScannerProxy {
             {
                 let allow = if matches!(p, START | STOP | APPLY) {
                     "POST"
+                } else if p.starts_with(REPORTS_PREFIX) {
+                    "GET, HEAD, DELETE"
                 } else {
                     "GET, HEAD"
                 };
@@ -242,6 +255,7 @@ impl ScannerProxy {
                     Route::Stop => upstream.stop_scan(request),
                     Route::Reports => upstream.list_reports(request),
                     Route::Report(id) => upstream.get_report(request, id),
+                    Route::DeleteReport(id) => upstream.delete_report(request, id),
                     Route::Apply => upstream.apply_best(request),
                     Route::Start => unreachable!(),
                 };
@@ -279,6 +293,23 @@ impl Upstream {
         }
         self.agent
             .get_json(&format!("/api/scanner/reports/{id}"), &auth)
+    }
+
+    fn delete_report(&self, request: &Request, id: &str) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        let auth = self.resolve_auth(request)?;
+        if !is_valid_delete_report_id(id) {
+            return Err(AgentError::Invalid);
+        }
+        let _guard = self
+            .write_lock
+            .try_lock()
+            .map_err(|_| AgentError::Conflict)?;
+        let csrf = self.agent.fetch_csrf_token(&auth)?;
+        self.agent
+            .delete_json(&format!("/api/scanner/reports/{id}"), &auth, &csrf)
     }
 
     fn start_scan(&self, request: &Request) -> Result<PostJsonOutcome, AgentError> {
@@ -935,6 +966,100 @@ mod tests {
         assert_eq!(st, 400);
         assert!(!body.contains("127.0.0.1"));
         assert!(!body.contains("/etc/secret"));
+
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn deletes_saved_report_with_csrf_origin_and_id_validation() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => (200, json!({ "request_token": "csrf-del-55" })),
+                    ("DELETE", "/api/scanner/reports/Scan_Report-01") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-del-55"));
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-del-55"));
+                        (200, json!({ "deleted": true, "id": "Scan_Report-01" }))
+                    }
+                    ("DELETE", "/api/scanner/reports/missing-id") => {
+                        assert_eq!(req.header("x-z15e-token"), Some("csrf-del-55"));
+                        (404, json!({ "error": "not_found" }))
+                    }
+                    _ => (404, json!({ "error": "unexpected" })),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+        let proxy = ScannerProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        // Missing auth -> 401 with WWW-Authenticate
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "DELETE /api/v1/scanner/reports/Scan_Report-01 HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains("WWW-Authenticate:"));
+
+        // Cross-origin rejected -> 403
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "DELETE /api/v1/scanner/reports/Scan_Report-01 HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://evil.example\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // Invalid report IDs -> 400
+        let too_long = "a".repeat(65);
+        for bad in ["", "../secret", "a/b", "bad!id", too_long.as_str()] {
+            let (st, _, _) = send_http(
+                &proxy,
+                &format!(
+                    "DELETE /api/v1/scanner/reports/{bad} HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\n\r\n"
+                ),
+            );
+            assert_eq!(st, 400, "expected 400 for bad delete id {bad:?}");
+        }
+
+        // Method not allowed includes DELETE in Allow header
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "POST /api/v1/scanner/reports/Scan_Report-01 HTTP/1.1\r\nHost: miner.local\r\n\r\n",
+        );
+        assert_eq!(st, 405);
+        assert!(hdrs.contains("Allow: GET, HEAD, DELETE"));
+
+        // Valid delete -> 200
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "DELETE /api/v1/scanner/reports/Scan_Report-01 HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["deleted"], true);
+        assert_eq!(parsed["id"], "Scan_Report-01");
+
+        // Missing report -> 404
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "DELETE /api/v1/scanner/reports/missing-id HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 404);
 
         handle.join().unwrap();
     }

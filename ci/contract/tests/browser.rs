@@ -1442,3 +1442,189 @@ fn overview_power_kpi_power_chart_smartlife_fields_and_nand_cleanup_work() {
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
+    let ru_checks = r#"
+      function eq(a, b, label) {
+        if (a !== b) throw new Error(`${label}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
+      }
+      function collectText(el) {
+        if (!el) return '';
+        let out = el.textContent || '';
+        for (const ch of el.children ?? []) out += ' ' + collectText(ch);
+        return out;
+      }
+      async function contract() {
+        const makeTab = m => { const b = new Element(); b.dataset.chartMetric = m; return b; };
+        get('scanner-live-chart-tabs').replaceChildren(
+          makeTab('hashrate'), makeTab('efficiency'), makeTab('power'), makeTab('temp')
+        );
+        get('scanner-detail-chart-tabs').replaceChildren(
+          makeTab('hashrate'), makeTab('efficiency'), makeTab('power'), makeTab('temp')
+        );
+        bindScanner();
+
+        const boardsSample = [
+          {
+            board: 1, hashrate_ksol: 96.1, max_temp_c: 70.0, pcb_temp_c: 54.0,
+            valid_solutions: 54, hw_errors: 0,
+            chips: [
+              { chip: 1, pll_mhz: 821, temp_c: 69.0, valid_solutions: 18, hw_errors: 0 },
+              { chip: 2, pll_mhz: 821, temp_c: 70.0, valid_solutions: 18, hw_errors: 0 },
+              { chip: 3, pll_mhz: 821, temp_c: 68.0, valid_solutions: 18, hw_errors: 2 }
+            ]
+          },
+          {
+            board: 2, hashrate_ksol: 94.5, max_temp_c: 72.0, pcb_temp_c: 55.0,
+            valid_solutions: 50, hw_errors: 1,
+            chips: [{ chip: 1, pll_mhz: 821, temp_c: 72.0, valid_solutions: 50, hw_errors: 1 }]
+          }
+        ];
+        const stepsSample = [
+          {
+            index: 0, freq_mhz: 820, voltage_mv: 840, duration_secs: 60,
+            avg_hashrate_ksol: 250.4, power_w: 1510, efficiency_j_per_ksol: 6.03,
+            max_temp_c: 70.5, accepted_shares: 10, rejected_shares: 0,
+            valid_solutions: 140, hw_errors: 1, status: 'ok',
+            boards: boardsSample
+          },
+          {
+            index: 1, freq_mhz: 821, voltage_mv: 841, duration_secs: 60,
+            avg_hashrate_ksol: 254.2, power_w: 1524, efficiency_j_per_ksol: 5.99,
+            max_temp_c: 72.0, accepted_shares: 12, rejected_shares: 0,
+            valid_solutions: 148, hw_errors: 2, status: 'ok',
+            boards: boardsSample
+          }
+        ];
+        const runningStatus = {
+          state: 'running',
+          capabilities: {
+            family: 'z15', board_count: 3, freq_min_mhz: 450, freq_max_mhz: 900,
+            default_step_mhz: 1, voltage_supported: true, voltage_min_mv: 800, voltage_max_mv: 880,
+            power_meter_available: true, power_meter_source: 'Smart Life'
+          },
+          progress: {
+            current_step: 2, total_steps: 10,
+            current_freq_mhz: 821, current_voltage_mv: 841,
+            elapsed_secs: 102, remaining_secs: 480,
+            step_elapsed_secs: 42, step_duration_secs: 60,
+            step_phase: 'measuring',
+            live_hashrate_ksol: 254.2, live_power_w: 1524,
+            live_efficiency_j_per_ksol: 6.0, live_max_temp_c: 72.0,
+            live_accepted_shares: 12, live_rejected_shares: 0,
+            live_valid_solutions: 148, live_hw_errors: 42,
+            live_boards: boardsSample
+          },
+          best_performance: stepsSample[1],
+          best_efficiency: stepsSample[1],
+          steps: stepsSample
+        };
+        let reportsList = [
+          {
+            id: 'scan-pre-ntp-1',
+            created_at_unix: 12345,
+            config: { freq_min_mhz: 820, freq_max_mhz: 821 },
+            best: stepsSample[1],
+            state: 'completed'
+          }
+        ];
+        let deletedId = null;
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href === '/api/v1/scanner/status') {
+            return { ok: true, status: 200, json: async () => runningStatus };
+          }
+          if (href === '/api/v1/scanner/reports') {
+            return { ok: true, status: 200, json: async () => ({ reports: reportsList }) };
+          }
+          if (href === '/api/v1/scanner/reports/scan-pre-ntp-1' && opts?.method === 'DELETE') {
+            deletedId = 'scan-pre-ntp-1';
+            reportsList = [];
+            return { ok: true, status: 200, json: async () => ({ deleted: true, id: 'scan-pre-ntp-1' }) };
+          }
+          if (href === '/api/v1/scanner/reports/scan-pre-ntp-1') {
+            return {
+              ok: true, status: 200,
+              json: async () => ({
+                id: 'scan-pre-ntp-1', created_at_unix: 12345, family: 'z15',
+                best_performance: stepsSample[1], best_efficiency: stepsSample[1],
+                steps: stepsSample
+              })
+            };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        await loadScannerStatus(false);
+        await loadScannerReports();
+
+        // 1. Live current-step debug panel
+        eq(get('scanner-live-step-panel').hidden, false, 'live step panel visible while running');
+        eq(get('scanner-live-freq-badge').textContent, '821 MHz · 841 mV', 'live freq badge');
+        eq(get('scanner-live-phase-badge').textContent, t('scannerPhaseMeasuring'), 'live phase badge');
+        eq(get('scanner-live-step-timer').textContent, '00:42 / 01:00', 'live step timer');
+        eq(get('scanner-step-progress-fill').style.width, '70%', 'step progress fill width');
+        eq(get('scanner-live-kpi-hashrate').textContent, '254.2 kSol/s', 'live KPI hashrate');
+        eq(get('scanner-live-kpi-power').textContent.includes('1524'), true, 'live KPI power');
+        eq(get('scanner-live-kpi-temp').textContent, '72 °C', 'live KPI temp');
+        eq(get('scanner-live-kpi-shares').textContent, '12 / 0', 'live KPI shares');
+        eq(get('scanner-live-kpi-solutions').textContent, '148 / 42', 'live KPI solutions/HW');
+        eq(get('scanner-live-boards').children.length, 2, '2 live board mini-cards rendered');
+        eq(collectText(get('scanner-live-boards')).includes('Ч1:'), true, 'russian chip short label rendered');
+
+        // 2. Sweep SVG chart rendered & tab switchable
+        eq(get('scanner-live-chart-wrap').hidden, false, 'live sweep chart shown with 2 steps');
+        eq(get('scanner-live-chart').children.length > 5, true, 'svg chart primitives created');
+        get('scanner-live-chart-tabs').children[2].click();
+        eq(get('scanner-live-chart-tabs').children[2].classList.contains('active'), true, 'power tab active after click');
+
+        // 3. Expandable step rows + Solutions column + expansion preserved across re-render
+        const liveTbody = get('scanner-live-steps');
+        eq(liveTbody.children.length, 2, '2 step rows initially');
+        eq(liveTbody.children[0].children.length, 10, '10 columns including Solutions');
+        eq(liveTbody.children[0].children[7].textContent, '140', 'valid_solutions column value');
+        const expandBtn = liveTbody.children[0].children[0].children[0];
+        eq(expandBtn.textContent, '▸', 'collapsed arrow initially');
+        expandBtn.click();
+        eq(liveTbody.children.length, 3, 'expanded detail row inserted');
+        eq(liveTbody.children[1].className, 'scanner-step-detail-row', 'detail row class');
+        // Re-render status (simulating 2s live poll) must keep row expanded
+        renderScannerStatus();
+        eq(get('scanner-live-steps').children.length, 3, 'expanded row preserved across live poll');
+
+        // 4. 1 mV voltage step allowed in readScannerConfigPayload
+        get('scanner-freq-min').value = '820';
+        get('scanner-freq-max').value = '825';
+        get('scanner-freq-step').value = '1';
+        get('scanner-step-duration').value = '60';
+        get('scanner-max-temp').value = '80';
+        get('scanner-fan-auto').checked = true;
+        get('scanner-volt-min').value = '840';
+        get('scanner-volt-max').value = '842';
+        get('scanner-volt-step').value = '1';
+        const cfgPayload = readScannerConfigPayload();
+        eq(cfgPayload !== null && cfgPayload.voltage_step_mv === 1, true, '1 mV voltage step accepted');
+
+        // 5. Pre-NTP timestamp & saved report inspect + delete closes detail card
+        const repRow = get('scanner-reports-list').children[0];
+        eq(repRow.children[0].textContent, t('scannerPreNtpTime'), 'pre-NTP report shows localized label');
+        await openScannerReport('scan-pre-ntp-1');
+        eq(get('scanner-report-detail-card').hidden, false, 'report detail opened');
+        eq(get('scanner-detail-chart-wrap').hidden, false, 'detail sweep chart visible');
+        // Click Delete -> inline Confirm -> triggers DELETE and closes detail card
+        const actionsWrap = repRow.children[4].children[0];
+        actionsWrap.children[1].click();
+        const confirmBtn = get('scanner-reports-list').children[0].children[4].children[0].children[1];
+        eq(confirmBtn.textContent, t('scannerReportDeleteConfirm'), 'inline confirm shown');
+        confirmBtn.click();
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+        eq(deletedId, 'scan-pre-ntp-1', 'DELETE endpoint called for report');
+        eq(get('scanner-report-detail-card').hidden, true, 'active report detail closed on delete');
+        eq(get('scanner-reports-list').children.length, 0, 'deleted report removed from list');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}

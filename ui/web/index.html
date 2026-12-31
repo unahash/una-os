@@ -1450,13 +1450,19 @@
                 <h3>{{ catalog.get("scannerVoltageTitle") }}</h3>
                 <div class="settings-fields">
                   <label>{{ catalog.get("scannerVoltageMin") }}
-                    <input id="scanner-volt-min" type="number" min="400" max="1500" step="10">
+                    <input id="scanner-volt-min" type="number" min="400" max="1500" step="1">
                   </label>
                   <label>{{ catalog.get("scannerVoltageMax") }}
-                    <input id="scanner-volt-max" type="number" min="400" max="1500" step="10">
+                    <input id="scanner-volt-max" type="number" min="400" max="1500" step="1">
                   </label>
                   <label>{{ catalog.get("scannerVoltageStep") }}
-                    <input id="scanner-volt-step" type="number" min="5" max="100" step="5" value="10">
+                    <input id="scanner-volt-step" type="number" min="1" max="100" step="1" value="10">
+                    <span class="pill-group" data-pill-target="scanner-volt-step">
+                      <button type="button" class="pill-btn" data-pill-value="1">1</button>
+                      <button type="button" class="pill-btn" data-pill-value="5">5</button>
+                      <button type="button" class="pill-btn" data-pill-value="10">10</button>
+                      <button type="button" class="pill-btn" data-pill-value="20">20</button>
+                    </span>
                   </label>
                 </div>
               </div>
@@ -1491,8 +1497,60 @@
                 <span id="scanner-progress-remaining"></span>
               </div>
             </div>
+            <div class="scanner-live-step-panel" id="scanner-live-step-panel" hidden>
+              <div class="scanner-live-step-head">
+                <div class="scanner-live-step-title">
+                  <span class="scanner-live-freq-badge tabular-nums" id="scanner-live-freq-badge">—</span>
+                  <span class="tag" id="scanner-live-phase-badge">—</span>
+                </div>
+                <div class="scanner-live-step-timer-wrap">
+                  <span class="scanner-live-step-timer tabular-nums" id="scanner-live-step-timer">00:00 / 00:00</span>
+                  <div class="scanner-step-progress-track">
+                    <div class="scanner-step-progress-fill" id="scanner-step-progress-fill"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="scanner-live-kpis" id="scanner-live-kpis">
+                <div class="scanner-live-kpi">
+                  <span class="scanner-live-kpi-label">{{ catalog.get("scannerLiveKpiHashrate") }}</span>
+                  <strong class="scanner-live-kpi-value tabular-nums" id="scanner-live-kpi-hashrate">—</strong>
+                </div>
+                <div class="scanner-live-kpi">
+                  <span class="scanner-live-kpi-label">{{ catalog.get("scannerLiveKpiPower") }}</span>
+                  <strong class="scanner-live-kpi-value tabular-nums" id="scanner-live-kpi-power">—</strong>
+                </div>
+                <div class="scanner-live-kpi">
+                  <span class="scanner-live-kpi-label">{{ catalog.get("scannerLiveKpiTemp") }}</span>
+                  <strong class="scanner-live-kpi-value tabular-nums" id="scanner-live-kpi-temp">—</strong>
+                </div>
+                <div class="scanner-live-kpi">
+                  <span class="scanner-live-kpi-label">{{ catalog.get("scannerLiveKpiShares") }}</span>
+                  <strong class="scanner-live-kpi-value tabular-nums" id="scanner-live-kpi-shares">—</strong>
+                </div>
+                <div class="scanner-live-kpi">
+                  <span class="scanner-live-kpi-label">{{ catalog.get("scannerLiveKpiSolutions") }}</span>
+                  <strong class="scanner-live-kpi-value tabular-nums" id="scanner-live-kpi-solutions">—</strong>
+                </div>
+              </div>
+              <div class="scanner-live-boards" id="scanner-live-boards"></div>
+            </div>
             <p class="notice" id="scanner-error-banner" hidden></p>
             <p id="scanner-apply-message" role="status" aria-live="polite"></p>
+            <div class="scanner-chart-wrap" id="scanner-live-chart-wrap" hidden>
+              <div class="scanner-chart-toolbar">
+                <div class="scanner-chart-tabs" id="scanner-live-chart-tabs" role="tablist">
+                  <button type="button" class="pill-btn active" data-chart-metric="hashrate" role="tab" aria-selected="true">{{ catalog.get("scannerChartMetricHashrate") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="efficiency" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricEfficiency") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="power" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricPower") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="temp" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricTemp") }}</button>
+                </div>
+                <div class="scanner-chart-legend" id="scanner-live-chart-legend"></div>
+              </div>
+              <div class="scanner-chart-canvas">
+                <svg class="scanner-sweep-svg" id="scanner-live-chart" viewBox="0 0 640 210" role="img" aria-label="{{ catalog.get("scannerChartAria") }}"></svg>
+                <div class="chart-tooltip tabular-nums" id="scanner-live-chart-tooltip" hidden></div>
+              </div>
+            </div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-live-title">
               <table>
                 <thead>
@@ -1504,6 +1562,7 @@
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
                     <th scope="col">{{ catalog.get("scannerColShares") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColSolutions") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
                     <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
                   </tr>
@@ -1516,6 +1575,7 @@
         <article class="panel settings-card" id="scanner-reports-card" aria-labelledby="scanner-reports-title">
           <div class="panel-heading"><h2 id="scanner-reports-title">{{ catalog.get("scannerReportsTitle") }}</h2></div>
           <div class="settings-body">
+            <p id="scanner-reports-message" role="status" aria-live="polite"></p>
             <p class="muted" id="scanner-reports-empty" hidden>{{ catalog.get("scannerReportsEmpty") }}</p>
             <div class="table-scroll" id="scanner-reports-table-wrap" tabindex="0" role="region" aria-labelledby="scanner-reports-title" hidden>
               <table>
@@ -1549,6 +1609,21 @@
           </div>
           <div class="settings-body">
             <p id="scanner-detail-message" role="status" aria-live="polite"></p>
+            <div class="scanner-chart-wrap" id="scanner-detail-chart-wrap" hidden>
+              <div class="scanner-chart-toolbar">
+                <div class="scanner-chart-tabs" id="scanner-detail-chart-tabs" role="tablist">
+                  <button type="button" class="pill-btn active" data-chart-metric="hashrate" role="tab" aria-selected="true">{{ catalog.get("scannerChartMetricHashrate") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="efficiency" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricEfficiency") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="power" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricPower") }}</button>
+                  <button type="button" class="pill-btn" data-chart-metric="temp" role="tab" aria-selected="false">{{ catalog.get("scannerChartMetricTemp") }}</button>
+                </div>
+                <div class="scanner-chart-legend" id="scanner-detail-chart-legend"></div>
+              </div>
+              <div class="scanner-chart-canvas">
+                <svg class="scanner-sweep-svg" id="scanner-detail-chart" viewBox="0 0 640 210" role="img" aria-label="{{ catalog.get("scannerChartAria") }}"></svg>
+                <div class="chart-tooltip tabular-nums" id="scanner-detail-chart-tooltip" hidden></div>
+              </div>
+            </div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-report-detail-title">
               <table>
                 <thead>
@@ -1560,6 +1635,7 @@
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
                     <th scope="col">{{ catalog.get("scannerColShares") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("scannerColSolutions") }}</th>
                     <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
                     <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
                   </tr>

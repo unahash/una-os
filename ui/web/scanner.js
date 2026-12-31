@@ -15,6 +15,18 @@ const scannerStepStatusKeys = new Map([
   ['unstable', 'scannerStepUnstable'],
   ['failed', 'scannerStepFailed']
 ]);
+const scannerPhaseMeta = new Map([
+  ['warming_up', { key: 'scannerPhaseWarmingUp', cls: 'tag tag-warning' }],
+  ['measuring', { key: 'scannerPhaseMeasuring', cls: 'tag tag-good' }],
+  ['cooling_down', { key: 'scannerPhaseCoolingDown', cls: 'tag tag-info' }],
+  ['idle', { key: 'scannerPhaseIdle', cls: 'tag' }]
+]);
+const scannerChartMetricMeta = {
+  hashrate: { labelKey: 'scannerChartMetricHashrate', color: 'var(--accent, #7be2ba)', decimals: 1 },
+  efficiency: { labelKey: 'scannerChartMetricEfficiency', color: 'var(--status-good-ink, #4cd99b)', decimals: 1 },
+  power: { labelKey: 'scannerChartMetricPower', color: 'var(--theme-warning, #edbc72)', decimals: 0 },
+  temp: { labelKey: 'scannerChartMetricTemp', color: '#67a8e5', decimals: 1 }
+};
 
 let scannerAuthRequired = false;
 let scannerAvailable = false;
@@ -26,6 +38,11 @@ let scannerSending = false;
 let scannerConfigSeeded = false;
 let scannerPrevState = null;
 let scannerFastTimer = null;
+let scannerLiveChartMetric = 'hashrate';
+let scannerDetailChartMetric = 'hashrate';
+let scannerPendingDeleteId = null;
+const scannerLiveExpanded = new Set();
+const scannerDetailExpanded = new Set();
 
 function formatDurationSeconds(totalSeconds) {
   const secs = Math.max(0, Math.round(Number(totalSeconds) || 0));
@@ -38,6 +55,7 @@ function formatDurationSeconds(totalSeconds) {
 
 function formatScanDate(unixSeconds) {
   if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return '—';
+  if (unixSeconds < 1_000_000_000) return t('scannerPreNtpTime');
   try {
     return new Intl.DateTimeFormat(uiLocale, {
       dateStyle: 'medium',
@@ -48,15 +66,18 @@ function formatScanDate(unixSeconds) {
   }
 }
 
-async function scannerRequest(path, body, rawBody = false) {
+async function scannerRequest(path, body, rawBody = false, methodOverride = null) {
   const options = {
     cache: 'no-store',
     credentials: 'same-origin',
     signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
     headers: { Accept: 'application/json' }
   };
+  if (methodOverride) {
+    options.method = methodOverride;
+  }
   if (body !== undefined) {
-    options.method = 'POST';
+    options.method = methodOverride || 'POST';
     options.headers['Content-Type'] = 'application/json';
     options.body = rawBody ? body : JSON.stringify(body);
   }
@@ -252,15 +273,356 @@ function isBestStep(step, best) {
   return step.freq_mhz === best.freq_mhz && (step.voltage_mv ?? null) === (best.voltage_mv ?? null);
 }
 
-function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null) {
+function scannerStepKey(step, idx) {
+  if (Number.isInteger(step?.index)) return String(step.index);
+  return `${step?.freq_mhz ?? idx}_${step?.voltage_mv ?? ''}_${idx}`;
+}
+
+function scannerSvgEl(tag, attrs = {}, textContent = null) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) el.setAttribute(k, String(v));
+  }
+  if (textContent !== null) el.textContent = String(textContent);
+  return el;
+}
+
+function renderBoardBreakdownCards(boards, container) {
+  container.replaceChildren();
+  if (!Array.isArray(boards) || !boards.length) return;
+  for (const b of boards) {
+    const card = element('div', 'scanner-board-mini-card');
+    const head = element('div', 'scanner-board-mini-head');
+    head.append(
+      element('span', 'scanner-board-mini-title', t('scannerBoardN', { n: displayValue(b.board ?? '?') })),
+      element('strong', 'tabular-nums', Number.isFinite(Number(b.hashrate_ksol))
+        ? `${displayValue(Number(Number(b.hashrate_ksol).toFixed(1)))} kSol/s` : '—')
+    );
+
+    const meta = element('div', 'scanner-board-mini-meta tabular-nums');
+    if (b.max_temp_c != null && Number.isFinite(Number(b.max_temp_c))) {
+      meta.append(element('span', '', `${displayValue(Number(Number(b.max_temp_c).toFixed(1)))} °C`));
+    }
+    if (b.pcb_temp_c != null && Number.isFinite(Number(b.pcb_temp_c))) {
+      meta.append(element('span', '', t('scannerPcbShort', { temp: displayValue(Number(Number(b.pcb_temp_c).toFixed(1))) })));
+    }
+    if (b.valid_solutions != null) {
+      meta.append(element('span', '', t('scannerBoardSolutionsLabel', { n: displayValue(b.valid_solutions) })));
+    }
+    if (Number(b.hw_errors) > 0) {
+      meta.append(element('span', 'hw-err-text', `HW: ${displayValue(b.hw_errors)}`));
+    }
+
+    card.append(head, meta);
+
+    if (Array.isArray(b.chips) && b.chips.length > 0) {
+      const chipsWrap = element('div', 'scanner-chip-pills');
+      for (const ch of b.chips) {
+        const hw = Number(ch.hw_errors ?? 0);
+        const sol = ch.valid_solutions != null ? Number(ch.valid_solutions) : null;
+        const warn = hw > 0 || (sol !== null && sol === 0);
+        const pill = element('div', warn ? 'scanner-chip-pill is-warn tabular-nums' : 'scanner-chip-pill tabular-nums');
+        const label = t('scannerChipShort', { n: displayValue(ch.chip ?? '?') });
+        const parts = [];
+        if (ch.pll_mhz != null) parts.push(`${displayValue(ch.pll_mhz)} MHz`);
+        if (ch.temp_c != null && Number.isFinite(Number(ch.temp_c))) {
+          parts.push(`${displayValue(Number(Number(ch.temp_c).toFixed(0)))} °C`);
+        }
+        if (sol !== null) parts.push(`${displayValue(sol)} ${t('scannerSolutionsShort')}`);
+        if (hw > 0) parts.push(`${displayValue(hw)} HW`);
+        pill.append(
+          element('strong', '', `${label}:`),
+          element('span', '', parts.join(' · ') || '—')
+        );
+        chipsWrap.append(pill);
+      }
+      card.append(chipsWrap);
+    }
+    container.append(card);
+  }
+}
+
+function renderScannerLiveStepPanel(running, prog) {
+  const panel = $('scanner-live-step-panel');
+  if (!panel) return;
+  if (!running || !prog) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+
+  const freqParts = [];
+  if (prog.current_freq_mhz != null) freqParts.push(`${displayValue(prog.current_freq_mhz)} MHz`);
+  if (prog.current_voltage_mv != null) freqParts.push(`${displayValue(prog.current_voltage_mv)} mV`);
+  text('scanner-live-freq-badge', freqParts.join(' · ') || '—');
+
+  const phaseEl = $('scanner-live-phase-badge');
+  if (phaseEl) {
+    const phaseMeta = scannerPhaseMeta.get(prog.step_phase) ?? scannerPhaseMeta.get('idle');
+    phaseEl.textContent = phaseMeta ? t(phaseMeta.key) : String(prog.step_phase ?? '—');
+    phaseEl.className = phaseMeta ? phaseMeta.cls : 'tag';
+  }
+
+  const stepElapsed = Math.max(0, Number(prog.step_elapsed_secs ?? 0));
+  const stepDuration = Math.max(1, Number(prog.step_duration_secs ?? scannerStatus?.config?.step_duration_secs ?? 60));
+  text('scanner-live-step-timer', `${formatDurationSeconds(stepElapsed)} / ${formatDurationSeconds(stepDuration)}`);
+  const stepFill = $('scanner-step-progress-fill');
+  if (stepFill) {
+    stepFill.style.width = `${Math.min(100, Math.max(0, Math.round((stepElapsed / stepDuration) * 100)))}%`;
+  }
+
+  text('scanner-live-kpi-hashrate', prog.live_hashrate_ksol != null && Number.isFinite(Number(prog.live_hashrate_ksol))
+    ? `${displayValue(Number(Number(prog.live_hashrate_ksol).toFixed(1)))} kSol/s` : '—');
+
+  if (prog.live_power_w != null && Number.isFinite(Number(prog.live_power_w))) {
+    const pParts = [`${displayValue(Math.round(Number(prog.live_power_w)))} ${t('unitW')}`];
+    if (prog.live_efficiency_j_per_ksol != null && Number.isFinite(Number(prog.live_efficiency_j_per_ksol)) && Number(prog.live_efficiency_j_per_ksol) > 0) {
+      pParts.push(`${displayValue(Number(Number(prog.live_efficiency_j_per_ksol).toFixed(1)))} ${t('unitJPerKsol')}`);
+    }
+    text('scanner-live-kpi-power', pParts.join(' · '));
+  } else {
+    text('scanner-live-kpi-power', '—');
+  }
+
+  text('scanner-live-kpi-temp', prog.live_max_temp_c != null && Number.isFinite(Number(prog.live_max_temp_c))
+    ? `${displayValue(Number(Number(prog.live_max_temp_c).toFixed(1)))} °C` : '—');
+
+  text('scanner-live-kpi-shares', `${displayValue(prog.live_accepted_shares ?? 0)} / ${displayValue(prog.live_rejected_shares ?? 0)}`);
+  text('scanner-live-kpi-solutions', `${displayValue(prog.live_valid_solutions ?? 0)} / ${displayValue(prog.live_hw_errors ?? 0)}`);
+
+  const boardsEl = $('scanner-live-boards');
+  if (boardsEl) {
+    const liveBoards = Array.isArray(prog.live_boards) ? prog.live_boards : [];
+    boardsEl.hidden = liveBoards.length === 0;
+    renderBoardBreakdownCards(liveBoards, boardsEl);
+  }
+}
+
+function scannerMetricValue(step, metric) {
+  if (!step) return null;
+  if (metric === 'hashrate') {
+    const v = Number(step.avg_hashrate_ksol);
+    return Number.isFinite(v) ? v : null;
+  }
+  if (metric === 'efficiency') {
+    const v = Number(step.efficiency_j_per_ksol);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  }
+  if (metric === 'power') {
+    const raw = step.power_w ?? step.avg_power_w;
+    const v = raw != null ? Number(raw) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : null;
+  }
+  if (metric === 'temp') {
+    const v = Number(step.max_temp_c);
+    return Number.isFinite(v) ? v : null;
+  }
+  return null;
+}
+
+function formatScannerTooltip(step) {
+  const parts = [`${displayValue(step.freq_mhz)} MHz`];
+  if (step.voltage_mv != null) parts.push(`${displayValue(step.voltage_mv)} mV`);
+  if (Number.isFinite(Number(step.avg_hashrate_ksol))) {
+    parts.push(`${displayValue(Number(Number(step.avg_hashrate_ksol).toFixed(1)))} kSol/s`);
+  }
+  const pwr = step.power_w ?? step.avg_power_w;
+  if (pwr != null && Number.isFinite(Number(pwr))) {
+    parts.push(`${displayValue(Math.round(Number(pwr)))} ${t('unitW')}`);
+  }
+  if (step.efficiency_j_per_ksol != null && Number.isFinite(Number(step.efficiency_j_per_ksol)) && Number(step.efficiency_j_per_ksol) > 0) {
+    parts.push(`${displayValue(Number(Number(step.efficiency_j_per_ksol).toFixed(1)))} ${t('unitJPerKsol')}`);
+  }
+  if (Number.isFinite(Number(step.max_temp_c))) {
+    parts.push(`${displayValue(Number(Number(step.max_temp_c).toFixed(1)))} °C`);
+  }
+  parts.push(`${displayValue(step.accepted_shares ?? 0)}/${displayValue(step.rejected_shares ?? 0)}`);
+  if (step.valid_solutions != null) {
+    parts.push(`${displayValue(step.valid_solutions)} ${t('scannerSolutionsShort')}`);
+  }
+  return parts.join(' · ');
+}
+
+function renderScannerSweepChart(prefix, steps, bestPerf, bestEff = null) {
+  const wrap = $(`scanner-${prefix}-chart-wrap`);
+  const svg = $(`scanner-${prefix}-chart`);
+  const tabsEl = $(`scanner-${prefix}-chart-tabs`);
+  const legendEl = $(`scanner-${prefix}-chart-legend`);
+  const tooltipEl = $(`scanner-${prefix}-chart-tooltip`);
+  if (!wrap || !svg) return;
+
+  if (!Array.isArray(steps) || steps.length < 2) {
+    wrap.hidden = true;
+    svg.replaceChildren();
+    if (tooltipEl) tooltipEl.hidden = true;
+    return;
+  }
+
+  const hasPower = steps.some(s => scannerMetricValue(s, 'power') !== null);
+  const hasEff = steps.some(s => scannerMetricValue(s, 'efficiency') !== null);
+  let metric = prefix === 'live' ? scannerLiveChartMetric : scannerDetailChartMetric;
+  if (metric === 'power' && !hasPower) metric = 'hashrate';
+  if (metric === 'efficiency' && !hasEff) metric = 'hashrate';
+  if (prefix === 'live') scannerLiveChartMetric = metric;
+  else scannerDetailChartMetric = metric;
+
+  if (tabsEl) {
+    for (const btn of Array.from(tabsEl.children)) {
+      const m = btn.dataset?.chartMetric;
+      if (m === 'power') btn.hidden = !hasPower;
+      else if (m === 'efficiency') btn.hidden = !hasEff;
+      const active = m === metric;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  }
+
+  const sorted = steps
+    .map((step, idx) => ({ step, idx, yVal: scannerMetricValue(step, metric) }))
+    .filter(p => Number.isFinite(Number(p.step.freq_mhz)) && p.yVal !== null)
+    .sort((a, b) => (Number(a.step.freq_mhz) - Number(b.step.freq_mhz))
+      || (Number(a.step.voltage_mv ?? 0) - Number(b.step.voltage_mv ?? 0))
+      || (a.idx - b.idx));
+
+  if (sorted.length < 2) {
+    wrap.hidden = true;
+    svg.replaceChildren();
+    if (tooltipEl) tooltipEl.hidden = true;
+    return;
+  }
+
+  wrap.hidden = false;
+  svg.replaceChildren();
+  if (tooltipEl) tooltipEl.hidden = true;
+
+  const meta = scannerChartMetricMeta[metric] ?? scannerChartMetricMeta.hashrate;
+  const W = 640;
+  const H = 210;
+  const padL = 54;
+  const padR = 20;
+  const padT = 18;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const freqs = sorted.map(p => Number(p.step.freq_mhz));
+  const yVals = sorted.map(p => p.yVal);
+  const minX = Math.min(...freqs);
+  const maxX = Math.max(...freqs);
+  const rawMinY = Math.min(...yVals);
+  const rawMaxY = Math.max(...yVals);
+  const yPad = rawMaxY === rawMinY ? Math.max(1, Math.abs(rawMaxY) * 0.1) : (rawMaxY - rawMinY) * 0.12;
+  const minY = Math.max(0, rawMinY - yPad);
+  const maxY = rawMaxY + yPad;
+
+  const xPos = (freq, i) => {
+    if (maxX === minX) return padL + (i / Math.max(1, sorted.length - 1)) * plotW;
+    return padL + ((freq - minX) / (maxX - minX)) * plotW;
+  };
+  const yPos = val => padT + plotH - ((val - minY) / Math.max(1e-6, maxY - minY)) * plotH;
+
+  // Horizontal grid + Y labels
+  const yTicks = 4;
+  for (let i = 0; i <= yTicks; i++) {
+    const frac = i / yTicks;
+    const val = minY + (maxY - minY) * frac;
+    const y = yPos(val);
+    svg.append(scannerSvgEl('line', {
+      x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1),
+      class: 'scanner-chart-grid'
+    }));
+    svg.append(scannerSvgEl('text', {
+      x: padL - 8, y: (y + 3.5).toFixed(1),
+      'text-anchor': 'end',
+      class: 'scanner-chart-axis'
+    }, displayValue(Number(val.toFixed(meta.decimals)))));
+  }
+
+  // X labels (up to 6 evenly spaced)
+  const maxXLabels = Math.min(6, sorted.length);
+  const labelIndices = new Set();
+  for (let i = 0; i < maxXLabels; i++) {
+    labelIndices.add(Math.round((i / Math.max(1, maxXLabels - 1)) * (sorted.length - 1)));
+  }
+  for (const idx of labelIndices) {
+    const p = sorted[idx];
+    const x = xPos(Number(p.step.freq_mhz), idx);
+    svg.append(scannerSvgEl('text', {
+      x: x.toFixed(1), y: H - 10,
+      'text-anchor': 'middle',
+      class: 'scanner-chart-axis'
+    }, `${displayValue(p.step.freq_mhz)}`));
+  }
+
+  const coords = sorted.map((p, i) => ({
+    x: xPos(Number(p.step.freq_mhz), i),
+    y: yPos(p.yVal),
+    step: p.step,
+    yVal: p.yVal
+  }));
+
+  const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const baseY = (padT + plotH).toFixed(1);
+  const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${baseY} L${coords[0].x.toFixed(1)},${baseY} Z`;
+
+  svg.append(scannerSvgEl('path', { d: areaD, fill: meta.color, class: 'scanner-chart-area' }));
+  svg.append(scannerSvgEl('path', { d: lineD, stroke: meta.color, class: 'scanner-chart-line' }));
+
+  const showTip = step => {
+    if (!tooltipEl) return;
+    tooltipEl.textContent = formatScannerTooltip(step);
+    tooltipEl.hidden = false;
+  };
+  const hideTip = () => {
+    if (tooltipEl) tooltipEl.hidden = true;
+  };
+
+  for (const c of coords) {
+    const isPerf = isBestStep(c.step, bestPerf);
+    const isEco = isBestStep(c.step, bestEff);
+    const dotCls = isPerf ? 'scanner-chart-dot scanner-dot-perf'
+      : isEco ? 'scanner-chart-dot scanner-dot-eco'
+      : 'scanner-chart-dot';
+    const dot = scannerSvgEl('circle', {
+      cx: c.x.toFixed(1),
+      cy: c.y.toFixed(1),
+      r: isPerf || isEco ? 6 : 4,
+      fill: meta.color,
+      class: dotCls,
+      tabindex: '0',
+      role: 'button',
+      'aria-label': formatScannerTooltip(c.step)
+    });
+    dot.addEventListener('mouseenter', () => showTip(c.step));
+    dot.addEventListener('focus', () => showTip(c.step));
+    dot.addEventListener('click', () => showTip(c.step));
+    dot.addEventListener('mouseleave', hideTip);
+    dot.addEventListener('blur', hideTip);
+    svg.append(dot);
+  }
+
+  if (legendEl) {
+    legendEl.replaceChildren();
+    legendEl.append(element('span', '', t(meta.labelKey)));
+    if (bestPerf) {
+      legendEl.append(element('span', 'mini-badge badge-perf', `${t('scannerBadgePerformance')}: ${displayValue(bestPerf.freq_mhz)} MHz`));
+    }
+    if (bestEff) {
+      legendEl.append(element('span', 'mini-badge badge-eco', `${t('scannerBadgePowerSave')}: ${displayValue(bestEff.freq_mhz)} MHz`));
+    }
+  }
+}
+
+function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expandedSet = null) {
   const tbody = $(tbodyId);
   if (!tbody) return;
   tbody.replaceChildren();
   if (!Array.isArray(steps) || !steps.length) {
-    tableMessage(tbody, 9, t('scannerNoSteps'));
+    tableMessage(tbody, 10, t('scannerNoSteps'));
     return;
   }
-  for (const step of steps) {
+  for (let idx = 0; idx < steps.length; idx++) {
+    const step = steps[idx];
     const tr = element('tr');
     const isPerf = isBestStep(step, bestPerf);
     const isEco = isBestStep(step, bestEff);
@@ -270,7 +632,23 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null) {
         : isPerf ? 'scanner-best-row' : 'scanner-eco-row';
     }
 
+    const hasBoards = Array.isArray(step.boards) && step.boards.length > 0;
+    const key = scannerStepKey(step, idx);
+    const isExpanded = hasBoards && expandedSet ? expandedSet.has(key) : false;
+
     const freqCell = element('td');
+    if (hasBoards && expandedSet) {
+      const toggleBtn = element('button', 'scanner-expand-btn', isExpanded ? '▾' : '▸');
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+      toggleBtn.setAttribute('aria-label', t('scannerExpandStepBoards'));
+      toggleBtn.addEventListener('click', () => {
+        if (expandedSet.has(key)) expandedSet.delete(key);
+        else expandedSet.add(key);
+        renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff, expandedSet);
+      });
+      freqCell.append(toggleBtn);
+    }
     freqCell.append(element('strong', '', `${displayValue(step.freq_mhz)} MHz`));
     if (isPerf) {
       freqCell.append(document.createTextNode(' '), element('span', 'mini-badge badge-perf', t('scannerBadgePerformance')));
@@ -300,6 +678,7 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null) {
     const tempCell = element('td', 'num-cell', Number.isFinite(Number(step.max_temp_c))
       ? `${displayValue(Number(Number(step.max_temp_c).toFixed(1)))} °C` : '—');
     const sharesCell = element('td', '', `${displayValue(step.accepted_shares ?? 0)} / ${displayValue(step.rejected_shares ?? 0)}`);
+    const solCell = element('td', 'num-cell', step.valid_solutions != null ? displayValue(step.valid_solutions) : '—');
     const hwCell = element('td', 'num-cell', displayValue(step.hw_errors ?? 0));
 
     const statusCell = element('td');
@@ -308,8 +687,19 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null) {
       statusKey ? t(statusKey) : String(step.status ?? '—'));
     statusCell.append(statusTag);
 
-    tr.append(freqCell, voltCell, hrCell, powerCell, effCell, tempCell, sharesCell, hwCell, statusCell);
+    tr.append(freqCell, voltCell, hrCell, powerCell, effCell, tempCell, sharesCell, solCell, hwCell, statusCell);
     tbody.append(tr);
+
+    if (isExpanded) {
+      const detailTr = element('tr', 'scanner-step-detail-row');
+      const detailTd = element('td');
+      detailTd.colSpan = 10;
+      const grid = element('div', 'scanner-step-boards-grid');
+      renderBoardBreakdownCards(step.boards, grid);
+      detailTd.append(grid);
+      detailTr.append(detailTd);
+      tbody.append(detailTr);
+    }
   }
 }
 
@@ -394,6 +784,8 @@ function renderScannerStatus() {
     text('scanner-progress-remaining', t('scannerRemaining', { time: formatDurationSeconds(prog.remaining_secs) }));
   }
 
+  renderScannerLiveStepPanel(running, prog);
+
   const errBanner = $('scanner-error-banner');
   if (errBanner) {
     errBanner.hidden = !scannerStatus.error;
@@ -419,7 +811,8 @@ function renderScannerStatus() {
     }
   }
 
-  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, bestPerf, bestEff);
+  renderScannerSweepChart('live', scannerStatus.steps, bestPerf, bestEff);
+  renderScannerStepsTable('scanner-live-steps', scannerStatus.steps, bestPerf, bestEff, scannerLiveExpanded);
 }
 
 function renderScannerReports() {
@@ -467,10 +860,37 @@ function renderScannerReports() {
       stKey ? t(stKey) : String(rep.state ?? '—')));
 
     const actCell = element('td');
-    const btn = element('button', 'secondary-button', t('scannerReportInspect'));
+    const actionsWrap = element('div', 'scanner-report-actions');
+    const btn = element('button', 'secondary-button btn-sm', t('scannerReportInspect'));
     btn.type = 'button';
+    btn.disabled = scannerSending;
     btn.addEventListener('click', () => void openScannerReport(rep.id));
-    actCell.append(btn);
+    actionsWrap.append(btn);
+
+    if (scannerPendingDeleteId === rep.id) {
+      const confirmBtn = element('button', 'secondary-button danger-button btn-sm', t('scannerReportDeleteConfirm'));
+      confirmBtn.type = 'button';
+      confirmBtn.disabled = scannerSending;
+      confirmBtn.addEventListener('click', () => void deleteScannerReport(rep.id));
+      const cancelBtn = element('button', 'text-button btn-sm', t('scannerReportDeleteCancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = scannerSending;
+      cancelBtn.addEventListener('click', () => {
+        scannerPendingDeleteId = null;
+        renderScannerReports();
+      });
+      actionsWrap.append(confirmBtn, cancelBtn);
+    } else {
+      const delBtn = element('button', 'text-button btn-sm scanner-delete-btn', t('scannerReportDelete'));
+      delBtn.type = 'button';
+      delBtn.disabled = scannerSending;
+      delBtn.addEventListener('click', () => {
+        scannerPendingDeleteId = rep.id;
+        renderScannerReports();
+      });
+      actionsWrap.append(delBtn);
+    }
+    actCell.append(actionsWrap);
 
     tr.append(dateCell, rangeCell, bestCell, stCell, actCell);
     tbody.append(tr);
@@ -508,7 +928,8 @@ function renderScannerReportDetail() {
       applyEcoBtn.textContent = t('scannerApplyPowerSaveFreq', { freq: displayValue(bestEff.freq_mhz) });
     }
   }
-  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, bestPerf, bestEff);
+  renderScannerSweepChart('detail', rep.steps, bestPerf, bestEff);
+  renderScannerStepsTable('scanner-report-detail-steps', rep.steps, bestPerf, bestEff, scannerDetailExpanded);
 }
 
 function scheduleScannerFastPoll(running) {
@@ -585,10 +1006,36 @@ async function openScannerReport(id) {
   try {
     const report = await scannerRequest(`/reports/${encodeURIComponent(id)}`);
     scannerActiveReport = report;
+    scannerDetailExpanded.clear();
     renderScannerReportDetail();
-    $('scanner-report-detail-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    $('scanner-report-detail-card')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   } catch (error) {
     text('scanner-detail-message', error?.message || t('errorUnavailable'));
+  }
+}
+
+async function deleteScannerReport(id) {
+  if (!id || scannerSending) return;
+  scannerSending = true;
+  text('scanner-reports-message', '');
+  renderScannerReports();
+  try {
+    await scannerRequest(`/reports/${encodeURIComponent(id)}`, undefined, false, 'DELETE');
+    scannerPendingDeleteId = null;
+    scannerReports = scannerReports.filter(rep => rep.id !== id);
+    if (scannerActiveReport?.id === id) {
+      scannerActiveReport = null;
+      scannerDetailExpanded.clear();
+      renderScannerReportDetail();
+    }
+    text('scanner-reports-message', t('scannerReportDeleted'));
+    renderScannerReports();
+    void loadScannerReports();
+  } catch (error) {
+    text('scanner-reports-message', error?.message || t('scannerReportDeleteFailed'));
+  } finally {
+    scannerSending = false;
+    renderScannerReports();
   }
 }
 
@@ -693,15 +1140,29 @@ function exportActiveReportJson() {
 function exportActiveReportCsv() {
   if (!scannerActiveReport) return;
   const id = scannerActiveReport.id || 'scan-report';
-  const rows = [
-    ['index', 'freq_mhz', 'voltage_mv', 'duration_secs', 'avg_hashrate_ksol', 'peak_hashrate_ksol',
-      'power_w', 'efficiency_j_per_ksol', 'sol_per_w',
-      'max_temp_c', 'avg_temp_c', 'accepted_shares', 'rejected_shares', 'hw_errors', 'status', 'score']
+  const steps = scannerActiveReport.steps ?? [];
+  const boardNums = new Set();
+  for (const s of steps) {
+    if (Array.isArray(s.boards)) {
+      for (const b of s.boards) {
+        if (b?.board != null) boardNums.add(Number(b.board));
+      }
+    }
+  }
+  const sortedBoards = Array.from(boardNums).filter(Number.isFinite).sort((a, b) => a - b);
+  const header = [
+    'index', 'freq_mhz', 'voltage_mv', 'duration_secs', 'avg_hashrate_ksol', 'peak_hashrate_ksol',
+    'power_w', 'efficiency_j_per_ksol', 'sol_per_w',
+    'max_temp_c', 'avg_temp_c', 'accepted_shares', 'rejected_shares', 'valid_solutions', 'hw_errors', 'status', 'score'
   ];
-  for (const s of scannerActiveReport.steps ?? []) {
+  for (const bn of sortedBoards) {
+    header.push(`board${bn}_ksol`, `board${bn}_max_temp_c`, `board${bn}_pcb_temp_c`, `board${bn}_solutions`, `board${bn}_hw_errors`);
+  }
+  const rows = [header];
+  for (const s of steps) {
     const eff = s.efficiency_j_per_ksol;
     const solPerW = s.sol_per_w ?? (eff && Number(eff) > 0 ? Number((1000 / Number(eff)).toFixed(3)) : '');
-    rows.push([
+    const row = [
       s.index ?? '',
       s.freq_mhz ?? '',
       s.voltage_mv ?? '',
@@ -715,10 +1176,25 @@ function exportActiveReportCsv() {
       s.avg_temp_c ?? '',
       s.accepted_shares ?? 0,
       s.rejected_shares ?? 0,
+      s.valid_solutions ?? '',
       s.hw_errors ?? 0,
       s.status ?? '',
       s.score ?? ''
-    ]);
+    ];
+    if (sortedBoards.length > 0) {
+      const bMap = new Map((Array.isArray(s.boards) ? s.boards : []).map(b => [Number(b.board), b]));
+      for (const bn of sortedBoards) {
+        const b = bMap.get(bn);
+        row.push(
+          b?.hashrate_ksol ?? '',
+          b?.max_temp_c ?? '',
+          b?.pcb_temp_c ?? '',
+          b?.valid_solutions ?? '',
+          b?.hw_errors ?? ''
+        );
+      }
+    }
+    rows.push(row);
   }
   const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n') + '\n';
   triggerBlobDownload(`${id}.csv`, 'text/csv;charset=utf-8', csv);
@@ -802,6 +1278,34 @@ function bindScanner() {
   $('scanner-export-csv')?.addEventListener('click', exportActiveReportCsv);
   $('scanner-close-detail')?.addEventListener('click', () => {
     scannerActiveReport = null;
+    scannerDetailExpanded.clear();
     renderScannerReportDetail();
   });
+
+  const liveTabs = $('scanner-live-chart-tabs');
+  if (liveTabs) {
+    for (const btn of Array.from(liveTabs.children)) {
+      const m = btn.dataset?.chartMetric;
+      if (!m) continue;
+      btn.addEventListener('click', () => {
+        scannerLiveChartMetric = m;
+        const bestPerf = scannerStatus?.best_performance ?? scannerStatus?.best ?? null;
+        const bestEff = scannerStatus?.best_efficiency ?? null;
+        renderScannerSweepChart('live', scannerStatus?.steps, bestPerf, bestEff);
+      });
+    }
+  }
+  const detailTabs = $('scanner-detail-chart-tabs');
+  if (detailTabs) {
+    for (const btn of Array.from(detailTabs.children)) {
+      const m = btn.dataset?.chartMetric;
+      if (!m) continue;
+      btn.addEventListener('click', () => {
+        scannerDetailChartMetric = m;
+        const bestPerf = scannerActiveReport?.best_performance ?? scannerActiveReport?.best ?? null;
+        const bestEff = scannerActiveReport?.best_efficiency ?? null;
+        renderScannerSweepChart('detail', scannerActiveReport?.steps, bestPerf, bestEff);
+      });
+    }
+  }
 }

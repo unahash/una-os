@@ -307,6 +307,26 @@ impl BoardAgentClient {
         )
     }
 
+    pub fn delete_json(
+        &self,
+        path: &str,
+        auth: &HeaderValue,
+        csrf: &str,
+    ) -> Result<Value, AgentError> {
+        decode_agent_json(
+            self.client
+                .delete(format!("{}{path}", self.origin))
+                .header("Host", self.guest_host.as_str())
+                .header("Authorization", auth.clone())
+                .header("Origin", format!("http://{}", self.guest_host))
+                // Wire CSRF headers expected by the loopback board-support agent on hardware.
+                .header("X-Z15e-Token", csrf)
+                .header("X-UNA-Request-Token", csrf)
+                .header("Accept", "application/json")
+                .call(),
+        )
+    }
+
     pub fn post_json_passthrough_bad_request(
         &self,
         path: &str,
