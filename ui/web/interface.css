@@ -3919,9 +3919,34 @@ main,
   background: color-mix(in srgb, #193129 35%, transparent);
 }
 
+input[type="radio"] {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent-ink);
+}
 .module-config-dialog {
   max-width: 660px;
   width: min(94vw, 660px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.module-config-dialog .market-dialog-head {
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.module-config-dialog .catalog-detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+.module-config-dialog .catalog-detail-title-row h3 {
+  margin: 0;
+  line-height: 1.25;
 }
 .module-live-strip {
   display: grid;
@@ -3994,12 +4019,21 @@ main,
 }
 .module-config-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  margin-bottom: 0;
+}
+.module-config-fields label {
+  margin: 0;
+  min-width: 0;
+  gap: 6px;
 }
 .module-config-message {
   margin: 0;
   font-size: 13px;
   color: var(--subtle);
   min-height: 18px;
+}
+.module-config-message:empty {
+  display: none;
 }
 .module-config-actions {
   display: flex;
@@ -4016,6 +4050,9 @@ main,
   flex-direction: column;
   gap: 16px;
 }
+.mcp-config-body .setup-guide {
+  margin: 0;
+}
 .mcp-field-row {
   display: flex;
   flex-direction: column;
@@ -4030,7 +4067,10 @@ main,
 .mcp-code-box {
   flex: 1 1 200px;
   min-width: 0;
-  padding: 7px 10px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface-inset);
@@ -4046,22 +4086,40 @@ main,
   gap: 10px;
 }
 .mcp-radio-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 9px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--surface-inset);
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.mcp-radio-card:hover {
+  border-color: var(--line-input);
+}
+.mcp-radio-card:has(input[type="radio"]:checked) {
+  border-color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-surface) 38%, var(--surface-inset));
 }
 .mcp-radio-card input[type="radio"] {
-  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent-ink);
 }
 .mcp-radio-card span {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  min-width: 0;
 }
 .mcp-radio-card strong {
   font-size: 13px;
@@ -4093,7 +4151,19 @@ main,
   color: var(--ink);
   overflow-x: auto;
 }
+.mcp-snippet-pre code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  white-space: pre;
+}
 @media (max-width: 640px) {
+  .mcp-copy-row .mcp-code-box {
+    flex-basis: 100%;
+  }
   .mcp-mode-radios {
     grid-template-columns: minmax(0, 1fr);
   }

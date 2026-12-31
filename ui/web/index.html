@@ -2198,6 +2198,33 @@
             </div>
             <div class="energy-discovered-list" id="smartlife-discovered-list" hidden></div>
           </div>
+          <details class="setup-guide" id="smartlife-setup-guide">
+            <summary class="setup-guide-summary">{{ catalog.get("smartlifeGuideTitle") }}</summary>
+            <div class="setup-guide-body">
+              <ol class="setup-guide-steps">
+                <li>
+                  {{ catalog.get("smartlifeGuideStep1") }}
+                  <div class="setup-guide-chips">
+                    <code>iot.tuya.com</code><code>EU</code>
+                  </div>
+                </li>
+                <li>
+                  {{ catalog.get("smartlifeGuideStep2") }}
+                  <div class="setup-guide-chips">
+                    <code>IoT Core</code>
+                  </div>
+                </li>
+                <li>{{ catalog.get("smartlifeGuideStep3") }}</li>
+                <li>
+                  {{ catalog.get("smartlifeGuideStep4") }}
+                  <div class="setup-guide-chips">
+                    <code>Access ID</code><code>Access Secret</code><code>Device ID</code>
+                  </div>
+                </li>
+                <li>{{ catalog.get("smartlifeGuideStep5") }}</li>
+              </ol>
+            </div>
+          </details>
           <form id="smartlife-config-form" class="module-config-form" novalidate>
             <div class="settings-fields module-config-fields">
               <label>{{ catalog.get("smartlifeRegionLabel") }}
@@ -2230,33 +2257,6 @@
               <button type="button" class="text-button btn-sm danger-text-btn" id="smartlife-uninstall-btn">{{ catalog.get("catalogUninstallBtn") }}</button>
             </div>
           </form>
-          <details class="setup-guide" id="smartlife-setup-guide">
-            <summary class="setup-guide-summary">{{ catalog.get("smartlifeGuideTitle") }}</summary>
-            <div class="setup-guide-body">
-              <ol class="setup-guide-steps">
-                <li>
-                  {{ catalog.get("smartlifeGuideStep1") }}
-                  <div class="setup-guide-chips">
-                    <code>iot.tuya.com</code><code>EU</code>
-                  </div>
-                </li>
-                <li>
-                  {{ catalog.get("smartlifeGuideStep2") }}
-                  <div class="setup-guide-chips">
-                    <code>IoT Core</code>
-                  </div>
-                </li>
-                <li>{{ catalog.get("smartlifeGuideStep3") }}</li>
-                <li>
-                  {{ catalog.get("smartlifeGuideStep4") }}
-                  <div class="setup-guide-chips">
-                    <code>Access ID</code><code>Access Secret</code><code>Device ID</code>
-                  </div>
-                </li>
-                <li>{{ catalog.get("smartlifeGuideStep5") }}</li>
-              </ol>
-            </div>
-          </details>
         </dialog>
         <dialog id="mcp-config-dialog" class="market-dialog module-config-dialog" aria-labelledby="mcp-config-title">
           <div class="market-dialog-head">
