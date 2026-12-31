@@ -290,53 +290,380 @@ function renderSummarySources(widgets, unavailable) {
   renderComponentPresence();
 }
 
+function switchUnaTab(targetTab) {
+  const normalized = ['catalog', 'updates', 'ssh'].includes(targetTab) ? targetTab : 'overview';
+  const url = new URL(location.href);
+  url.pathname = '/overview/components';
+  if (normalized === 'overview') url.searchParams.delete('tab');
+  else url.searchParams.set('tab', normalized);
+  history.pushState(null, '', url.href);
+  restoreView();
+  renderUnaTabs();
+}
+window.switchUnaTab = switchUnaTab;
+
 const boardSupportPath = '/api/v1/catalog/board-support';
 const boardSupportRebootKey = 'una-board-support-reboot';
 const boardSupportPhases = new Map([
-  ['downloading', 'updateDownloading'], ['verifying', 'updateVerifying'],
-  ['installing', 'updateInstalling'], ['readback', 'updateReadback'],
-  ['failed', 'updateFailed'], ['unavailable', 'errorUnavailable'],
-  ['stop_mining', 'updateStopMining'], ['reboot_required', 'updateReady']
+  ['downloading', 'updateDownloading'], ['unpacking', 'updateUnpacking'],
+  ['verifying', 'updateVerifying'], ['installing', 'updateInstalling'],
+  ['readback', 'updateReadback'], ['failed', 'updateFailed'],
+  ['unavailable', 'errorUnavailable'], ['stop_mining', 'updateStopMining'],
+  ['reboot_required', 'updateReady']
 ]);
+const boardSupportPhasePills = new Map([
+  ['current', { key: 'otaPhaseCurrent', tone: 'tag-good' }],
+  ['available', { key: 'otaPhaseAvailable', tone: 'tag-accent' }],
+  ['downloading', { key: 'otaPhaseDownloading', tone: 'tag-accent' }],
+  ['unpacking', { key: 'otaPhaseUnpacking', tone: 'tag-accent' }],
+  ['verifying', { key: 'otaPhaseVerifying', tone: 'tag-accent' }],
+  ['installing', { key: 'otaPhaseInstalling', tone: 'tag-warning' }],
+  ['readback', { key: 'otaPhaseReadback', tone: 'tag-warning' }],
+  ['stop_mining', { key: 'otaPhaseStopMining', tone: 'tag-warning' }],
+  ['reboot_required', { key: 'otaPhaseRebootRequired', tone: 'tag-good' }],
+  ['rebooting', { key: 'otaPhaseRebooting', tone: 'tag-accent' }],
+  ['failed', { key: 'otaPhaseFailed', tone: 'tag-danger' }],
+  ['unavailable', { key: 'otaPhaseUnavailable', tone: 'tag-danger' }],
+  ['authentication_required', { key: 'otaPhaseAuthRequired', tone: 'tag-warning' }]
+]);
+const boardSupportActivePhases = new Set(['downloading', 'unpacking', 'verifying', 'installing', 'readback']);
 let boardSupportBusy = false;
+let boardSupportChannelBusy = false;
 let boardSupportLoading = false;
 let boardSupportOffline = false;
 let boardSupportResult = '';
+let boardSupportResultVars = {};
+let boardSupportPollTimer = null;
 let boardSupportReboot;
 try { boardSupportReboot = JSON.parse(sessionStorage.getItem(boardSupportRebootKey)); } catch (_) {}
+
+function formatByteSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  if (num >= 1024 * 1024) {
+    return `${(num / (1024 * 1024)).toFixed(1)} ${t('unitMB')}`;
+  }
+  return `${Math.round(num / 1024)} ${t('unitKB')}`;
+}
+
+function shortDigest(digest) {
+  const raw = String(digest ?? '').trim();
+  if (!raw) return '';
+  if (raw.length <= 18) return raw;
+  return `${raw.slice(0, 15)}…`;
+}
+
+function syncBoardSupportPolling() {
+  const shouldPoll = Boolean(boardSupportReboot) || boardSupportActivePhases.has(boardSupport?.phase);
+  if (shouldPoll && !boardSupportPollTimer && typeof window.setInterval === 'function') {
+    boardSupportPollTimer = window.setInterval(() => {
+      if (!document.hidden) void loadBoardSupport(false);
+    }, 1500);
+  } else if (!shouldPoll && boardSupportPollTimer && typeof window.clearInterval === 'function') {
+    window.clearInterval(boardSupportPollTimer);
+    boardSupportPollTimer = null;
+  }
+}
+
+function renderOtaSteps(effectivePhase) {
+  const list = $('os-update-steps');
+  if (!list || !list.children) return;
+  const order = ['download', 'verify', 'nand', 'reboot'];
+  let activeIndex = -1;
+  let doneCount = 0;
+  let isError = false;
+  if (boardSupportResult === 'updateBootConfirmed') {
+    doneCount = 4;
+  } else if (effectivePhase === 'downloading' || effectivePhase === 'unpacking') {
+    activeIndex = 0;
+  } else if (effectivePhase === 'verifying') {
+    doneCount = 1;
+    activeIndex = 1;
+  } else if (effectivePhase === 'installing' || effectivePhase === 'readback') {
+    doneCount = 2;
+    activeIndex = 2;
+  } else if (effectivePhase === 'reboot_required' || effectivePhase === 'stop_mining' || effectivePhase === 'rebooting') {
+    doneCount = 3;
+    activeIndex = 3;
+  } else if (effectivePhase === 'failed') {
+    isError = true;
+    const pPhase = boardSupport?.progress?.phase;
+    activeIndex = pPhase === 'verifying' ? 1 : (pPhase === 'installing' || pPhase === 'readback') ? 2 : 0;
+    doneCount = activeIndex;
+  }
+  for (const node of list.children) {
+    const step = node.dataset?.osStep;
+    const idx = order.indexOf(step);
+    if (idx < 0) continue;
+    node.classList.toggle('is-done', idx < doneCount);
+    node.classList.toggle('is-active', !isError && idx === activeIndex);
+    node.classList.toggle('is-error', isError && idx === activeIndex);
+  }
+}
+
+function renderNandStorageCard() {
+  const card = $('nand-storage-card');
+  if (!card) return;
+  const nand = boardSupport?.nand;
+  const hasNand = Boolean(nand && typeof nand === 'object');
+  card.hidden = !hasNand;
+  if (!hasNand) return;
+
+  const targetDev = nand.target_device || '';
+  const targetPill = $('nand-target-pill');
+  if (targetPill) {
+    targetPill.hidden = !targetDev;
+    targetPill.textContent = targetDev;
+  }
+  if ($('nand-summary-device')) text('nand-summary-device', targetDev || '—');
+  if ($('nand-summary-boot-id')) text('nand-summary-boot-id', boardSupport?.bootId || '—');
+
+  const stagedEl = $('nand-summary-staged');
+  if (stagedEl) {
+    stagedEl.replaceChildren();
+    if (nand.staged_release) {
+      const stagedText = nand.staged_verified
+        ? t('nandStagedVerified', { release: String(nand.staged_release) })
+        : t('nandStagedPending', { release: String(nand.staged_release) });
+      stagedEl.append(element('span', `tag ${nand.staged_verified ? 'tag-good' : 'tag-accent'}`, stagedText));
+    } else {
+      stagedEl.append(element('span', 'muted', t('nandStagedIdle')));
+    }
+  }
+
+  const tbody = $('nand-partitions-body');
+  if (tbody) {
+    tbody.replaceChildren();
+    const parts = Array.isArray(nand.partitions) ? nand.partitions : [];
+    for (const part of parts) {
+      const isTarget = Boolean(part.is_ota_target || (targetDev && part.device === targetDev));
+      const tr = element('tr', isTarget ? 'is-ota-target' : '');
+      const devTd = element('td');
+      devTd.append(element('code', '', part.device || '—'));
+      const nameTd = element('td', '', part.name || '—');
+      const sizeTd = element('td', 'tabular-nums', formatByteSize(part.size_bytes));
+      const eraseTd = element('td', 'tabular-nums', formatByteSize(part.erasesize_bytes));
+      const roleTd = element('td');
+      if (isTarget) {
+        roleTd.append(element('span', 'tag tag-accent', t('nandRoleOtaTarget')));
+      } else {
+        roleTd.append(element('span', 'muted', t('nandRoleSystem')));
+      }
+      tr.append(devTd, nameTd, sizeTd, eraseTd, roleTd);
+      tbody.append(tr);
+    }
+  }
+}
 
 function renderBoardSupport() {
   $('board-support-catalog').hidden = !boardSupport;
   const update = boardSupport?.update;
-  $('board-support-target-line').hidden = !update;
-  text('board-support-installed', boardSupport?.installed.revision ?? '—');
-  text('board-support-target', update?.revision ?? '');
+  const latest = boardSupport?.latest;
+  const target = update || latest;
+  const installedDisplay = boardSupport?.osVersion || boardSupport?.installed?.revision || '—';
+  const targetDisplay = target ? (target.version || target.revision || '') : '';
+  const feedHost = boardSupport?.feedHost || 'hub.unahash.com';
+  const activeChannel = String(boardSupport?.channel || latest?.channel || 'rc').toLowerCase();
+  const isTransfer = boardSupportActivePhases.has(boardSupport?.phase);
+  const effectivePhase = boardSupportReboot
+    ? 'rebooting'
+    : (boardSupportOffline ? 'unavailable' : (boardSupport?.phase || 'current'));
+
+  $('board-support-target-line').hidden = !target;
+  text('board-support-installed', installedDisplay);
+  text('board-support-target', targetDisplay);
+
+  const subtitleEl = $('os-update-subtitle');
+  if (subtitleEl) subtitleEl.textContent = t('otaHeroSubtitle', { host: feedHost });
+
+  const pillEl = $('os-phase-pill');
+  if (pillEl) {
+    const pillSpec = boardSupportPhasePills.get(effectivePhase) || { key: 'otaPhaseCurrent', tone: 'tag-good' };
+    pillEl.textContent = t(pillSpec.key);
+    pillEl.className = `tag os-phase-pill ${pillSpec.tone}`;
+  }
+
+  const channelDisabled = boardSupportBusy || boardSupportChannelBusy || boardSupportOffline
+    || Boolean(boardSupportReboot) || isTransfer
+    || boardSupport?.phase === 'authentication_required'
+    || (typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role !== 'admin');
+  for (const ch of ['stable', 'rc']) {
+    const btn = $(`os-channel-${ch}`);
+    if (!btn) continue;
+    const isSel = activeChannel === ch;
+    btn.classList.toggle('active', isSel);
+    btn.setAttribute('aria-pressed', String(isSel));
+    btn.disabled = channelDisabled;
+  }
+
+  const instBoard = $('os-installed-board');
+  if (instBoard) instBoard.textContent = boardSupport?.installed?.id || 'z15e-zynq7000';
+  const instRev = $('os-installed-rev');
+  if (instRev) {
+    instRev.textContent = boardSupport?.installed?.revision
+      ? t('otaReleaseNum', { release: String(boardSupport.installed.revision) }) : '';
+  }
+  const instDigest = $('os-installed-digest');
+  if (instDigest) {
+    const short = shortDigest(boardSupport?.installed?.digest);
+    instDigest.hidden = !short;
+    instDigest.textContent = short;
+    if (boardSupport?.installed?.digest) instDigest.title = boardSupport.installed.digest;
+  }
+
+  const latestEyebrow = $('os-latest-eyebrow');
+  if (latestEyebrow) latestEyebrow.textContent = `${t('otaAvailableInChannel')} · ${feedHost}`;
+  const latestBadge = $('os-latest-badge');
+  if (latestBadge) {
+    latestBadge.hidden = !target;
+    if (target) {
+      const isNew = Boolean(update);
+      latestBadge.textContent = t(isNew ? 'otaBadgeNewVersion' : 'otaBadgeSameVersion');
+      latestBadge.className = `tag ${isNew ? 'tag-accent' : 'tag-good'}`;
+    }
+  }
+  const latestRel = $('os-latest-release');
+  if (latestRel) {
+    latestRel.textContent = target?.release || target?.revision
+      ? t('otaReleaseNum', { release: String(target.release || target.revision) }) : '';
+  }
+  const latestSize = $('os-latest-size');
+  if (latestSize) {
+    latestSize.textContent = target?.sizeBytes ? formatByteSize(target.sizeBytes) : '';
+  }
+  const latestSig = $('os-latest-sig');
+  if (latestSig) latestSig.hidden = !target;
+
+  renderOtaSteps(effectivePhase);
+
+  const progWrap = $('os-update-progress-wrap');
+  const prog = boardSupport?.progress;
+  const downloaded = Number(prog?.downloadedBytes ?? 0);
+  const total = Number(prog?.totalBytes ?? 0);
+  const progError = typeof prog?.error === 'string' && prog.error.trim() ? prog.error.trim() : '';
+  const showProg = isTransfer || Boolean(progError) || (downloaded > 0 && total > 0 && effectivePhase === 'downloading');
+  if (progWrap) {
+    progWrap.hidden = !showProg;
+    if (showProg) {
+      const pct = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : (isTransfer ? 100 : 0);
+      const bar = $('os-update-progress-bar');
+      if (bar && bar.style) bar.style.width = `${pct}%`;
+      const track = $('os-update-progress-track');
+      if (track) track.setAttribute('aria-valuenow', String(pct));
+      const labelEl = $('os-update-progress-label');
+      const phasePill = boardSupportPhasePills.get(effectivePhase);
+      if (labelEl) labelEl.textContent = phasePill ? t(phasePill.key) : '';
+      const metaEl = $('os-update-progress-meta');
+      if (metaEl) {
+        metaEl.textContent = total > 0
+          ? `${pct}% · ${formatByteSize(downloaded)} / ${formatByteSize(total)}`
+          : '';
+      }
+      const errEl = $('os-update-progress-error');
+      if (errEl) {
+        errEl.hidden = !progError;
+        errEl.textContent = progError;
+      }
+    }
+  }
+
+  const miningGuard = $('os-mining-guard');
+  if (miningGuard) miningGuard.hidden = !boardSupport?.mining;
+
   const phase = boardSupportPhases.get(boardSupport?.phase);
   const key = boardSupportReboot
     ? (Date.now() <= boardSupportReboot.deadline ? 'updateRebooting' : 'updateBootUnconfirmed')
     : boardSupportResult || (boardSupportOffline ? 'errorUnavailable' : phase);
-  const message = key ? t(key) : '';
+  const message = key ? t(key, boardSupportResultVars) : '';
   if ($('board-support-status').textContent !== message) text('board-support-status', message);
+
+  const canReboot = Boolean(update?.canReboot || latest?.canReboot);
+  const canApplyNew = Boolean(update?.canApply);
   const action = $('board-support-action');
   const kind = boardSupport?.phase === 'authentication_required' ? 'authenticate'
-    : update?.canReboot ? 'reboot' : update?.canApply ? 'apply' : '';
-  const labels = {authenticate: 'updateSignIn', reboot: 'updateReboot', apply: 'updateInstall'};
+    : canReboot ? 'reboot' : canApplyNew ? 'apply' : '';
   action.dataset.action = kind;
   action.hidden = !kind;
-  action.disabled = boardSupportBusy || boardSupportOffline || Boolean(boardSupportReboot);
-  text('board-support-action', kind ? t(labels[kind]) : '');
+  action.disabled = boardSupportBusy || boardSupportChannelBusy || boardSupportOffline || Boolean(boardSupportReboot);
+  if (kind === 'authenticate') text('board-support-action', t('updateSignIn'));
+  else if (kind === 'reboot') text('board-support-action', t('otaRebootApplyBtn'));
+  else if (kind === 'apply') text('board-support-action', t('otaInstallVersionBtn', { version: update.version || update.revision }));
+  else text('board-support-action', '');
+
+  const reapplyBtn = $('board-support-reapply');
+  if (reapplyBtn) {
+    const showReapply = boardSupport?.phase === 'current' && Boolean(latest)
+      && !boardSupportReboot && !canReboot && !canApplyNew;
+    reapplyBtn.hidden = !showReapply;
+    reapplyBtn.disabled = boardSupportBusy || boardSupportChannelBusy || boardSupportOffline
+      || Boolean(boardSupport?.mining) || !latest?.canApply;
+    reapplyBtn.title = boardSupport?.mining ? t('otaReapplyMiningHint') : '';
+  }
+
+  renderNandStorageCard();
+
+  // Sync UNA Overview Hero & Rows
+  const heroVer = $('una-hero-os-version');
+  if (heroVer) heroVer.textContent = installedDisplay;
+  const heroCh = $('una-hero-channel');
+  if (heroCh) {
+    heroCh.hidden = !boardSupport;
+    heroCh.textContent = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    heroCh.className = `tag ${activeChannel === 'stable' ? 'tag-good' : 'tag-accent'}`;
+  }
+  const heroPlat = $('una-hero-platform');
+  if (heroPlat && boardSupport?.installed?.id) heroPlat.textContent = boardSupport.installed.id;
+  const heroFeed = $('una-hero-feed-host');
+  if (heroFeed) heroFeed.textContent = feedHost;
+
+  const ovOsVer = $('una-ov-os-ver');
+  if (ovOsVer && installedDisplay !== '—') ovOsVer.textContent = installedDisplay;
+  const ovFwVer = $('una-ov-fw-ver');
+  if (ovFwVer && boardSupport?.installed?.revision) {
+    ovFwVer.textContent = t('otaReleaseNum', { release: String(boardSupport.installed.revision) });
+  }
+  const ovOtaVer = $('una-ov-ota-ver');
+  if (ovOtaVer) {
+    ovOtaVer.textContent = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+  }
+  const ovOtaStatus = $('una-ov-ota-status');
+  if (ovOtaStatus) {
+    const hasUpd = Boolean(update);
+    ovOtaStatus.textContent = t(canReboot ? 'otaPhaseRebootRequired' : hasUpd ? 'unaStatusUpdateAvail' : 'unaStatusCurrent');
+    ovOtaStatus.className = `tag tag-dot ${canReboot || hasUpd ? 'tag-accent' : 'tag-good'}`;
+  }
   const updateSummaryEl = $('una-overview-update-summary');
   if (updateSummaryEl) {
-    updateSummaryEl.textContent = update?.revision
-      ? t('unaUpdateAvailableSummary', { version: update.revision })
-      : (boardSupport?.installed?.revision ? `${t('installedVersion')} ${boardSupport.installed.revision}` : t('unaUpdateUpToDate'));
+    const targetDev = boardSupport?.nand?.target_device;
+    const chLabel = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    if (update) {
+      updateSummaryEl.textContent = t('unaUpdateAvailableSummary', { version: update.version || update.revision });
+    } else if (boardSupport?.installed?.revision && targetDev) {
+      updateSummaryEl.textContent = t('unaOtaAgentMetrics', {
+        channel: chLabel,
+        release: String(boardSupport.installed.revision),
+        device: targetDev
+      });
+    } else if (boardSupport?.installed?.revision) {
+      updateSummaryEl.textContent = t('unaOtaAgentMetricsSimple', {
+        channel: chLabel,
+        release: String(boardSupport.installed.revision)
+      });
+    } else {
+      updateSummaryEl.textContent = t('unaUpdateUpToDate');
+    }
   }
   const sideFwEl = $('sidebar-firmware-version');
-  if (sideFwEl && !sideFwEl.textContent && boardSupport?.installed?.revision) {
-    sideFwEl.textContent = ` · ${boardSupport.installed.revision}`;
+  if (sideFwEl && !sideFwEl.textContent && installedDisplay !== '—') {
+    sideFwEl.textContent = ` · ${installedDisplay}`;
   }
+
+  syncBoardSupportPolling();
   renderComponentPresence();
+  if (typeof renderCatalogSolutions === 'function') renderCatalogSolutions();
 }
+
+window.getBoardSupportSnapshot = () => boardSupport;
 
 async function boardSupportRequest(suffix, body) {
   const controller = new AbortController();
@@ -358,7 +685,7 @@ async function boardSupportRequest(suffix, body) {
   }
 }
 
-async function loadBoardSupport(authenticate = false) {
+async function loadBoardSupport(authenticate = false, notifyChecked = false) {
   if (boardSupportLoading || boardSupportBusy) return;
   boardSupportLoading = true;
   try {
@@ -366,18 +693,26 @@ async function loadBoardSupport(authenticate = false) {
     if (boardSupportBusy) return;
     boardSupportOffline = false;
     if (snapshot || !boardSupportReboot) boardSupport = snapshot;
+    if (notifyChecked && !boardSupportReboot) {
+      boardSupportResult = 'otaCheckedNow';
+      boardSupportResultVars = {};
+    }
     if (boardSupportReboot && snapshot?.installed &&
         (snapshot.bootId !== boardSupportReboot.bootId || Date.now() > boardSupportReboot.deadline)) {
       if (snapshot.bootId === boardSupportReboot.bootId) boardSupportResult = 'updateBootUnconfirmed';
       else boardSupportResult = snapshot.installed.digest === boardSupportReboot.targetDigest
         ? 'updateBootConfirmed' : 'updateBootMismatch';
+      boardSupportResultVars = {};
       boardSupportReboot = undefined;
       try { sessionStorage.removeItem(boardSupportRebootKey); } catch (_) {}
     }
   } catch {
     if (boardSupportBusy) return;
     boardSupportOffline = !authenticate;
-    if (authenticate) boardSupportResult = 'updateSignInFailed';
+    if (authenticate) {
+      boardSupportResult = 'updateSignInFailed';
+      boardSupportResultVars = {};
+    }
   } finally {
     boardSupportLoading = false;
     renderBoardSupport();
@@ -385,23 +720,56 @@ async function loadBoardSupport(authenticate = false) {
   }
 }
 
+async function switchBoardSupportChannel(channel) {
+  if (boardSupportBusy || boardSupportChannelBusy || boardSupportOffline || boardSupportReboot) return;
+  if (!['stable', 'rc'].includes(channel)) return;
+  if (String(boardSupport?.channel || '').toLowerCase() === channel) return;
+  boardSupportChannelBusy = true;
+  boardSupportResult = 'otaChannelSwitching';
+  boardSupportResultVars = {};
+  renderBoardSupport();
+  try {
+    const snapshot = await boardSupportRequest('/channel', { channel });
+    if (snapshot) boardSupport = snapshot;
+    boardSupportOffline = false;
+    boardSupportResult = 'otaChannelSwitched';
+    boardSupportResultVars = { channel: channel === 'stable' ? t('otaChannelStable') : t('otaChannelRc') };
+  } catch (error) {
+    boardSupportResult = error.status === 401 || error.status === 403
+      ? 'updateSignInFailed' : error.status === 409 ? 'updateConflict' : 'otaChannelFailed';
+    boardSupportResultVars = {};
+  } finally {
+    boardSupportChannelBusy = false;
+    renderBoardSupport();
+  }
+}
+
 async function changeBoardSupport() {
   const action = $('board-support-action').dataset.action;
-  const update = boardSupport?.update;
-  if (boardSupportBusy || boardSupportOffline || boardSupportReboot || !action) return;
+  const target = action === 'reboot'
+    ? (boardSupport?.update || boardSupport?.latest)
+    : boardSupport?.update;
+  if (boardSupportBusy || boardSupportChannelBusy || boardSupportOffline || boardSupportReboot || !action) return;
   if (action === 'authenticate') {
     boardSupportResult = '';
+    boardSupportResultVars = {};
     await loadAuthStatus(true);
     await loadBoardSupport(false);
     return;
   }
-  if (!update || !window.confirm(t(action === 'apply' ? 'updateConfirmInstall' : 'updateConfirmReboot',
-    {version: update.revision}))) return;
+  const versionLabel = target?.version || target?.revision || '';
+  if (!target || !window.confirm(t(action === 'apply' ? 'updateConfirmInstall' : 'updateConfirmReboot',
+    { version: versionLabel }))) return;
   boardSupportBusy = true;
   boardSupportResult = '';
+  boardSupportResultVars = {};
   renderBoardSupport();
-  const selection = { bootId: boardSupport.bootId, installedDigest: boardSupport.installed.digest,
-    release: update.release, targetDigest: update.digest };
+  const selection = {
+    bootId: boardSupport.bootId,
+    installedDigest: boardSupport.installed.digest,
+    release: target.release,
+    targetDigest: target.digest
+  };
   try {
     const accepted = await boardSupportRequest('/' + action, selection);
     if (accepted.phase === 'rebooting') {
@@ -409,15 +777,65 @@ async function changeBoardSupport() {
       try { sessionStorage.setItem(boardSupportRebootKey, JSON.stringify(boardSupportReboot)); } catch (_) {}
     } else {
       boardSupport.phase = accepted.phase;
-      boardSupport.update.canApply = false;
+      if (boardSupport.update) boardSupport.update.canApply = false;
+      if (boardSupport.latest) boardSupport.latest.canApply = false;
     }
   } catch (error) {
     boardSupportResult = error.status === 409 ? 'updateConflict' : error.status === 401
       ? 'updateSignInFailed' : 'errorUnavailable';
+    boardSupportResultVars = {};
   } finally {
     boardSupportBusy = false;
     renderBoardSupport();
     void loadBoardSupport();
+  }
+}
+
+async function reapplyBoardSupport() {
+  const latest = boardSupport?.latest;
+  if (boardSupportBusy || boardSupportChannelBusy || boardSupportOffline || boardSupportReboot || !latest || boardSupport?.mining) return;
+  const versionLabel = latest.version || latest.revision || '';
+  const deviceLabel = boardSupport?.nand?.target_device || '/dev/mtd1';
+  if (!window.confirm(t('otaReapplyConfirm', { version: versionLabel, device: deviceLabel }))) return;
+  boardSupportBusy = true;
+  boardSupportResult = '';
+  boardSupportResultVars = {};
+  renderBoardSupport();
+  const selection = {
+    bootId: boardSupport.bootId,
+    installedDigest: boardSupport.installed.digest,
+    release: latest.release,
+    targetDigest: latest.digest,
+    forceReapply: true
+  };
+  try {
+    const accepted = await boardSupportRequest('/apply', selection);
+    boardSupport.phase = accepted.phase;
+    if (boardSupport.latest) boardSupport.latest.canApply = false;
+  } catch (error) {
+    boardSupportResult = error.status === 409 ? 'updateConflict' : error.status === 401 || error.status === 403
+      ? 'updateSignInFailed' : 'errorUnavailable';
+    boardSupportResultVars = {};
+  } finally {
+    boardSupportBusy = false;
+    renderBoardSupport();
+    void loadBoardSupport();
+  }
+}
+
+async function stopMiningForUpdate() {
+  const btn = $('os-stop-mining-btn');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof demoOperatingSnapshot === 'undefined' || !demoOperatingSnapshot?.selected) {
+      if (typeof loadOperating === 'function') await loadOperating(false);
+    }
+    if (typeof sendOperating === 'function' && typeof demoOperatingSnapshot !== 'undefined' && demoOperatingSnapshot?.selected) {
+      await sendOperating(demoOperatingSnapshot.selected, 'stop');
+    }
+    window.setTimeout(() => void loadBoardSupport(false), 1200);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1318,18 +1736,24 @@ function bindAuth() {
     });
   }
   for (const btn of document.querySelectorAll('[data-una-tab-switch]')) {
-    if (!btn.dataset.unaTabSwitch) continue;
-    btn.addEventListener('click', () => {
-      const targetTab = btn.dataset.unaTabSwitch;
-      const url = new URL(location.href);
-      url.pathname = '/overview/components';
-      if (targetTab === 'overview') url.searchParams.delete('tab');
-      else url.searchParams.set('tab', targetTab);
-      history.pushState(null, '', url.href);
-      restoreView();
-      renderUnaTabs();
+    if (!btn.dataset?.unaTabSwitch) continue;
+    btn.addEventListener('click', () => switchUnaTab(btn.dataset.unaTabSwitch));
+  }
+  const heroCheckBtn = $('una-hero-check-updates');
+  if (heroCheckBtn) {
+    heroCheckBtn.addEventListener('click', () => {
+      switchUnaTab('updates');
+      void loadBoardSupport(false, true);
     });
   }
+  for (const ch of ['stable', 'rc']) {
+    const btn = $(`os-channel-${ch}`);
+    if (btn) btn.addEventListener('click', () => void switchBoardSupportChannel(ch));
+  }
+  const reapplyBtn = $('board-support-reapply');
+  if (reapplyBtn) reapplyBtn.addEventListener('click', () => void reapplyBoardSupport());
+  const stopMiningBtn = $('os-stop-mining-btn');
+  if (stopMiningBtn) stopMiningBtn.addEventListener('click', () => void stopMiningForUpdate());
 }
 
 $('refresh').addEventListener('click', refresh);

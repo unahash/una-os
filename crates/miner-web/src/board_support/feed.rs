@@ -13,6 +13,7 @@ use std::{
     io,
     net::IpAddr,
     path::{Path, PathBuf},
+    sync::RwLock,
     time::{Duration, SystemTime},
 };
 use una_libs::contract::{
@@ -72,7 +73,7 @@ pub(super) struct Feed {
     client: Agent,
     origin: String,
     key: VerifyingKey,
-    channel: Channel,
+    channel: RwLock<Channel>,
     directory: PathBuf,
 }
 
@@ -134,7 +135,7 @@ impl Feed {
         Self::new(&origin, channel, key, directory, ca.as_deref())
     }
 
-    fn new(
+    pub(super) fn new(
         origin: &str,
         channel: Channel,
         key: VerifyingKey,
@@ -187,25 +188,45 @@ impl Feed {
             client,
             origin: origin.trim_end_matches('/').to_owned(),
             key,
-            channel,
+            channel: RwLock::new(channel),
             directory,
         })
     }
 
-    fn uri(&self, component: &str) -> io::Result<String> {
+    pub(super) fn channel(&self) -> Channel {
+        *self
+            .channel
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn set_channel(&self, channel: Channel) {
+        *self
+            .channel
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = channel;
+    }
+
+    pub(super) fn host(&self) -> Option<String> {
+        let uri: Uri = self.origin.parse().ok()?;
+        let host = uri.host()?.trim();
+        (!host.is_empty()).then(|| host.to_owned())
+    }
+
+    fn uri(&self, component: &str, channel: Channel) -> io::Result<String> {
         if !valid_component_id(component) {
             return Err(io::Error::other("invalid board support component"));
         }
         Ok(format!(
             "{}/v1/board-support/{component}/{}.json",
             self.origin,
-            self.channel.as_str()
+            channel.as_str()
         ))
     }
 
-    fn fetch_oci_envelope(&self, component: &str) -> io::Result<Option<Vec<u8>>> {
+    fn fetch_oci_envelope(&self, component: &str, channel: Channel) -> io::Result<Option<Vec<u8>>> {
         let family = oci_family(component);
-        let channel = self.channel.as_str();
+        let channel = channel.as_str();
         let manifest_uri = format!(
             "{}/v2/una/firmwares/{family}/manifests/{channel}",
             self.origin
@@ -272,10 +293,11 @@ impl Feed {
         Ok(Some(bytes))
     }
 
-    pub(super) fn latest(&self, installed: &Installed) -> io::Result<Option<Offer>> {
+    pub(super) fn latest_verified(&self, installed: &Installed) -> io::Result<Option<Offer>> {
+        let channel = self.channel();
         let component = &installed.template.id;
-        let uri = self.uri(component)?;
-        let bytes = match self.fetch_oci_envelope(component)? {
+        let uri = self.uri(component, channel)?;
+        let bytes = match self.fetch_oci_envelope(component, channel)? {
             Some(bytes) => bytes,
             None => {
                 let mut response = self
@@ -294,24 +316,32 @@ impl Feed {
             }
         };
         let envelope: SignedEnvelope = serde_json::from_slice(&bytes)?;
-        let candidate = self.verify(&envelope, installed, Some(unix_time()?))?;
-        self.accept_sequence(&envelope, &candidate, installed)?;
-        Ok(candidate.newer_than(installed).then_some(Offer {
+        let candidate = self.verify(&envelope, installed, channel, Some(unix_time()?))?;
+        self.accept_sequence(&envelope, &candidate, installed, channel)?;
+        Ok(Some(Offer {
             candidate,
             envelope,
         }))
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn latest(&self, installed: &Installed) -> io::Result<Option<Offer>> {
+        Ok(self
+            .latest_verified(installed)?
+            .filter(|offer| offer.candidate.newer_than(installed)))
     }
 
     fn verify(
         &self,
         envelope: &SignedEnvelope,
         installed: &Installed,
+        channel: Channel,
         now: Option<u64>,
     ) -> io::Result<Candidate> {
         let candidate: Candidate =
             verify_signed_envelope(&self.key, envelope).map_err(io::Error::other)?;
         if candidate.schema_version != 1
-            || candidate.channel != self.channel
+            || candidate.channel != channel
             || candidate.sequence == 0
             || candidate.published_unix == 0
             || candidate.published_unix >= candidate.expires_unix
@@ -341,11 +371,12 @@ impl Feed {
         envelope: &SignedEnvelope,
         candidate: &Candidate,
         installed: &Installed,
+        channel: Channel,
     ) -> io::Result<()> {
-        let _lock = self.lock()?;
-        let checkpoint = self.checkpoint();
+        let _lock = self.lock(channel)?;
+        let checkpoint = self.checkpoint(channel);
         if let Some(previous) = maybe_read::<SignedEnvelope>(&checkpoint, LIMIT)? {
-            let floor = self.verify(&previous, installed, None)?.sequence;
+            let floor = self.verify(&previous, installed, channel, None)?.sequence;
             if candidate.sequence < floor
                 || candidate.sequence == floor && envelope.signed != previous.signed
             {
@@ -361,8 +392,9 @@ impl Feed {
     }
 
     pub(super) fn store_staged(&self, installed: &Installed, offer: &Offer) -> io::Result<()> {
-        let _lock = self.lock()?;
-        let current: SignedEnvelope = read_json(&self.checkpoint(), LIMIT, None)?;
+        let channel = offer.candidate.channel();
+        let _lock = self.lock(channel)?;
+        let current: SignedEnvelope = read_json(&self.checkpoint(channel), LIMIT, None)?;
         if current.signed != offer.envelope.signed || unix_time()? >= offer.candidate.expires_unix {
             return Err(io::Error::other(
                 "board support feed changed before staging",
@@ -377,7 +409,7 @@ impl Feed {
         )
     }
 
-    pub(super) fn staged(
+    pub(super) fn staged_any(
         &self,
         installed: &Installed,
         pending_release: &str,
@@ -392,15 +424,27 @@ impl Feed {
         }
         // Installing a new release requires fresh metadata. A verified native pending
         // image can still be rebooted if the serving catalog changes in the meantime.
-        let candidate = self.verify(&staged.envelope, installed, None)?;
+        let channel = self.channel();
+        let candidate = self.verify(&staged.envelope, installed, channel, None)?;
         Ok(
-            (candidate.release == pending_release && candidate.newer_than(installed)).then_some(
+            (candidate.release == pending_release && candidate.at_least(installed)).then_some(
                 Offer {
                     candidate,
                     envelope: staged.envelope,
                 },
             ),
         )
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn staged(
+        &self,
+        installed: &Installed,
+        pending_release: &str,
+    ) -> io::Result<Option<Offer>> {
+        Ok(self
+            .staged_any(installed, pending_release)?
+            .filter(|offer| offer.candidate.newer_than(installed)))
     }
 
     pub(super) fn record_expected_boot(
@@ -419,7 +463,7 @@ impl Feed {
         )
     }
 
-    fn lock(&self) -> io::Result<File> {
+    fn lock(&self, channel: Channel) -> io::Result<File> {
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -427,15 +471,15 @@ impl Feed {
             .read(true)
             .open(
                 self.directory
-                    .join(format!("feed-{}.lock", self.channel.as_str())),
+                    .join(format!("feed-{}.lock", channel.as_str())),
             )?;
         lock.lock()?;
         Ok(lock)
     }
 
-    fn checkpoint(&self) -> PathBuf {
+    fn checkpoint(&self, channel: Channel) -> PathBuf {
         self.directory
-            .join(format!("feed-{}.json", self.channel.as_str()))
+            .join(format!("feed-{}.json", channel.as_str()))
     }
 }
 
@@ -505,8 +549,20 @@ fn agent_with_ca(pem: &[u8], timeout: Duration) -> io::Result<Agent> {
 }
 
 impl Candidate {
-    fn newer_than(&self, installed: &Installed) -> bool {
+    pub(super) fn newer_than(&self, installed: &Installed) -> bool {
         revision(&self.template.revision) > revision(&installed.template.revision)
+    }
+
+    pub(super) fn at_least(&self, installed: &Installed) -> bool {
+        revision(&self.template.revision) >= revision(&installed.template.revision)
+    }
+
+    pub(super) fn image_bytes(&self) -> u64 {
+        self.image_bytes
+    }
+
+    pub(super) fn channel(&self) -> Channel {
+        self.channel
     }
 
     pub(super) fn native_release(&self) -> Release {

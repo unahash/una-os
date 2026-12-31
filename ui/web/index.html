@@ -34,6 +34,10 @@
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></symbol>
 <symbol id="activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
 <symbol id="bug" viewBox="0 0 24 24"><rect x="8" y="6" width="8" height="12" rx="4"/><path d="M10 6V4m4 2V4M3 10h5m8 0h5M3 15h5m8 0h5"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3.2 8.2-7 9-3.8-.8-7-4-7-9V6l7-3z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="storage" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
 <symbol id="una-wordmark" viewBox="0 0 70 35">
       <g transform="translate(1 6.5)" fill="none" stroke="currentColor" stroke-width="7.2">
         <path id="una-turn" d="M3 2v12c0 6 3.6 10 9.7 10s9.7-4 9.7-10V2"/>
@@ -1278,6 +1282,39 @@
           </div>
         </article>
         <div id="una-tab-overview" class="catalog-sections">
+          <article class="panel una-hero-card" id="una-overview-hero">
+            <div class="una-hero-main">
+              <div class="una-hero-title-row">
+                <span class="una-hero-icon"><svg aria-hidden="true"><use href="#grid"/></svg></span>
+                <div class="una-hero-heading">
+                  <div class="una-hero-badges">
+                    <h2>UNA OS</h2>
+                    <span class="tag tag-accent tabular-nums" id="una-hero-os-version">—</span>
+                    <span class="tag" id="una-hero-channel" hidden>RC</span>
+                  </div>
+                  <p class="muted">{{ catalog.get("unaHeroSubtitle") }}</p>
+                </div>
+              </div>
+              <div class="una-hero-meta">
+                <div class="una-hero-stat">
+                  <span class="muted">{{ catalog.get("unaHeroPlatformLabel") }}</span>
+                  <strong class="tabular-nums" id="una-hero-platform">—</strong>
+                </div>
+                <div class="una-hero-stat">
+                  <span class="muted">{{ catalog.get("unaHeroSourceLabel") }}</span>
+                  <strong id="una-hero-feed-host">hub.unahash.com</strong>
+                </div>
+                <div class="una-hero-stat">
+                  <span class="muted">{{ catalog.get("unaHeroModulesLabel") }}</span>
+                  <strong class="tabular-nums" id="una-hero-modules">—</strong>
+                </div>
+              </div>
+            </div>
+            <div class="una-hero-actions">
+              <button type="button" class="primary-button" id="una-hero-check-updates">{{ catalog.get("catalogCheckUpdates") }}</button>
+              <button type="button" class="secondary-button" id="una-hero-open-catalog" data-una-tab-switch="catalog">{{ catalog.get("unaOpenCatalog") }}</button>
+            </div>
+          </article>
           <article class="panel settings-card">
             <div class="panel-heading">
               <div>
@@ -1287,52 +1324,76 @@
             </div>
             <ul class="una-installed-list">
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#grid"/></svg></span>
+                <span class="una-row-icon tone-accent"><svg aria-hidden="true"><use href="#grid"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>UNA OS</strong>
-                  <span class="muted">{{ catalog.get("unaRowOsDesc") }}</span>
+                  <div class="una-row-head">
+                    <strong>UNA OS</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-os-ver">—</span>
+                    <span class="tag tag-good tag-dot" id="una-ov-os-status">{{ catalog.get("catalogStatusRunning") }}</span>
+                  </div>
+                  <span class="muted" id="una-ov-os-desc">{{ catalog.get("unaRowOsDesc") }}</span>
                 </div>
                 <a class="secondary-button btn-sm" href="{{ summary_link }}" data-goto="overview">{{ catalog.get("unaActionOpen") }}</a>
               </li>
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#chip"/></svg></span>
+                <span class="una-row-icon tone-mint"><svg aria-hidden="true"><use href="#chip"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>{{ catalog.get("unaRowFirmwareTitle") }}</strong>
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("unaRowFirmwareTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-fw-ver">—</span>
+                    <span class="tag tag-good tag-dot" id="una-ov-fw-status">{{ catalog.get("catalogStatusActive") }}</span>
+                  </div>
                   <span class="muted tabular-nums" id="una-overview-firmware-version">—</span>
                 </div>
-                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaActionDetails") }}</button>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaNavUpdates") }}</button>
               </li>
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#terminal"/></svg></span>
+                <span class="una-row-icon tone-violet"><svg aria-hidden="true"><use href="#terminal"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>SSH</strong>
+                  <div class="una-row-head">
+                    <strong>SSH</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-ssh-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-ssh-status">—</span>
+                  </div>
                   <span class="muted" id="una-overview-ssh-summary">{{ catalog.get("catalogSshTitle") }}</span>
                 </div>
                 <button type="button" class="secondary-button btn-sm" data-una-tab-switch="ssh">{{ catalog.get("unaActionConfigure") }}</button>
               </li>
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#activity"/></svg></span>
+                <span class="una-row-icon tone-mint"><svg aria-hidden="true"><use href="#activity"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>{{ catalog.get("catalogTelemetryTitle") }}</strong>
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("catalogTelemetryTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-tel-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-tel-status">—</span>
+                  </div>
                   <span class="muted" id="una-overview-telemetry-summary">{{ catalog.get("catalogTelemetryDesc") }}</span>
                 </div>
                 <button type="button" class="secondary-button btn-sm" data-una-tab-switch="catalog">{{ catalog.get("unaActionConfigure") }}</button>
               </li>
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#bug"/></svg></span>
+                <span class="una-row-icon tone-amber"><svg aria-hidden="true"><use href="#bug"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>{{ catalog.get("catalogDebugTitle") }}</strong>
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("catalogDebugTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-dbg-ver">v1.0.0</span>
+                    <span class="tag tag-dot" id="una-ov-dbg-status">—</span>
+                  </div>
                   <span class="muted" id="una-overview-debug-summary">{{ catalog.get("catalogDebugDesc") }}</span>
                 </div>
                 <a class="secondary-button btn-sm" href="{{ debug_link }}" data-goto="debug">{{ catalog.get("unaActionOpen") }}</a>
               </li>
               <li class="una-installed-row">
-                <span class="una-row-icon"><svg aria-hidden="true"><use href="#download"/></svg></span>
+                <span class="una-row-icon tone-accent"><svg aria-hidden="true"><use href="#download"/></svg></span>
                 <div class="una-row-meta">
-                  <strong>{{ catalog.get("unaRowUpdateAgentTitle") }}</strong>
-                  <span class="muted" id="una-overview-update-summary">{{ catalog.get("catalogOtaTitle") }}</span>
+                  <div class="una-row-head">
+                    <strong>{{ catalog.get("unaRowOtaNandTitle") }}</strong>
+                    <span class="una-ver-pill tabular-nums" id="una-ov-ota-ver">—</span>
+                    <span class="tag tag-good tag-dot" id="una-ov-ota-status">{{ catalog.get("unaStatusCurrent") }}</span>
+                  </div>
+                  <span class="muted" id="una-overview-update-summary">{{ catalog.get("unaUpdateUpToDate") }}</span>
                 </div>
-                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaActionDetails") }}</button>
+                <button type="button" class="secondary-button btn-sm" data-una-tab-switch="updates">{{ catalog.get("unaNavUpdates") }}</button>
               </li>
             </ul>
           </article>
@@ -1356,35 +1417,195 @@
                 <button type="button" class="secondary-button" id="catalog-solutions-sign-in">{{ catalog.get("headerSignIn") }}</button>
               </div>
             </article>
-            <p id="catalog-solutions-message" role="status" aria-live="polite"></p>
-            <div class="catalog-solutions-grid" id="catalog-solutions-grid"></div>
+            <div class="market-layout" id="catalog-market-layout">
+              <nav class="market-categories" id="catalog-categories" aria-label="{{ catalog.get("catalogCategoriesAria") }}">
+                <button type="button" class="market-nav-button" data-catalog-cat="all" aria-pressed="true">
+                  <span>{{ catalog.get("catalogCatAll") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="all">0</span>
+                </button>
+                <button type="button" class="market-nav-button" data-catalog-cat="installed" aria-pressed="false">
+                  <span>{{ catalog.get("catalogCatInstalled") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="installed">0</span>
+                </button>
+                <button type="button" class="market-nav-button" data-catalog-cat="service" aria-pressed="false">
+                  <span>{{ catalog.get("catalogCatService") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="service">0</span>
+                </button>
+                <button type="button" class="market-nav-button" data-catalog-cat="telemetry" aria-pressed="false">
+                  <span>{{ catalog.get("catalogCatTelemetry") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="telemetry">0</span>
+                </button>
+                <button type="button" class="market-nav-button" data-catalog-cat="diagnostics" aria-pressed="false">
+                  <span>{{ catalog.get("catalogCatDiagnostics") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="diagnostics">0</span>
+                </button>
+                <button type="button" class="market-nav-button" data-catalog-cat="core" aria-pressed="false">
+                  <span>{{ catalog.get("catalogCatCore") }}</span>
+                  <span class="market-cat-count tabular-nums" data-cat-count="core">0</span>
+                </button>
+              </nav>
+              <div class="market-main">
+                <div class="market-tools">
+                  <label class="market-search">
+                    <span class="sr-only">{{ catalog.get("catalogSearchPlaceholder") }}</span>
+                    <input type="search" id="catalog-search" placeholder="{{ catalog.get("catalogSearchPlaceholder") }}" autocomplete="off">
+                  </label>
+                  <div class="segmented market-status-filter" id="catalog-status-filter" role="group">
+                    <button type="button" class="active" data-catalog-status="all" aria-pressed="true">{{ catalog.get("catalogFilterAll") }}</button>
+                    <button type="button" data-catalog-status="active" aria-pressed="false">{{ catalog.get("catalogFilterActive") }}</button>
+                    <button type="button" data-catalog-status="disabled" aria-pressed="false">{{ catalog.get("catalogFilterDisabled") }}</button>
+                  </div>
+                  <button type="button" class="secondary-button market-refresh-btn" id="catalog-refresh-btn">
+                    <svg aria-hidden="true"><use href="#refresh"/></svg>
+                    <span>{{ catalog.get("catalogRefresh") }}</span>
+                  </button>
+                </div>
+                <p id="catalog-solutions-message" class="market-message" role="status" aria-live="polite"></p>
+                <div class="market-grid catalog-solutions-grid" id="catalog-solutions-grid"></div>
+              </div>
+            </div>
           </section>
         </div>
         <div id="una-tab-updates" class="catalog-sections" hidden>
           <section class="catalog-section" id="board-support-catalog" aria-labelledby="ota-updates-title" hidden>
-            <div class="section-title">
-              <h2 id="ota-updates-title">{{ catalog.get("catalogOtaTitle") }}</h2>
-            </div>
-            <article class="panel settings-card ota-update-card" data-component="z15e-zynq7000">
-              <div class="panel-heading">
-                <div>
-                  <h3>{{ catalog.get("zynqBoardSupport") }}</h3>
-                  <p id="board-support-status" role="status"></p>
+            <article class="panel settings-card os-update-panel ota-update-card" id="os-update-panel" data-component="z15e-zynq7000">
+              <div class="panel-heading os-update-header">
+                <div class="os-header-copy">
+                  <div class="os-title-row">
+                    <span class="una-row-icon tone-accent"><svg aria-hidden="true"><use href="#shield"/></svg></span>
+                    <div>
+                      <h2 id="ota-updates-title">{{ catalog.get("otaHeroTitle") }}</h2>
+                      <p class="muted" id="os-update-subtitle">{{ catalog.get("unaUpdateUpToDate") }}</p>
+                    </div>
+                  </div>
                 </div>
-                <div class="ota-card-actions">
-                  <button class="secondary-button" id="board-support-check" type="button">{{ catalog.get("catalogCheckUpdates") }}</button>
-                  <button class="primary-button" id="board-support-action" type="button" hidden></button>
+                <span class="tag os-phase-pill" id="os-phase-pill">{{ catalog.get("otaPhaseCurrent") }}</span>
+              </div>
+              <div class="settings-body os-update-body">
+                <div class="os-toolbar">
+                  <div class="os-channel-switcher">
+                    <span class="muted os-toolbar-label">{{ catalog.get("otaChannelLabel") }}</span>
+                    <div class="segmented" id="os-channel-segmented" role="group" aria-label="{{ catalog.get("otaChannelLabel") }}">
+                      <button type="button" id="os-channel-stable" data-os-channel="stable" aria-pressed="false">{{ catalog.get("otaChannelStable") }}</button>
+                      <button type="button" id="os-channel-rc" data-os-channel="rc" class="active" aria-pressed="true">{{ catalog.get("otaChannelRc") }}</button>
+                    </div>
+                  </div>
+                  <div class="os-toolbar-actions">
+                    <button class="secondary-button" id="board-support-check" type="button">
+                      <svg aria-hidden="true"><use href="#refresh"/></svg>
+                      <span>{{ catalog.get("catalogCheckUpdates") }}</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="os-versions ota-version-grid">
+                  <div class="ota-version-item os-version-card">
+                    <div class="os-version-card-head">
+                      <span class="eyebrow">{{ catalog.get("otaInstalledNow") }}</span>
+                      <span class="tag" id="os-installed-board">z15e-zynq7000</span>
+                    </div>
+                    <bdi class="os-version-big market-version tabular-nums" id="board-support-installed">—</bdi>
+                    <div class="os-version-meta">
+                      <span class="muted tabular-nums" id="os-installed-rev"></span>
+                      <code class="os-digest-chip" id="os-installed-digest" hidden></code>
+                    </div>
+                  </div>
+                  <div class="ota-version-item os-version-card" id="board-support-target-line" hidden>
+                    <div class="os-version-card-head">
+                      <span class="eyebrow" id="os-latest-eyebrow">{{ catalog.get("otaAvailableInChannel") }}</span>
+                      <span class="tag" id="os-latest-badge" hidden></span>
+                    </div>
+                    <bdi class="os-version-big market-version tabular-nums" id="board-support-target"></bdi>
+                    <div class="os-version-meta">
+                      <span class="muted tabular-nums" id="os-latest-release"></span>
+                      <span class="muted tabular-nums" id="os-latest-size"></span>
+                      <span class="tag tag-good os-verified-chip" id="os-latest-sig" hidden>{{ catalog.get("otaVerifiedEd25519") }}</span>
+                    </div>
+                  </div>
+                </div>
+                <ol class="os-steps" id="os-update-steps">
+                  <li class="os-step" data-os-step="download">
+                    <span class="os-step-num tabular-nums">1</span>
+                    <span class="os-step-label">{{ catalog.get("otaStepDownload") }}</span>
+                  </li>
+                  <li class="os-step" data-os-step="verify">
+                    <span class="os-step-num tabular-nums">2</span>
+                    <span class="os-step-label">{{ catalog.get("otaStepVerify") }}</span>
+                  </li>
+                  <li class="os-step" data-os-step="nand">
+                    <span class="os-step-num tabular-nums">3</span>
+                    <span class="os-step-label">{{ catalog.get("otaStepNand") }}</span>
+                  </li>
+                  <li class="os-step" data-os-step="reboot">
+                    <span class="os-step-num tabular-nums">4</span>
+                    <span class="os-step-label">{{ catalog.get("otaStepReboot") }}</span>
+                  </li>
+                </ol>
+                <div class="ota-progress-box" id="os-update-progress-wrap" hidden>
+                  <div class="ota-progress-head">
+                    <span id="os-update-progress-label"></span>
+                    <span class="tabular-nums muted" id="os-update-progress-meta"></span>
+                  </div>
+                  <div class="ota-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="os-update-progress-track">
+                    <div class="ota-progress-fill" id="os-update-progress-bar"></div>
+                  </div>
+                  <p class="ota-progress-error" id="os-update-progress-error" hidden></p>
+                </div>
+                <div class="os-mining-guard" id="os-mining-guard" hidden>
+                  <div class="os-mining-guard-copy">
+                    <strong>{{ catalog.get("otaPhaseStopMining") }}</strong>
+                    <span>{{ catalog.get("otaMiningGuardNotice") }}</span>
+                  </div>
+                  <button type="button" class="secondary-button" id="os-stop-mining-btn">{{ catalog.get("otaStopMiningBtn") }}</button>
+                </div>
+                <div class="os-action-bar">
+                  <p id="board-support-status" class="os-status-message" role="status" aria-live="polite"></p>
+                  <div class="ota-card-actions">
+                    <button class="primary-button" id="board-support-action" type="button" hidden></button>
+                    <button class="secondary-button" id="board-support-reapply" type="button" hidden>{{ catalog.get("otaReapplyBtn") }}</button>
+                  </div>
                 </div>
               </div>
-              <div class="settings-body ota-version-grid">
-                <div class="ota-version-item">
-                  <span class="muted">{{ catalog.get("installedVersion") }}</span>
-                  <bdi class="market-version tabular-nums" id="board-support-installed">—</bdi>
+            </article>
+            <article class="panel settings-card nand-storage-card" id="nand-storage-card" aria-labelledby="nand-storage-title" hidden>
+              <div class="panel-heading">
+                <div class="os-title-row">
+                  <span class="una-row-icon tone-violet"><svg aria-hidden="true"><use href="#storage"/></svg></span>
+                  <div>
+                    <h2 id="nand-storage-title">{{ catalog.get("nandCardTitle") }}</h2>
+                    <p class="muted">{{ catalog.get("nandCardSubtitle") }}</p>
+                  </div>
                 </div>
-                <div class="ota-version-item" id="board-support-target-line" hidden>
-                  <span class="muted">{{ catalog.get("updateVersion") }}</span>
-                  <bdi class="market-version tabular-nums" id="board-support-target"></bdi>
+                <span class="tag tag-accent tabular-nums" id="nand-target-pill" hidden></span>
+              </div>
+              <div class="settings-body nand-card-body">
+                <div class="table-scroll">
+                  <table class="nand-table">
+                    <thead>
+                      <tr>
+                        <th>{{ catalog.get("nandColDevice") }}</th>
+                        <th>{{ catalog.get("nandColPartition") }}</th>
+                        <th>{{ catalog.get("nandColSize") }}</th>
+                        <th>{{ catalog.get("nandColEraseBlock") }}</th>
+                        <th>{{ catalog.get("nandColRole") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody id="nand-partitions-body"></tbody>
+                  </table>
                 </div>
+                <dl class="nand-summary-grid">
+                  <div class="nand-summary-item">
+                    <dt>{{ catalog.get("nandTargetDeviceLabel") }}</dt>
+                    <dd><code id="nand-summary-device">—</code></dd>
+                  </div>
+                  <div class="nand-summary-item">
+                    <dt>{{ catalog.get("nandStagedStatusLabel") }}</dt>
+                    <dd id="nand-summary-staged">—</dd>
+                  </div>
+                  <div class="nand-summary-item">
+                    <dt>{{ catalog.get("nandBootIdLabel") }}</dt>
+                    <dd><code class="nand-boot-id" id="nand-summary-boot-id">—</code></dd>
+                  </div>
+                </dl>
               </div>
             </article>
           </section>
@@ -1394,7 +1615,7 @@
             <div class="panel-heading">
               <div>
                 <h2 id="ssh-service-title">{{ catalog.get("sshServiceTitle") }}</h2>
-                <p class="muted">{{ catalog.get("sshServicePortLabel") }} <strong id="ssh-port-value" class="tabular-nums">2244</strong></p>
+                <p class="muted">{{ catalog.get("sshServicePortLabel") }} <strong id="ssh-port-value" class="tabular-nums">22</strong></p>
               </div>
               <span class="tag" id="ssh-status-badge">—</span>
             </div>
@@ -1430,6 +1651,29 @@
             </div>
           </article>
         </div>
+        <dialog id="catalog-detail-dialog" class="market-dialog" aria-labelledby="catalog-detail-title">
+          <div class="market-dialog-head">
+            <div class="catalog-detail-heading">
+              <span class="market-icon" id="catalog-detail-icon"></span>
+              <div>
+                <span class="solution-kind" id="catalog-detail-category"></span>
+                <div class="catalog-detail-title-row">
+                  <h3 id="catalog-detail-title"></h3>
+                  <span class="una-ver-pill tabular-nums" id="catalog-detail-version"></span>
+                  <span class="tag tag-dot" id="catalog-detail-status"></span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="icon-button catalog-dialog-close" id="catalog-detail-close" aria-label="{{ catalog.get("catalogClose") }}">×</button>
+          </div>
+          <p class="market-description" id="catalog-detail-desc"></p>
+          <dl class="market-properties" id="catalog-detail-props"></dl>
+          <div class="catalog-detail-endpoints-wrap" id="catalog-detail-endpoints-wrap" hidden>
+            <span class="solution-kind">{{ catalog.get("catalogDetailEndpoints") }}</span>
+            <div class="catalog-detail-endpoints" id="catalog-detail-endpoints"></div>
+          </div>
+          <div class="catalog-detail-actions" id="catalog-detail-actions"></div>
+        </dialog>
       </div>
     </section>
     <footer class="page-footer"><span><i class="small-dot mint"></i> UNAos</span></footer>

@@ -619,3 +619,136 @@ fn localized_warnings_drop_hw_errors_and_pool_builders_and_profiles_editor_work(
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn una_catalog_localization_and_ota_nand_channel_reapply_ui() {
+    let ru_checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      function flatten(node) { return [node, ...(node.children || []).flatMap(flatten)]; }
+      async function contract() {
+        harnessMain.dataset.view = 'components';
+        window.confirm = () => true;
+
+        let channelPost = null;
+        let applyPost = null;
+        let bsSnapshot = {
+          bootId: '98aa5e1c-e6bd-4f39-859d-4d82c46b2aac',
+          installed: { id: 'z15e-zynq7000', revision: '11', digest: 'sha256:' + 'a'.repeat(64) },
+          osVersion: '2.0.0-rc.11',
+          channel: 'rc',
+          availableChannels: ['stable', 'rc'],
+          feedHost: 'hub.unahash.com',
+          mining: true,
+          phase: 'current',
+          progress: { phase: 'idle', release: null, downloadedBytes: 0, totalBytes: 20826886, error: null },
+          nand: {
+            target_device: '/dev/mtd1',
+            partitions: [
+              { device: '/dev/mtd0', name: 'boot', size_bytes: 16777216, erasesize_bytes: 131072, is_ota_target: false },
+              { device: '/dev/mtd1', name: 'ramdisk', size_bytes: 33554432, erasesize_bytes: 131072, is_ota_target: true }
+            ],
+            staged_release: null,
+            staged_verified: false
+          },
+          latest: {
+            revision: '11',
+            release: '11',
+            version: '2.0.0-rc.11',
+            digest: 'sha256:' + 'a'.repeat(64),
+            sha256: 'b'.repeat(64),
+            sizeBytes: 20826886,
+            channel: 'rc',
+            isCurrent: true,
+            canApply: false,
+            canReboot: false
+          }
+        };
+
+        const solutionsPayload = {
+          solutions: [
+            {
+              id: 'ssh-service',
+              kind: 'service',
+              enabled: true,
+              running: true,
+              summary: 'RAW ENGLISH SSH SUMMARY SHOULD NEVER APPEAR',
+              meta: { port: 22, authorized_keys: 2, password_auth: true }
+            },
+            {
+              id: 'telemetry-metrics',
+              kind: 'solution',
+              enabled: true,
+              summary: 'RAW ENGLISH TELEMETRY SUMMARY SHOULD NEVER APPEAR',
+              meta: { history_points: 240 }
+            },
+            {
+              id: 'debug-diagnostics',
+              kind: 'solution',
+              enabled: true,
+              summary: 'RAW ENGLISH DEBUG SUMMARY SHOULD NEVER APPEAR',
+              meta: { active_boards: 3 }
+            }
+          ]
+        };
+
+        globalThis.fetch = async (url, opts) => {
+          const href = String(url);
+          if (href === '/api/v1/catalog/board-support/channel' && opts?.method === 'POST') {
+            channelPost = JSON.parse(opts.body);
+            bsSnapshot = {
+              ...bsSnapshot,
+              channel: channelPost.channel,
+              mining: false,
+              phase: 'current',
+              latest: { ...bsSnapshot.latest, channel: channelPost.channel, canApply: true }
+            };
+            return { ok: true, status: 200, json: async () => bsSnapshot };
+          }
+          if (href === '/api/v1/catalog/board-support/apply' && opts?.method === 'POST') {
+            applyPost = JSON.parse(opts.body);
+            return { ok: true, status: 202, json: async () => ({ phase: 'downloading' }) };
+          }
+          if (href.startsWith('/api/v1/catalog/board-support')) {
+            return { ok: true, status: 200, json: async () => bsSnapshot };
+          }
+          if (href.startsWith('/api/v1/catalog/solutions')) {
+            return { ok: true, status: 200, json: async () => solutionsPayload };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        await loadBoardSupport(false);
+        eq(get('board-support-installed').textContent, '2.0.0-rc.11', 'osVersion displayed');
+        eq(get('board-support-target').textContent, '2.0.0-rc.11', 'latest version displayed');
+        eq(get('os-mining-guard').hidden, false, 'mining guard visible while mining');
+        eq(get('board-support-reapply').hidden, false, 'reapply visible on current');
+        eq(get('board-support-reapply').disabled, true, 'reapply disabled while mining');
+        eq(get('nand-storage-card').hidden, false, 'nand card visible');
+        eq(get('nand-partitions-body').children.length, 2, '2 nand partitions rendered');
+        eq(get('una-hero-os-version').textContent, '2.0.0-rc.11', 'hero shows osVersion');
+
+        // Switch channel to stable
+        await switchBoardSupportChannel('stable');
+        eq(channelPost.channel, 'stable', 'channel switch posted');
+        eq(get('os-mining-guard').hidden, true, 'mining guard hidden when idle');
+        eq(get('board-support-reapply').disabled, false, 'reapply enabled when idle');
+
+        // Trigger explicit NAND reapply
+        await reapplyBoardSupport();
+        eq(applyPost.forceReapply, true, 'forceReapply posted');
+        eq(applyPost.release, '11', 'release posted');
+
+        // Load catalog solutions and verify Russian localization (zero raw English summary leak)
+        await loadCatalogSolutions(false);
+        const gridText = flatten(get('catalog-solutions-grid')).map(n => n.textContent || '').join(' ');
+        eq(gridText.includes('RAW ENGLISH'), false, 'no raw English summary leaked in catalog');
+        eq(get('una-overview-ssh-summary').textContent.includes('RAW ENGLISH'), false, 'no raw English summary in overview');
+        eq(get('una-overview-telemetry-summary').textContent.includes('240'), true, 'localized telemetry points rendered');
+        eq(get('una-overview-debug-summary').textContent.includes('3'), true, 'localized debug boards rendered');
+        eq(get('una-hero-modules').textContent, '3 / 3 активны', 'hero modules count localized');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks_for_locale(ru_checks, "ru");
+}

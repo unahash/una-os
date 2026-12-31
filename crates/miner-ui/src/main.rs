@@ -468,6 +468,19 @@ mod tests {
         assert!(is_allowed_api_path("/api/v1/users", false));
         assert!(is_allowed_api_path("/api/v1/cooling", false));
         assert!(is_allowed_api_path("/api/v1/catalog/solutions", false));
+        assert!(is_allowed_api_path("/api/v1/catalog/board-support", false));
+        assert!(is_allowed_api_path(
+            "/api/v1/catalog/board-support/apply",
+            false
+        ));
+        assert!(is_allowed_api_path(
+            "/api/v1/catalog/board-support/reboot",
+            false
+        ));
+        assert!(is_allowed_api_path(
+            "/api/v1/catalog/board-support/channel",
+            false
+        ));
         assert!(is_allowed_api_path("/api/v1/services/ssh", false));
         assert!(is_allowed_api_path("/api/v1/telemetry/history", false));
         assert!(is_allowed_api_path("/api/v1/debug/snapshot", false));

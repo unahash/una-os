@@ -15,6 +15,10 @@
   let solutionsAuthRequired = false;
   let solutionsLoading = false;
   let solutionsBusy = new Set();
+  let catalogCategory = 'all';
+  let catalogStatusFilter = 'all';
+  let catalogSearchQuery = '';
+  let catalogDetailItemId = null;
 
   let sshSnapshot = null;
   let sshAuthRequired = false;
@@ -322,6 +326,7 @@
   }
 
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
   // 3. Catalog Services & Solutions (/overview/components)
   // ---------------------------------------------------------------------------
   function normalizeSolutions(payload) {
@@ -329,10 +334,6 @@
     if (Array.isArray(payload?.solutions)) return payload.solutions;
     if (Array.isArray(payload?.items)) return payload.items;
     return [];
-  }
-
-  function solutionKindLabel(kind) {
-    return kind === 'service' ? t('catalogKindService') : t('catalogKindSolution');
   }
 
   function isSshId(id) {
@@ -347,6 +348,16 @@
     return id === 'debug-diagnostics' || id === 'debug_diagnostics' || id === 'debug';
   }
 
+  function catalogCategoryLabel(cat) {
+    switch (cat) {
+      case 'service': return t('catalogCatService');
+      case 'telemetry': return t('catalogCatTelemetry');
+      case 'diagnostics': return t('catalogCatDiagnostics');
+      case 'core': return t('catalogCatCore');
+      default: return t('catalogKindSolution');
+    }
+  }
+
   function solutionTitle(entry) {
     const id = String(entry.id ?? '');
     if (isSshId(id)) return t('catalogSshTitle');
@@ -355,106 +366,489 @@
     return entry.name || entry.title || id;
   }
 
-  function solutionDescription(entry) {
+  function solutionLiveMetrics(entry) {
     const id = String(entry.id ?? '');
-    if (entry.summary) return entry.summary;
+    const meta = (entry.meta && typeof entry.meta === 'object') ? entry.meta : {};
+    const enabled = Boolean(entry.enabled);
     if (isSshId(id)) {
-      const port = entry.port ?? 2244;
-      const keys = entry.keys_count ?? entry.authorized_keys_count ?? 0;
-      const pw = entry.password_auth === false ? t('sshPasswordDisabledShort') : t('sshPasswordEnabledShort');
+      const port = meta.port ?? entry.port ?? sshSnapshot?.port ?? 22;
+      const keys = meta.authorized_keys ?? meta.authorized_keys_count ?? meta.keys_count
+        ?? entry.authorized_keys_count ?? entry.keys_count
+        ?? (Array.isArray(sshSnapshot?.authorized_keys) ? sshSnapshot.authorized_keys.length : 0);
+      const pwEnabled = (meta.password_auth ?? entry.password_auth ?? sshSnapshot?.password_auth) !== false;
+      const pw = pwEnabled ? t('sshPasswordEnabledShort') : t('sshPasswordDisabledShort');
       return t('catalogSshSummary', { port: String(port), keys: String(keys), passwordState: pw });
     }
+    if (isTelemetryId(id)) {
+      if (!enabled) return t('catalogTelemetryDisabledSummary');
+      const points = meta.history_points ?? meta.points ?? entry.history_points ?? entry.points;
+      if (points != null && Number.isFinite(Number(points)) && Number(points) > 0) {
+        return t('catalogTelemetryMetricsSummary', { points: displayValue(Number(points)) });
+      }
+      return t('catalogTelemetryActiveSummary');
+    }
+    if (isDebugId(id)) {
+      if (!enabled) return t('catalogDebugDisabledSummary');
+      const boards = meta.active_boards ?? meta.boards ?? meta.hashboard_count
+        ?? entry.active_boards ?? entry.boards;
+      if (boards != null && Number.isFinite(Number(boards))) {
+        return t('catalogDebugMetricsSummary', { boards: displayValue(Number(boards)) });
+      }
+      return t('catalogDebugActiveSummary');
+    }
+    return t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+  }
+
+  function solutionFullDescription(entry) {
+    const id = String(entry.id ?? '');
+    if (isSshId(id)) return t('catalogSshFullDesc');
     if (isTelemetryId(id)) return t('catalogTelemetryDesc');
     if (isDebugId(id)) return t('catalogDebugDesc');
     return entry.description || '';
   }
 
-  function renderCatalogSolutions() {
-    const section = $('catalog-solutions-section');
-    const authBox = $('catalog-solutions-auth');
-    const grid = $('catalog-solutions-grid');
-    if (!section || !grid) return;
+  function buildCatalogItems() {
+    const bs = typeof getBoardSupportSnapshot === 'function' ? getBoardSupportSnapshot() : null;
+    const osVersion = bs?.osVersion || bs?.installed?.revision || 'v2';
+    const boardId = bs?.installed?.id || 'z15e-zynq7000';
+    const releaseNum = bs?.installed?.revision || '—';
+    const chRaw = String(bs?.channel || bs?.latest?.channel || 'rc').toLowerCase();
+    const chLabel = chRaw === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    const nandTarget = bs?.nand?.target_device || '';
 
-    if (authBox) authBox.hidden = !solutionsAuthRequired;
+    const items = [];
     const entries = normalizeSolutions(solutionsSnapshot);
-    section.hidden = !solutionsAuthRequired && solutionsSnapshot === null;
-    grid.replaceChildren();
-
-    if (solutionsAuthRequired) return;
-    if (!entries.length) {
-      grid.append(element('p', 'muted', t('catalogSolutionsEmpty')));
-      return;
-    }
-
     for (const entry of entries) {
       const id = String(entry.id ?? '');
       const kind = String(entry.kind ?? 'solution');
       const enabled = Boolean(entry.enabled);
       const running = entry.running !== undefined ? Boolean(entry.running) : enabled;
-      const busy = solutionsBusy.has(id);
-
-      const card = element('article', 'panel solution-card');
-      card.dataset.solutionId = id;
-
-      const head = element('div', 'solution-card-head');
-      const titleWrap = element('div', 'solution-card-title');
-      titleWrap.append(
-        element('span', 'solution-kind', solutionKindLabel(kind)),
-        element('h3', '', solutionTitle(entry))
-      );
-
+      const active = kind === 'service' ? running : enabled;
+      let category = 'core';
+      let iconName = 'grid';
+      let tone = 'tone-accent';
+      let endpoints = ['/api/v1/catalog/solutions'];
+      let shortcut = null;
+      if (isSshId(id)) {
+        category = 'service';
+        iconName = 'terminal';
+        tone = 'tone-violet';
+        endpoints = ['/api/v1/services/ssh', '/api/v1/catalog/solutions'];
+        shortcut = { kind: 'tab', tab: 'ssh', label: t('catalogConfigureSsh') };
+      } else if (isTelemetryId(id)) {
+        category = 'telemetry';
+        iconName = 'activity';
+        tone = 'tone-mint';
+        endpoints = ['/metrics', '/api/v1/telemetry/history'];
+        shortcut = { kind: 'telemetry' };
+      } else if (isDebugId(id)) {
+        category = 'diagnostics';
+        iconName = 'bug';
+        tone = 'tone-amber';
+        endpoints = ['/api/v1/debug/snapshot', '/api/v1/debug/inventory'];
+        shortcut = { kind: 'route', goto: 'debug', href: $('debug-nav-link')?.getAttribute('href') || '/overview/debug', label: t('catalogOpenDebug') };
+      }
       const statusText = kind === 'service'
         ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
         : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
-      const statusBadge = element('span', `tag ${running || enabled ? 'tag-good' : ''}`.trim(), statusText);
-      head.append(titleWrap, statusBadge);
 
-      const desc = element('p', 'solution-summary', solutionDescription(entry));
+      items.push({
+        id,
+        title: solutionTitle(entry),
+        category,
+        categoryLabel: catalogCategoryLabel(category),
+        version: entry.version ? String(entry.version) : 'v1.0.0',
+        description: solutionFullDescription(entry),
+        metrics: solutionLiveMetrics(entry),
+        statusText,
+        statusGood: active,
+        active,
+        enabled,
+        installed: true,
+        toggleable: true,
+        busy: solutionsBusy.has(id),
+        iconName,
+        tone,
+        endpoints,
+        shortcut
+      });
+    }
 
-      const footer = element('div', 'solution-card-actions');
-      const toggleBtn = element('button', 'secondary-button', t(enabled ? 'catalogDisable' : 'catalogEnable'));
-      toggleBtn.type = 'button';
-      toggleBtn.disabled = busy;
-      toggleBtn.addEventListener('click', () => void toggleCatalogSolution(id, !enabled));
-      footer.append(toggleBtn);
+    // Built-in core UNA OS platform components
+    items.push(
+      {
+        id: 'una-os-core',
+        title: 'UNA OS',
+        category: 'core',
+        categoryLabel: catalogCategoryLabel('core'),
+        version: osVersion,
+        description: t('catalogCoreDesc'),
+        metrics: t('unaCoreMetrics', { version: osVersion }),
+        statusText: t('unaStatusBuiltin'),
+        statusGood: true,
+        active: true,
+        enabled: true,
+        installed: true,
+        toggleable: false,
+        busy: false,
+        iconName: 'grid',
+        tone: 'tone-accent',
+        endpoints: ['/api/v1/overview/summary', '/api/v1/auth/status'],
+        shortcut: { kind: 'route', goto: 'overview', href: $('summary-nav-link')?.getAttribute('href') || '/overview/summary', label: t('unaActionOpen') }
+      },
+      {
+        id: 'board-driver',
+        title: t('unaRowBoardDriverTitle'),
+        category: 'core',
+        categoryLabel: catalogCategoryLabel('core'),
+        version: releaseNum !== '—' ? t('otaReleaseNum', { release: String(releaseNum) }) : 'v1.0.0',
+        description: t('catalogBoardDriverDesc'),
+        metrics: t('unaBoardDriverMetrics', { board: boardId, release: String(releaseNum) }),
+        statusText: t('unaStatusBuiltin'),
+        statusGood: true,
+        active: true,
+        enabled: true,
+        installed: true,
+        toggleable: false,
+        busy: false,
+        iconName: 'chip',
+        tone: 'tone-mint',
+        endpoints: ['/api/v1/overview/hashboards', '/api/v1/operating', '/api/v1/cooling'],
+        shortcut: { kind: 'tab', tab: 'updates', label: t('unaNavUpdates') }
+      },
+      {
+        id: 'ota-nand-agent',
+        title: t('unaRowOtaNandTitle'),
+        category: 'core',
+        categoryLabel: catalogCategoryLabel('core'),
+        version: chLabel,
+        description: t('catalogOtaAgentDesc'),
+        metrics: nandTarget
+          ? t('unaOtaAgentMetrics', { channel: chLabel, release: String(releaseNum), device: nandTarget })
+          : t('unaOtaAgentMetricsSimple', { channel: chLabel, release: String(releaseNum) }),
+        statusText: t(bs?.update ? 'unaStatusUpdateAvail' : 'unaStatusBuiltin'),
+        statusGood: true,
+        active: true,
+        enabled: true,
+        installed: true,
+        toggleable: false,
+        busy: false,
+        iconName: 'download',
+        tone: 'tone-accent',
+        endpoints: [
+          '/api/v1/catalog/board-support',
+          '/api/v1/catalog/board-support/channel',
+          '/api/v1/catalog/board-support/apply',
+          '/api/v1/catalog/board-support/reboot'
+        ],
+        shortcut: { kind: 'tab', tab: 'updates', label: t('unaNavUpdates') }
+      }
+    );
+
+    return items;
+  }
+
+  function updateOverviewFromSolutions() {
+    const entries = normalizeSolutions(solutionsSnapshot);
+    let activeCount = 0;
+    for (const entry of entries) {
+      const id = String(entry.id ?? '');
+      const kind = String(entry.kind ?? 'solution');
+      const enabled = Boolean(entry.enabled);
+      const running = entry.running !== undefined ? Boolean(entry.running) : enabled;
+      const isActive = kind === 'service' ? running : enabled;
+      if (isActive) activeCount++;
+
+      const summary = solutionLiveMetrics(entry);
+      const ver = entry.version ? String(entry.version) : 'v1.0.0';
+      const statusText = kind === 'service'
+        ? t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')
+        : t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
 
       if (isSshId(id)) {
-        const cfgLink = element('a', 'secondary-button', t('catalogConfigureSsh'));
-        cfgLink.href = ($('una-ssh-nav-link')?.getAttribute('href') || '/overview/components?tab=ssh');
-        cfgLink.dataset.goto = 'components';
-        cfgLink.dataset.unaTab = 'ssh';
-        footer.append(cfgLink);
-        const ovSsh = $('una-overview-ssh-summary');
-        if (ovSsh) ovSsh.textContent = solutionDescription(entry);
+        const el = $('una-overview-ssh-summary');
+        if (el) el.textContent = summary;
+        const st = $('una-ov-ssh-status');
+        if (st) {
+          st.textContent = statusText;
+          st.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
+        }
+        const verEl = $('una-ov-ssh-ver');
+        if (verEl) verEl.textContent = ver;
       } else if (isTelemetryId(id)) {
-        const metricsLink = element('a', 'text-button', '/metrics');
-        metricsLink.href = '/metrics';
-        metricsLink.target = '_blank';
-        metricsLink.rel = 'noopener noreferrer';
-        const chartsLink = element('a', 'text-button', t('catalogOpenCharts'));
-        chartsLink.href = ($('summary-nav-link')?.getAttribute('href') || '/overview/summary');
-        chartsLink.dataset.goto = 'overview';
-        footer.append(metricsLink, chartsLink);
-        const ovTel = $('una-overview-telemetry-summary');
-        if (ovTel) ovTel.textContent = entry.summary || t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+        const el = $('una-overview-telemetry-summary');
+        if (el) el.textContent = summary;
+        const st = $('una-ov-tel-status');
+        if (st) {
+          st.textContent = statusText;
+          st.className = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+        }
+        const verEl = $('una-ov-tel-ver');
+        if (verEl) verEl.textContent = ver;
       } else if (isDebugId(id)) {
-        const debugLink = element('a', 'secondary-button', t('catalogOpenDebug'));
-        debugLink.href = ($('debug-nav-link')?.getAttribute('href') || '/overview/debug');
-        debugLink.dataset.goto = 'debug';
-        footer.append(debugLink);
-        const ovDbg = $('una-overview-debug-summary');
-        if (ovDbg) ovDbg.textContent = entry.summary || t(enabled ? 'catalogStatusActive' : 'catalogStatusDisabled');
+        const el = $('una-overview-debug-summary');
+        if (el) el.textContent = summary;
+        const st = $('una-ov-dbg-status');
+        if (st) {
+          st.textContent = statusText;
+          st.className = `tag tag-dot ${enabled ? 'tag-good' : ''}`.trim();
+        }
+        const verEl = $('una-ov-dbg-ver');
+        if (verEl) verEl.textContent = ver;
       }
-
-      card.append(head, desc, footer);
-      grid.append(card);
     }
+
+    const modulesEl = $('una-hero-modules');
+    if (modulesEl && entries.length > 0) {
+      modulesEl.textContent = t('unaModulesActiveSummary', {
+        active: String(activeCount),
+        total: String(entries.length)
+      });
+    }
+  }
+
+  function appendItemShortcut(container, item, closeDialog = false) {
+    if (!item.shortcut) return;
+    if (item.shortcut.kind === 'tab') {
+      const btn = element('button', 'secondary-button btn-sm', item.shortcut.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (closeDialog) closeCatalogDetail();
+        if (typeof switchUnaTab === 'function') switchUnaTab(item.shortcut.tab);
+      });
+      container.append(btn);
+    } else if (item.shortcut.kind === 'telemetry') {
+      const chartsLink = element('a', 'secondary-button btn-sm', t('catalogOpenCharts'));
+      chartsLink.href = $('summary-nav-link')?.getAttribute('href') || '/overview/summary';
+      chartsLink.dataset.goto = 'overview';
+      if (closeDialog) chartsLink.addEventListener('click', () => closeCatalogDetail());
+      const metricsLink = element('a', 'text-button btn-sm', '/metrics');
+      metricsLink.href = '/metrics';
+      metricsLink.target = '_blank';
+      metricsLink.rel = 'noopener noreferrer';
+      container.append(chartsLink, metricsLink);
+    } else if (item.shortcut.kind === 'route') {
+      const link = element('a', 'secondary-button btn-sm', item.shortcut.label);
+      link.href = item.shortcut.href;
+      link.dataset.goto = item.shortcut.goto;
+      if (closeDialog) link.addEventListener('click', () => closeCatalogDetail());
+      container.append(link);
+    }
+  }
+
+  function closeCatalogDetail() {
+    catalogDetailItemId = null;
+    const dialog = $('catalog-detail-dialog');
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else dialog.removeAttribute?.('open');
+  }
+
+  function openCatalogDetail(item) {
+    const dialog = $('catalog-detail-dialog');
+    if (!dialog || !item) return;
+    catalogDetailItemId = item.id;
+
+    const iconWrap = $('catalog-detail-icon');
+    if (iconWrap) {
+      iconWrap.className = `market-icon ${item.tone}`;
+      iconWrap.replaceChildren(icon(item.iconName));
+    }
+    if ($('catalog-detail-category')) text('catalog-detail-category', item.categoryLabel);
+    if ($('catalog-detail-title')) text('catalog-detail-title', item.title);
+    if ($('catalog-detail-version')) text('catalog-detail-version', item.version);
+    const statusEl = $('catalog-detail-status');
+    if (statusEl) {
+      statusEl.textContent = item.statusText;
+      statusEl.className = `tag tag-dot ${item.statusGood ? 'tag-good' : ''}`.trim();
+    }
+    if ($('catalog-detail-desc')) text('catalog-detail-desc', item.description);
+
+    const propsEl = $('catalog-detail-props');
+    if (propsEl) {
+      propsEl.replaceChildren();
+      const rows = [
+        [t('catalogDetailStatus'), item.statusText],
+        [t('catalogDetailCategory'), item.categoryLabel],
+        [t('catalogDetailVersion'), item.version],
+        [t('catalogDetailId'), item.id],
+        [t('catalogDetailMetrics'), item.metrics]
+      ];
+      for (const [label, value] of rows) {
+        propsEl.append(element('dt', '', label), element('dd', '', value));
+      }
+    }
+
+    const epWrap = $('catalog-detail-endpoints-wrap');
+    const epList = $('catalog-detail-endpoints');
+    if (epWrap && epList) {
+      epList.replaceChildren();
+      const eps = Array.isArray(item.endpoints) ? item.endpoints : [];
+      epWrap.hidden = eps.length === 0;
+      for (const ep of eps) {
+        epList.append(element('code', 'endpoint-chip', ep));
+      }
+    }
+
+    const actionsEl = $('catalog-detail-actions');
+    if (actionsEl) {
+      actionsEl.replaceChildren();
+      if (item.toggleable) {
+        const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+        const toggleBtn = element(
+          'button',
+          item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
+          t(item.enabled ? 'catalogDisable' : 'catalogEnable')
+        );
+        toggleBtn.type = 'button';
+        toggleBtn.disabled = item.busy || !isAdmin;
+        toggleBtn.addEventListener('click', () => void toggleCatalogSolution(item.id, !item.enabled));
+        actionsEl.append(toggleBtn);
+      }
+      appendItemShortcut(actionsEl, item, true);
+      const closeBtn = element('button', 'text-button btn-sm', t('catalogClose'));
+      closeBtn.type = 'button';
+      closeBtn.addEventListener('click', closeCatalogDetail);
+      actionsEl.append(closeBtn);
+    }
+
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute?.('open', '');
+    }
+  }
+
+  function renderCatalogSolutions() {
+    const section = $('catalog-solutions-section');
+    const authBox = $('catalog-solutions-auth');
+    const marketLayout = $('catalog-market-layout');
+    const grid = $('catalog-solutions-grid');
+    if (!section || !grid) return;
+
+    updateOverviewFromSolutions();
+
+    if (authBox) authBox.hidden = !solutionsAuthRequired;
+    if (marketLayout) marketLayout.hidden = solutionsAuthRequired;
+    section.hidden = false;
+    grid.replaceChildren();
+
+    if (solutionsAuthRequired) return;
+
+    const allItems = buildCatalogItems();
+
+    // Update category counts in sidebar
+    const counts = {
+      all: allItems.length,
+      installed: allItems.filter(i => i.installed).length,
+      service: allItems.filter(i => i.category === 'service').length,
+      telemetry: allItems.filter(i => i.category === 'telemetry').length,
+      diagnostics: allItems.filter(i => i.category === 'diagnostics').length,
+      core: allItems.filter(i => i.category === 'core').length
+    };
+    const catNav = $('catalog-categories');
+    if (catNav && catNav.children) {
+      for (const btn of catNav.children) {
+        const cat = btn.dataset?.catalogCat;
+        if (!cat) continue;
+        btn.setAttribute('aria-pressed', String(catalogCategory === cat));
+        const badge = btn.querySelector?.(`[data-cat-count="${cat}"]`);
+        if (badge) badge.textContent = String(counts[cat] ?? 0);
+      }
+    }
+
+    const statusWrap = $('catalog-status-filter');
+    if (statusWrap && statusWrap.children) {
+      for (const btn of statusWrap.children) {
+        const st = btn.dataset?.catalogStatus;
+        if (!st) continue;
+        const sel = catalogStatusFilter === st;
+        btn.classList.toggle('active', sel);
+        btn.setAttribute('aria-pressed', String(sel));
+      }
+    }
+
+    const query = catalogSearchQuery.trim().toLowerCase();
+    const filtered = allItems.filter(item => {
+      if (catalogCategory === 'installed' && !item.installed) return false;
+      if (!['all', 'installed'].includes(catalogCategory) && item.category !== catalogCategory) return false;
+      if (catalogStatusFilter === 'active' && !item.active) return false;
+      if (catalogStatusFilter === 'disabled' && item.active) return false;
+      if (query) {
+        const hay = `${item.title} ${item.description} ${item.metrics} ${item.id} ${item.version} ${item.categoryLabel}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      grid.append(element('p', 'market-empty', t(allItems.length ? 'catalogNoMatches' : 'catalogSolutionsEmpty')));
+    } else {
+      const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+      for (const item of filtered) {
+        const card = element('article', 'panel market-card solution-card');
+        card.dataset.solutionId = item.id;
+        card.dataset.category = item.category;
+
+        const head = element('div', 'market-card-head solution-card-head');
+        const headLeft = element('div', 'solution-head-left');
+        const iconBox = element('span', `market-icon ${item.tone}`);
+        iconBox.append(icon(item.iconName));
+        const titleWrap = element('div', 'solution-card-title');
+        const titleRow = element('div', 'solution-title-row');
+        titleRow.append(
+          element('h3', '', item.title),
+          element('span', 'una-ver-pill tabular-nums', item.version)
+        );
+        titleWrap.append(
+          element('span', 'solution-kind', item.categoryLabel),
+          titleRow
+        );
+        headLeft.append(iconBox, titleWrap);
+
+        const statusBadge = element('span', `tag tag-dot ${item.statusGood ? 'tag-good' : ''}`.trim(), item.statusText);
+        head.append(headLeft, statusBadge);
+
+        const desc = element('p', 'solution-summary', item.description);
+        const metricsStrip = element('div', 'solution-metrics-strip', item.metrics);
+
+        const footer = element('div', 'solution-card-actions');
+        if (item.toggleable) {
+          const toggleBtn = element(
+            'button',
+            item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
+            t(item.enabled ? 'catalogDisable' : 'catalogEnable')
+          );
+          toggleBtn.type = 'button';
+          toggleBtn.disabled = item.busy || !isAdmin;
+          toggleBtn.addEventListener('click', () => void toggleCatalogSolution(item.id, !item.enabled));
+          footer.append(toggleBtn);
+        }
+        appendItemShortcut(footer, item, false);
+
+        const detailsBtn = element('button', 'text-button btn-sm solution-details-btn', t('unaActionDetails'));
+        detailsBtn.type = 'button';
+        detailsBtn.addEventListener('click', () => openCatalogDetail(item));
+        footer.append(detailsBtn);
+
+        card.append(head, desc, metricsStrip, footer);
+        grid.append(card);
+      }
+    }
+
+    if (catalogDetailItemId) {
+      const updated = allItems.find(i => i.id === catalogDetailItemId);
+      if (updated) openCatalogDetail(updated);
+    }
+
     if (typeof renderComponentPresence === 'function') renderComponentPresence();
   }
 
   async function loadCatalogSolutions(authenticate = false) {
     if (solutionsLoading) return;
     solutionsLoading = true;
+    const refreshBtn = $('catalog-refresh-btn');
+    if (refreshBtn) refreshBtn.classList.add('is-spinning');
     try {
       const data = await apiJson(catalogSolutionsApiPath + (authenticate ? '?authenticate=1' : ''));
       solutionsAuthRequired = false;
@@ -470,6 +864,7 @@
       }
     } finally {
       solutionsLoading = false;
+      if (refreshBtn) refreshBtn.classList.remove('is-spinning');
       renderCatalogSolutions();
     }
   }
@@ -505,8 +900,28 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Managed SSH Service Panel (in System -> Device)
+  // 4. Managed SSH Service Panel (in UNA -> SSH)
   // ---------------------------------------------------------------------------
+  async function copyToClipboard(value) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    if (ta.style) {
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+    }
+    document.body?.appendChild?.(ta);
+    ta.select?.();
+    let ok = false;
+    try { ok = document.execCommand?.('copy') === true; } catch (_) {}
+    ta.remove?.();
+    return ok;
+  }
+
   function renderSshService() {
     const card = $('ssh-service-card');
     if (!card) return;
@@ -524,7 +939,7 @@
 
     const enabled = Boolean(sshSnapshot.enabled);
     const running = sshSnapshot.running !== undefined ? Boolean(sshSnapshot.running) : enabled;
-    const port = sshSnapshot.port ?? 2244;
+    const port = sshSnapshot.port ?? 22;
     const passwordAuth = sshSnapshot.password_auth !== false;
     const keys = Array.isArray(sshSnapshot.authorized_keys) ? sshSnapshot.authorized_keys : [];
     const sshSummaryText = t('catalogSshSummary', {
@@ -534,13 +949,18 @@
     });
     const ovSsh = $('una-overview-ssh-summary');
     if (ovSsh) ovSsh.textContent = sshSummaryText;
+    const ovSshStatus = $('una-ov-ssh-status');
+    if (ovSshStatus) {
+      ovSshStatus.textContent = t(running ? 'catalogStatusRunning' : 'catalogStatusStopped');
+      ovSshStatus.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
+    }
     const sysSsh = $('system-ssh-summary');
     if (sysSsh) sysSsh.textContent = `${t(running ? 'catalogStatusRunning' : 'catalogStatusStopped')} · ${sshSummaryText}`;
 
     const badge = $('ssh-status-badge');
     if (badge) {
       badge.textContent = t(running ? 'catalogStatusRunning' : 'catalogStatusStopped');
-      badge.className = `tag ${running ? 'tag-good' : ''}`.trim();
+      badge.className = `tag tag-dot ${running ? 'tag-good' : ''}`.trim();
     }
     text('ssh-port-value', String(port));
 
@@ -575,15 +995,38 @@
         const top = element('div', 'ssh-key-top');
         top.append(element('span', 'tag', keyType));
         if (comment) top.append(element('strong', '', comment));
-        meta.append(top, element('code', 'ssh-key-fp', fp));
+        const fpRow = element('div', 'ssh-key-fp-row');
+        fpRow.append(element('code', 'ssh-key-fp', fp));
+        if (fp && fp !== '—') {
+          const copyBtn = element('button', 'text-button btn-sm ssh-copy-btn');
+          copyBtn.type = 'button';
+          copyBtn.append(icon('copy'), element('span', '', t('sshCopyFingerprint')));
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await copyToClipboard(fp);
+              const label = copyBtn.querySelector('span');
+              if (label) label.textContent = t('sshCopiedShort');
+              copyBtn.classList.add('is-copied');
+              window.setTimeout(() => {
+                if (label) label.textContent = t('sshCopyFingerprint');
+                copyBtn.classList.remove('is-copied');
+              }, 1800);
+            } catch (_) {}
+          });
+          fpRow.append(copyBtn);
+        }
+        meta.append(top, fpRow);
+        const actions = element('div', 'ssh-key-actions');
         const removeBtn = element('button', 'secondary-button danger-button btn-sm', t('sshRemoveKey'));
         removeBtn.type = 'button';
         removeBtn.disabled = sshBusy || !isAdmin;
         removeBtn.addEventListener('click', () => void removeSshKey(item));
-        li.append(meta, removeBtn);
+        actions.append(removeBtn);
+        li.append(meta, actions);
         list.append(li);
       }
     }
+    renderCatalogSolutions();
   }
 
   async function loadSshService(authenticate = false) {
@@ -899,13 +1342,60 @@
       });
     }
 
-    // Catalog solutions
+    // Catalog solutions & marketplace filters
     const catalogSignIn = $('catalog-solutions-sign-in');
     if (catalogSignIn) catalogSignIn.addEventListener('click', () => void triggerSignIn('catalog-solutions-message'));
+    const catNav = $('catalog-categories');
+    if (catNav && catNav.children) {
+      for (const btn of catNav.children) {
+        const cat = btn.dataset?.catalogCat;
+        if (!cat) continue;
+        btn.addEventListener('click', () => {
+          catalogCategory = cat;
+          renderCatalogSolutions();
+        });
+      }
+    }
+    const statusWrap = $('catalog-status-filter');
+    if (statusWrap && statusWrap.children) {
+      for (const btn of statusWrap.children) {
+        const st = btn.dataset?.catalogStatus;
+        if (!st) continue;
+        btn.addEventListener('click', () => {
+          catalogStatusFilter = st;
+          renderCatalogSolutions();
+        });
+      }
+    }
+    const searchInput = $('catalog-search');
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        catalogSearchQuery = searchInput.value || '';
+        renderCatalogSolutions();
+      });
+    }
+    const catalogRefreshBtn = $('catalog-refresh-btn');
+    if (catalogRefreshBtn) {
+      catalogRefreshBtn.addEventListener('click', () => {
+        void loadCatalogSolutions(false);
+        void loadSshService(false);
+        if (typeof loadBoardSupport === 'function') void loadBoardSupport(false, false);
+      });
+    }
+    const detailDialog = $('catalog-detail-dialog');
+    const detailClose = $('catalog-detail-close');
+    if (detailClose) detailClose.addEventListener('click', closeCatalogDetail);
+    if (detailDialog) {
+      detailDialog.addEventListener('click', event => {
+        if (event.target === detailDialog) closeCatalogDetail();
+      });
+      detailDialog.addEventListener('close', () => { catalogDetailItemId = null; });
+    }
+
     const boardCheckBtn = $('board-support-check');
     if (boardCheckBtn) {
       boardCheckBtn.addEventListener('click', () => {
-        if (typeof loadBoardSupport === 'function') void loadBoardSupport(false);
+        if (typeof loadBoardSupport === 'function') void loadBoardSupport(false, true);
       });
     }
 
@@ -955,6 +1445,7 @@
   window.renderInitialPasswordBanner = renderInitialPasswordBanner;
   window.loadUsers = loadUsers;
   window.loadCatalogSolutions = loadCatalogSolutions;
+  window.renderCatalogSolutions = renderCatalogSolutions;
   window.toggleCatalogSolution = toggleCatalogSolution;
   window.loadSshService = loadSshService;
   window.loadCooling = loadCooling;

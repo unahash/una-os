@@ -1956,3 +1956,817 @@ main,
     padding: 12px;
   }
 }
+
+/* ==========================================================================
+   UNA Section: Hero Overview, Marketplace Catalog, OTA + NAND & SSH Polish
+   ========================================================================== */
+
+/* Semantic tags & dot badges */
+.tag-accent {
+  background: var(--accent-surface);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent-ink) 38%, transparent);
+}
+.tag-danger {
+  background: var(--theme-danger-surface, #392425);
+  color: var(--theme-danger, #f19b99);
+  border-color: var(--theme-danger-line, #57393c);
+}
+.tag-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tag-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* Icon tone accents */
+.una-row-icon.tone-accent,
+.market-icon.tone-accent {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-surface) 70%, var(--surface-inset));
+  border-color: color-mix(in srgb, var(--accent-ink) 28%, var(--line));
+}
+.una-row-icon.tone-mint,
+.market-icon.tone-mint {
+  color: #6ce0b4;
+  background: color-mix(in srgb, #193129 75%, var(--surface-inset));
+  border-color: color-mix(in srgb, #6ce0b4 28%, var(--line));
+}
+.una-row-icon.tone-violet,
+.market-icon.tone-violet {
+  color: #bea4ed;
+  background: color-mix(in srgb, #282138 75%, var(--surface-inset));
+  border-color: color-mix(in srgb, #bea4ed 28%, var(--line));
+}
+.una-row-icon.tone-amber,
+.market-icon.tone-amber {
+  color: #edbc72;
+  background: color-mix(in srgb, #342b1d 75%, var(--surface-inset));
+  border-color: color-mix(in srgb, #edbc72 28%, var(--line));
+}
+
+.una-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--subtle);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* Tab 1: UNA Overview Hero Card */
+.una-hero-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 24px;
+  padding: 22px 24px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-surface) 38%, var(--surface)),
+    var(--surface) 64%
+  );
+  border-color: color-mix(in srgb, var(--accent-ink) 28%, var(--line));
+}
+.una-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  flex: 1 1 420px;
+}
+.una-hero-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.una-hero-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: var(--accent-surface);
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 38%, transparent);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+.una-hero-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.una-hero-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.una-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.una-hero-badges h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.una-hero-heading p {
+  font-size: 13px;
+}
+.una-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+.una-hero-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.una-hero-stat span {
+  font-size: 11px;
+}
+.una-hero-stat strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.una-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.una-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* Tab 2: UNA Marketplace Catalog */
+#una-tab-catalog .market-layout {
+  display: grid;
+  grid-template-columns: minmax(186px, 215px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+}
+#una-tab-catalog .market-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+#una-tab-catalog .market-nav-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  color: var(--subtle);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 9px 11px;
+  font-size: 13px;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+#una-tab-catalog .market-nav-button:hover {
+  color: var(--ink);
+  background: var(--surface-inset);
+}
+#una-tab-catalog .market-nav-button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent-surface);
+  border-color: color-mix(in srgb, var(--accent-ink) 30%, transparent);
+  font-weight: 600;
+}
+.market-cat-count {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-inset) 85%, transparent);
+  color: var(--subtle);
+}
+#una-tab-catalog .market-nav-button[aria-pressed="true"] .market-cat-count {
+  background: color-mix(in srgb, var(--accent-ink) 18%, transparent);
+  color: var(--accent-ink);
+}
+.market-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+#una-tab-catalog .market-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+#una-tab-catalog .market-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+#una-tab-catalog .market-search input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-input);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 13px;
+}
+.market-status-filter {
+  padding: 3px;
+  gap: 2px;
+}
+.market-status-filter button {
+  padding: 6px 11px;
+  font-size: 12px;
+  min-block-size: 30px;
+}
+.market-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 12px;
+}
+.market-refresh-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.market-refresh-btn.is-spinning svg {
+  animation: una-spin 0.8s linear infinite;
+}
+@keyframes una-spin {
+  to { transform: rotate(360deg); }
+}
+#una-tab-catalog .market-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.solution-card {
+  gap: 12px;
+  padding: 18px;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+.solution-card:hover {
+  border-color: var(--line-input);
+}
+.solution-head-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.market-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+.market-icon svg {
+  width: 19px;
+  height: 19px;
+}
+.solution-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.solution-metrics-strip {
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: var(--surface-inset);
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.solution-details-btn {
+  margin-inline-start: auto;
+}
+
+/* Catalog Detail Modal */
+#catalog-detail-dialog {
+  max-width: 580px;
+}
+.catalog-detail-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.catalog-detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+.catalog-dialog-close {
+  width: 34px;
+  height: 34px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+#catalog-detail-dialog .market-description {
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+#catalog-detail-dialog .market-properties {
+  margin: 0 0 14px;
+}
+.catalog-detail-endpoints-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.catalog-detail-endpoints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.endpoint-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--accent-ink);
+  overflow-wrap: anywhere;
+}
+.catalog-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* Tab 3: UNA OS OTA + NAND Apply Experience */
+.os-update-panel {
+  border-color: color-mix(in srgb, var(--accent-ink) 22%, var(--line));
+}
+.os-update-header {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.os-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.os-phase-pill {
+  font-size: 12px;
+  padding: 5px 11px;
+  white-space: nowrap;
+}
+.os-update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.os-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.os-channel-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.os-toolbar-label {
+  font-size: 12px;
+}
+#os-channel-segmented {
+  padding: 3px;
+  gap: 3px;
+}
+#os-channel-segmented button {
+  padding: 6px 14px;
+  font-size: 12px;
+  min-block-size: 30px;
+}
+.os-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#board-support-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#board-support-check svg {
+  width: 15px;
+  height: 15px;
+}
+
+.os-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.os-version-card {
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 11px;
+}
+.os-version-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.os-version-card-head .eyebrow {
+  margin: 0;
+}
+.os-version-big {
+  font-size: 22px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink) !important;
+}
+.os-version-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+.os-digest-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--subtle);
+}
+.os-verified-chip {
+  font-size: 11px;
+}
+
+/* 4-Step Visual OTA + NAND Pipeline */
+.os-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.os-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--subtle);
+  font-size: 12px;
+  line-height: 1.3;
+  min-width: 0;
+}
+.os-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line-input);
+  background: var(--surface);
+  color: var(--subtle);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.os-step.is-done {
+  border-color: color-mix(in srgb, #6ce0b4 45%, var(--line));
+  color: var(--ink);
+}
+.os-step.is-done .os-step-num {
+  background: #193129;
+  border-color: #6ce0b4;
+  color: #6ce0b4;
+}
+.os-step.is-active {
+  border-color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-surface) 45%, var(--surface-inset));
+  color: var(--ink);
+}
+.os-step.is-active .os-step-num {
+  background: var(--accent-surface);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+.os-step.is-error {
+  border-color: var(--theme-danger, #f19b99);
+  background: color-mix(in srgb, var(--theme-danger-surface, #392425) 65%, var(--surface-inset));
+  color: var(--theme-danger, #f19b99);
+}
+.os-step.is-error .os-step-num {
+  border-color: var(--theme-danger, #f19b99);
+  color: var(--theme-danger, #f19b99);
+}
+
+/* Live OTA Progress Bar */
+.ota-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.ota-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.ota-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.ota-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-ink), #6ce0b4);
+  transition: width 0.25s ease;
+}
+.ota-progress-error {
+  font-size: 12px;
+  color: var(--theme-danger, #f19b99);
+}
+
+/* Mining Guard Banner */
+.os-mining-guard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--theme-warning-line, #59472d);
+  background: color-mix(in srgb, var(--theme-warning-surface, #342b1d) 82%, var(--surface));
+}
+.os-mining-guard-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.os-mining-guard-copy strong {
+  font-size: 13px;
+  color: var(--theme-warning, #edbc72);
+}
+.os-mining-guard-copy span {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.os-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.os-status-message {
+  font-size: 13px;
+  color: var(--subtle);
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+/* NAND Storage Card (/dev/mtd) */
+.nand-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.nand-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.nand-table th,
+.nand-table td {
+  padding: 10px 12px;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+}
+.nand-table th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--subtle);
+}
+.nand-table tbody tr.is-ota-target {
+  background: color-mix(in srgb, var(--accent-surface) 32%, transparent);
+}
+.nand-table code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink);
+}
+.nand-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.nand-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  min-width: 0;
+}
+.nand-summary-item dt {
+  font-size: 11px;
+  color: var(--subtle);
+}
+.nand-summary-item dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.nand-boot-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+/* Tab 4: SSH Fingerprint Copy & Row Polish */
+.ssh-key-fp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.ssh-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  min-block-size: 26px;
+}
+.ssh-copy-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.ssh-copy-btn.is-copied {
+  color: #6ce0b4;
+}
+.ssh-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Responsive UNA Section (Tablet & Mobile) */
+@media (max-width: 900px) {
+  #una-tab-catalog .market-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #una-tab-catalog .market-categories {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px;
+    gap: 6px;
+  }
+  #una-tab-catalog .market-nav-button {
+    width: auto;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    padding: 7px 11px;
+  }
+  .os-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nand-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .una-hero-card {
+    padding: 16px;
+  }
+  .una-hero-actions {
+    width: 100%;
+  }
+  .una-hero-actions > button {
+    flex: 1 1 140px;
+  }
+  .una-installed-row {
+    padding: 12px 16px;
+  }
+  #una-tab-catalog .market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .os-versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .os-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .os-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .os-action-bar .ota-card-actions {
+    width: 100%;
+  }
+  .os-action-bar .ota-card-actions > button {
+    flex: 1 1 160px;
+  }
+  .ssh-key-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ssh-key-actions {
+    justify-content: flex-end;
+  }
+}

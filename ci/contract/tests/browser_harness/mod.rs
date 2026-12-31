@@ -19,6 +19,7 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
     let boards = fs::read_to_string(root.join("ui/web/boards.js")).unwrap();
     let history = fs::read_to_string(root.join("ui/web/history.js")).unwrap();
     let operating = fs::read_to_string(root.join("ui/web/operating.js")).unwrap();
+    let services = fs::read_to_string(root.join("ui/web/services.js")).unwrap();
     let app = fs::read_to_string(root.join("ui/web/app.js")).unwrap();
     let bootstrap = "restoreView();\nwindow.setInterval(refresh, 5000);";
     assert_eq!(app.matches(bootstrap).count(), 1, "UI bootstrap changed");
@@ -44,7 +45,8 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
       globalThis.URLSearchParams=class { constructor(value=''){this.values=new Map();for(const part of String(value).replace(/^\?/, '').split('&'))if(part){const [k,v='']=part.split('=');this.values.set(k,v)}} get(k){return this.values.get(k)??null} set(k,v){this.values.set(k,String(v))} toString(){return [...this.values].map(([k,v])=>k+'='+v).join('&')} };
       globalThis.URL=class {constructor(path,base='http://local'){const full=String(path).startsWith('http')?String(path):base+String(path);const [p,q='']=full.split('?');this.pathname=p.replace(/^https?:\/\/[^/]+/,'');this.searchParams=new URLSearchParams(q);this.origin=base}get href(){const q=this.searchParams.toString();return this.origin+this.pathname+(q?'?'+q:'')}};
       globalThis.AbortController=class { constructor(){this.signal={}} abort(){} };
-      globalThis.window={setTimeout(){return 1},clearTimeout(){},setInterval(){},addEventListener(){},scrollTo(){}};
+      globalThis.window=globalThis;
+      Object.assign(globalThis,{setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){},addEventListener(){},scrollTo(){}});
       globalThis.Option=class extends Element {};
       globalThis.fixture={widgets:[]}; globalThis.fetch=async()=>({ok:!fixture.error,json:async()=>fixture});
     "#;
@@ -55,8 +57,9 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
         serde_json::to_string(locale).unwrap(),
         serde_json::to_string(&messages).unwrap()
     );
-    let script =
-        format!("{fake_dom}\n{setup}\n{common}\n{boards}\n{history}\n{operating}\n{app}\n{checks}");
+    let script = format!(
+        "{fake_dom}\n{setup}\n{common}\n{boards}\n{history}\n{operating}\n{services}\n{app}\n{checks}"
+    );
     let mut context = Context::default();
     context
         .eval(Source::from_bytes(script.as_bytes()))
