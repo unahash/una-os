@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#111820">
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <script src="/theme.js"></script>
   <title>{{ catalog.get("pageTitle") }}</title>
@@ -78,6 +80,7 @@
       <button type="button" class="una-group-toggle{% if hardware_group %} active{% endif %}" id="hardware-nav-toggle" aria-expanded="{{ hardware_group }}" aria-controls="una-nav-hardware"><svg aria-hidden="true"><use href="#sliders"/></svg>{{ catalog.get("hardware") }}<svg class="una-chevron" aria-hidden="true"><use href="#chevron"/></svg></button>
       <div class="una-nav-links" id="una-nav-hardware"{% if !hardware_group %} hidden{% endif %}>
         <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
+        <a href="{{ cooling_link }}" id="cooling-nav-link" data-goto="cooling" data-nav-route="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
         <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
         <a href="{{ debug_link }}" id="debug-nav-link" data-goto="debug" data-nav-route="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
       </div>
@@ -141,6 +144,7 @@
         </div>
         <div class="una-nav-links" id="mobile-menu-hardware" data-mobile-menu-group="hardware" hidden>
           <a href="{{ hardware_link }}" data-goto="hardware" data-nav-route="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
+          <a href="{{ cooling_link }}" data-goto="cooling" data-nav-route="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
           <a href="{{ scanner_link }}" data-goto="scanner" data-nav-route="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
           <a href="{{ debug_link }}" data-goto="debug" data-nav-route="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
         </div>
@@ -229,6 +233,7 @@
     </nav>
     <nav class="settings-tabs" id="hardware-tabs" data-settings-group="hardware" aria-label="{{ catalog.get("hardware") }}"{% if !hardware_group %} hidden{% endif %}>
       <a href="{{ hardware_link }}" id="tab-hardware" data-goto="hardware" data-subtab="hardware"{% if hardware %} aria-current="page"{% endif %}>{{ catalog.get("hardwareStatus") }}</a>
+      <a href="{{ cooling_link }}" id="tab-cooling" data-goto="cooling" data-subtab="cooling"{% if cooling %} aria-current="page"{% endif %}>{{ catalog.get("coolingNav") }}</a>
       <a href="{{ scanner_link }}" id="tab-scanner" data-goto="scanner" data-subtab="scanner"{% if scanner %} aria-current="page"{% endif %}>{{ catalog.get("scanner") }}</a>
       <a href="{{ debug_link }}" id="tab-debug" data-goto="debug" data-subtab="debug"{% if debug %} aria-current="page"{% endif %}>{{ catalog.get("debugNav") }}</a>
     </nav>
@@ -887,6 +892,7 @@
           <div class="settings-body workspace-actions">
             <p class="board-connect-note" id="hardware-empty" hidden>{{ catalog.get("noReadings") }}</p>
             <a class="secondary-button" href="{{ hashboards_link }}" data-goto="boards" id="hardware-board-link" hidden>{{ catalog.get("hashboards") }}</a>
+            <a class="secondary-button" href="{{ cooling_link }}" data-goto="cooling">{{ catalog.get("coolingNav") }}</a>
             <a class="secondary-button" href="{{ scanner_link }}" data-goto="scanner">{{ catalog.get("scannerOpenLink") }}</a>
             <a class="secondary-button" href="{{ debug_link }}" data-goto="debug">{{ catalog.get("debugNav") }}</a>
           </div>
@@ -902,84 +908,126 @@
           </article>
         </div>
       </div>
-      <article class="panel settings-card" id="cooling-control-card" aria-labelledby="cooling-control-title" hidden>
+      <article class="panel settings-card hardware-cooling-summary-card" id="hardware-cooling-summary-card" aria-labelledby="hardware-cooling-summary-title" hidden>
         <div class="panel-heading">
           <div>
-            <h2 id="cooling-control-title">{{ catalog.get("coolingControlTitle") }}</h2>
+            <h2 id="hardware-cooling-summary-title">{{ catalog.get("coolingControlTitle") }}</h2>
             <p class="muted">{{ catalog.get("coolingControlDesc") }}</p>
           </div>
           <div class="cooling-heading-badges">
-            <span class="tag" id="cooling-active-mode-badge">—</span>
-            <span class="tag" id="cooling-voltage-capability" hidden></span>
+            <span class="tag" id="hardware-cooling-mode-badge">—</span>
+            <span class="tag" id="hardware-cooling-voltage-badge" hidden></span>
           </div>
         </div>
-        <div class="settings-body" id="cooling-auth-box" hidden>
+        <div class="settings-body hardware-cooling-summary-body">
+          <div class="cooling-fan-pills" id="hardware-cooling-live-pills"></div>
+          <a class="secondary-button" href="{{ cooling_link }}" data-goto="cooling" id="hardware-cooling-open-link">{{ catalog.get("coolingConfigureLink") }}</a>
+        </div>
+      </article>
+    </section>
+    <section class="view settings-panel cooling-view{% if cooling %} active{% endif %}" id="view-cooling" aria-labelledby="page-title" aria-busy="true">
+      <article class="panel settings-card" id="cooling-auth-box" aria-labelledby="cooling-auth-title" hidden>
+        <div class="panel-heading"><h2 id="cooling-auth-title">{{ catalog.get("coolingTitle") }}</h2></div>
+        <div class="settings-body">
           <p class="muted">{{ catalog.get("coolingSignInHint") }}</p>
           <div class="form-actions">
             <button type="button" class="secondary-button" id="cooling-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
           </div>
         </div>
-        <div class="settings-body" id="cooling-workspace" hidden>
-          <div class="cooling-live-strip" id="cooling-live-summary">
-            <span class="field-label">{{ catalog.get("coolingLiveFansLabel") }}</span>
-            <div class="cooling-fan-pills" id="cooling-fan-channels"></div>
-          </div>
-          <form id="cooling-control-form" novalidate>
-            <div class="settings-fields cooling-settings-fields">
-              <label class="cooling-mode-field">{{ catalog.get("coolingModeLabel") }}
-                <select id="cooling-mode-select">
-                  <option value="standard">{{ catalog.get("coolingModeStandardOption") }}</option>
-                  <option value="external_air_no_tach">{{ catalog.get("coolingModeExternalOption") }}</option>
-                </select>
-                <span class="field-hint" id="cooling-mode-hint">{{ catalog.get("coolingModeStandardHint") }}</span>
-              </label>
-              <label>{{ catalog.get("coolingMinFanRpm") }}
-                <input id="cooling-min-rpm" type="number" min="100" max="3000" step="50" value="600">
-              </label>
-              <label>{{ catalog.get("coolingMinFanPwm") }}
-                <input id="cooling-min-pwm" type="number" min="20" max="100" step="5" value="20">
-              </label>
-              <div class="scanner-fan-field">
-                <span class="field-label">{{ catalog.get("coolingManualPwmLabel") }}</span>
-                <div class="scanner-fan-controls">
-                  <label class="checkbox-inline"><input id="cooling-manual-toggle" type="checkbox"> {{ catalog.get("coolingManualOverride") }}</label>
-                  <input id="cooling-manual-pwm" type="number" min="20" max="100" step="5" value="70" disabled>
-                </div>
-              </div>
-            </div>
-            <div class="cooling-curve-block">
-              <h3>{{ catalog.get("coolingCurveTitle") }}</h3>
-              <div class="cooling-curve-grid">
-                <div class="cooling-curve-point">
-                  <span class="field-label">{{ catalog.get("coolingCurvePoint1") }}</span>
-                  <div class="cooling-curve-inputs">
-                    <label>{{ catalog.get("coolingCurveTemp") }}<input id="cooling-curve-temp-0" type="number" min="30" max="85" step="1" value="55"></label>
-                    <label>{{ catalog.get("coolingCurvePwm") }}<input id="cooling-curve-pwm-0" type="number" min="20" max="100" step="1" value="45"></label>
-                  </div>
-                </div>
-                <div class="cooling-curve-point">
-                  <span class="field-label">{{ catalog.get("coolingCurvePoint2") }}</span>
-                  <div class="cooling-curve-inputs">
-                    <label>{{ catalog.get("coolingCurveTemp") }}<input id="cooling-curve-temp-1" type="number" min="30" max="85" step="1" value="65"></label>
-                    <label>{{ catalog.get("coolingCurvePwm") }}<input id="cooling-curve-pwm-1" type="number" min="20" max="100" step="1" value="70"></label>
-                  </div>
-                </div>
-                <div class="cooling-curve-point">
-                  <span class="field-label">{{ catalog.get("coolingCurvePoint3") }}</span>
-                  <div class="cooling-curve-inputs">
-                    <label>{{ catalog.get("coolingCurveTemp") }}<input id="cooling-curve-temp-2" type="number" min="30" max="85" step="1" value="75"></label>
-                    <label>{{ catalog.get("coolingCurvePwm") }}<input id="cooling-curve-pwm-2" type="number" min="20" max="100" step="1" value="100"></label>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="primary-button" id="cooling-save-btn">{{ catalog.get("coolingSaveButton") }}</button>
-              <p id="cooling-save-message" role="status" aria-live="polite"></p>
-            </div>
-          </form>
-        </div>
       </article>
+      <div id="cooling-workspace" class="settings-stack" hidden>
+        <article class="panel settings-card cooling-curve-card" id="cooling-curve-card" aria-labelledby="cooling-curve-card-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="cooling-curve-card-title">{{ catalog.get("coolingCurveCardTitle") }}</h2>
+              <p class="muted cooling-live-readout" id="cooling-curve-live-readout">{{ catalog.get("coolingCurveDragHint") }}</p>
+            </div>
+            <div class="cooling-heading-badges">
+              <span class="tag" id="cooling-active-mode-badge">—</span>
+              <span class="tag" id="cooling-voltage-capability" hidden></span>
+            </div>
+          </div>
+          <div class="settings-body">
+            <div class="cooling-curve-layout">
+              <div class="cooling-curve-chart-wrap">
+                <svg id="cooling-curve-svg" class="cooling-curve-svg" viewBox="0 0 560 280" role="img" aria-label="{{ catalog.get("coolingCurveCardTitle") }}"></svg>
+              </div>
+              <div class="cooling-curve-points-panel">
+                <div class="cooling-curve-points-head">
+                  <span>{{ catalog.get("coolingCurveTempHeader") }}</span>
+                  <span>{{ catalog.get("coolingCurvePwmHeader") }}</span>
+                  <span></span>
+                </div>
+                <div class="cooling-curve-points-list" id="cooling-curve-points-list"></div>
+                <div class="cooling-curve-points-footer">
+                  <button type="button" class="secondary-button btn-sm" id="cooling-curve-add-btn">{{ catalog.get("coolingAddPoint") }}</button>
+                </div>
+              </div>
+            </div>
+            <div class="form-actions cooling-curve-actions">
+              <button type="button" class="primary-button" id="cooling-curve-save-btn">{{ catalog.get("coolingSaveCurveForLaunch") }}</button>
+              <button type="button" class="secondary-button" id="cooling-curve-toggle-btn">{{ catalog.get("coolingDisableCurve") }}</button>
+              <p id="cooling-curve-message" class="cooling-status-msg" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </article>
+        <div class="cooling-bottom-grid">
+          <article class="panel settings-card" id="cooling-startup-card" aria-labelledby="cooling-startup-title">
+            <div class="panel-heading">
+              <h2 id="cooling-startup-title">{{ catalog.get("coolingNextLaunchTitle") }}</h2>
+            </div>
+            <dl class="settings-pairs cooling-kv-summary">
+              <div><dt>{{ catalog.get("coolingMetaSource") }}</dt><dd id="cooling-meta-source">—</dd></div>
+              <div><dt>{{ catalog.get("coolingMetaProcessMode") }}</dt><dd id="cooling-meta-process-mode">—</dd></div>
+              <div><dt>{{ catalog.get("coolingMetaProcessRpm") }}</dt><dd id="cooling-meta-process-rpm" class="tabular-nums">—</dd></div>
+              <div><dt>{{ catalog.get("coolingMetaNextLaunch") }}</dt><dd id="cooling-meta-next-start">—</dd></div>
+            </dl>
+            <div class="settings-body">
+              <form id="cooling-control-form" novalidate>
+                <div class="settings-fields cooling-settings-fields">
+                  <label class="cooling-mode-field">{{ catalog.get("coolingTypeLabel") }}
+                    <select id="cooling-mode-select">
+                      <option value="standard">{{ catalog.get("coolingModeStandardOption") }}</option>
+                      <option value="external_air_no_tach">{{ catalog.get("coolingModeExternalOption") }}</option>
+                      <option value="immersion">{{ catalog.get("coolingModeImmersionOption") }}</option>
+                    </select>
+                  </label>
+                  <label>{{ catalog.get("coolingBasePwmLabel") }}
+                    <input id="cooling-min-pwm" type="number" min="10" max="100" step="1" value="20">
+                  </label>
+                  <label>{{ catalog.get("coolingMinFanRpm") }}
+                    <input id="cooling-min-rpm" type="number" min="0" max="3000" step="50" value="600">
+                  </label>
+                </div>
+                <p class="field-hint cooling-startup-hint" id="cooling-mode-hint">{{ catalog.get("coolingModeStandardHint") }}</p>
+                <div class="form-actions">
+                  <button type="submit" class="primary-button" id="cooling-save-btn">{{ catalog.get("coolingSaveForLaunch") }}</button>
+                  <button type="button" class="secondary-button" id="cooling-refresh-form-btn">{{ catalog.get("coolingRefreshForm") }}</button>
+                  <p id="cooling-save-message" class="cooling-status-msg" role="status" aria-live="polite"></p>
+                </div>
+              </form>
+            </div>
+          </article>
+          <article class="panel settings-card" id="cooling-live-fans-card" aria-labelledby="cooling-live-fans-title">
+            <div class="panel-heading">
+              <h2 id="cooling-live-fans-title">{{ catalog.get("coolingFansNowTitle") }}</h2>
+              <span class="tag tag-accent tabular-nums" id="cooling-live-pwm-badge" hidden>—</span>
+            </div>
+            <div class="settings-body cooling-live-fans-body">
+              <div class="cooling-live-fans-list" id="cooling-fan-channels"></div>
+              <form id="cooling-live-pwm-form" class="cooling-live-pwm-form" novalidate>
+                <div class="cooling-live-pwm-row">
+                  <label>{{ catalog.get("coolingBasePwmLabel") }}
+                    <input id="cooling-live-pwm-input" type="number" min="10" max="100" step="1" value="60">
+                  </label>
+                  <button type="submit" class="primary-button" id="cooling-apply-pwm-btn">{{ catalog.get("coolingApplyPwmBtn") }}</button>
+                </div>
+                <p id="cooling-live-pwm-message" class="cooling-status-msg" role="status" aria-live="polite"></p>
+              </form>
+            </div>
+          </article>
+        </div>
+      </div>
     </section>
     <section class="view settings-panel scanner-view{% if scanner %} active{% endif %}" id="view-scanner" aria-labelledby="page-title" aria-busy="true">
       <article class="panel settings-card" id="scanner-auth-card" aria-labelledby="scanner-auth-title" hidden>
@@ -1195,6 +1243,62 @@
             <button type="button" class="secondary-button" id="debug-export-json">{{ catalog.get("debugExportJson") }}</button>
           </div>
         </div>
+        <article class="panel settings-card debug-latencies-card" id="debug-latencies-card" aria-labelledby="debug-latencies-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="debug-latencies-title">{{ catalog.get("debugLatenciesTitle") }}</h2>
+              <p class="muted">{{ catalog.get("debugLatenciesSubtitle") }}</p>
+            </div>
+            <span class="tag">{{ catalog.get("debugCurrentRunPill") }}</span>
+          </div>
+          <div class="settings-body">
+            <div class="table-scroll" tabindex="0" role="region" aria-label="{{ catalog.get("debugLatenciesTitle") }}">
+              <table id="debug-latencies-table" class="debug-latencies-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{{ catalog.get("debugLatencyColStage") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColCalls") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColAvg") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColP50") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColP95") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColP99") }}</th>
+                    <th scope="col" class="num-cell">{{ catalog.get("debugLatencyColMax") }}</th>
+                  </tr>
+                </thead>
+                <tbody id="debug-latencies-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="panel settings-card debug-run-diagnostics-card" id="debug-run-diagnostics-card" aria-labelledby="debug-run-diagnostics-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="debug-run-diagnostics-title">{{ catalog.get("debugRunDiagTitle") }}</h2>
+              <p class="muted">{{ catalog.get("debugRunDiagSubtitle") }}</p>
+            </div>
+            <span class="tag" id="debug-run-state-pill">{{ catalog.get("debugCurrentRunPill") }}</span>
+          </div>
+          <ul class="debug-diag-list" id="debug-run-diagnostics-list"></ul>
+        </article>
+        <article class="panel settings-card debug-report-card" id="debug-report-card" aria-labelledby="debug-report-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="debug-report-title">{{ catalog.get("debugReportTitle") }}</h2>
+              <p class="muted">{{ catalog.get("debugReportSubtitle") }}</p>
+            </div>
+          </div>
+          <div class="settings-body">
+            <div class="form-actions debug-report-actions">
+              <button type="button" class="secondary-button" id="debug-view-report-btn">{{ catalog.get("debugViewReportBtn") }}</button>
+              <button type="button" class="secondary-button" id="debug-copy-report-btn">{{ catalog.get("debugCopyJsonBtn") }}</button>
+              <button type="button" class="secondary-button" id="debug-download-report-btn">{{ catalog.get("debugDownloadJsonBtn") }}</button>
+              <p id="debug-report-status" class="muted" role="status" aria-live="polite"></p>
+            </div>
+            <div class="debug-report-preview-wrap" id="debug-report-preview-wrap" hidden>
+              <pre class="debug-report-pre" id="debug-report-pre"></pre>
+            </div>
+          </div>
+        </article>
         <div class="metrics debug-summary-metrics" id="debug-summary-grid">
           <article class="metric"><div class="metric-label">{{ catalog.get("debugTicketBits") }}</div><div class="metric-value"><span id="debug-ticket-bits">—</span></div></article>
           <article class="metric"><div class="metric-label">{{ catalog.get("coolingModeLabel") }}</div><div class="metric-value debug-metric-sm"><span id="debug-cooling-mode">—</span></div></article>
@@ -1618,6 +1722,7 @@
                       <span class="tag" id="os-latest-badge" hidden></span>
                     </div>
                     <bdi class="os-version-big market-version tabular-nums" id="board-support-target"></bdi>
+                    <p class="muted os-channel-empty-note" id="os-latest-empty" hidden>{{ catalog.get("otaChannelEmptyMessage") }}</p>
                     <div class="os-version-meta">
                       <span class="muted tabular-nums" id="os-latest-release"></span>
                       <span class="muted tabular-nums" id="os-latest-size"></span>
@@ -1661,11 +1766,11 @@
                   <button type="button" class="secondary-button" id="os-stop-mining-btn">{{ catalog.get("otaStopMiningBtn") }}</button>
                 </div>
                 <div class="os-action-bar">
-                  <p id="board-support-status" class="os-status-message" role="status" aria-live="polite"></p>
                   <div class="ota-card-actions">
                     <button class="primary-button" id="board-support-action" type="button" hidden></button>
                     <button class="secondary-button" id="board-support-reapply" type="button" hidden>{{ catalog.get("otaReapplyBtn") }}</button>
                   </div>
+                  <p id="board-support-status" class="os-status-message" role="status" aria-live="polite"></p>
                 </div>
               </div>
             </article>
@@ -1736,6 +1841,7 @@
                   <span>{{ catalog.get("sshPasswordAuthLabel") }}</span>
                 </label>
               </div>
+              <p class="field-hint" id="ssh-password-sync-note">{{ catalog.get("sshPasswordAdminSyncNote") }}</p>
               <p class="field-hint" id="ssh-password-safety-note" hidden>{{ catalog.get("sshPasswordSafetyNote") }}</p>
               <div class="ssh-keys-section">
                 <h3>{{ catalog.get("sshAuthorizedKeysTitle") }}</h3>

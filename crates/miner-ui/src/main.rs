@@ -91,7 +91,12 @@ fn is_allowed_api_path(path: &str, demo_operating: bool) -> bool {
 fn is_auth_exempt_path(path: &str) -> bool {
     matches!(
         path,
-        "/healthz" | "/app.webmanifest" | "/icon-192.png" | "/icon-512.png"
+        "/healthz"
+            | "/app.webmanifest"
+            | "/favicon.svg"
+            | "/favicon.ico"
+            | "/icon-192.png"
+            | "/icon-512.png"
     )
 }
 
@@ -463,11 +468,13 @@ mod tests {
     #[tokio::test]
     async fn users_debug_views_metrics_and_new_scripts_are_served_with_strict_csp() {
         assert!(assets::is_view(assets::USERS));
+        assert!(assets::is_view(assets::COOLING));
         assert!(assets::is_view(assets::DEBUG));
         assert!(assets::is_view(assets::SCHEDULE));
         assert!(is_allowed_api_path("/metrics", false));
         assert!(is_allowed_api_path("/api/v1/users", false));
         assert!(is_allowed_api_path("/api/v1/cooling", false));
+        assert!(is_allowed_api_path("/api/v1/cooling/pwm", false));
         assert!(is_allowed_api_path("/api/v1/catalog/solutions", false));
         assert!(is_allowed_api_path("/api/v1/catalog/board-support", false));
         assert!(is_allowed_api_path(
@@ -497,7 +504,7 @@ mod tests {
         let app_srv = Arc::clone(&app);
 
         let ui_task = tokio::spawn(async move {
-            for _ in 0..5 {
+            for _ in 0..8 {
                 let (socket, _) = ui_listener.accept().await.unwrap();
                 let app = Arc::clone(&app_srv);
                 let service = service_fn(move |req: Request<Incoming>| {
@@ -553,6 +560,36 @@ mod tests {
         assert!(sched_resp.contains("data-view=\"schedule\""));
         assert!(sched_resp.contains("id=\"view-schedule\""));
         assert!(sched_resp.contains("script-src 'self'"));
+
+        let cooling_resp =
+            send("GET /overview/cooling HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        assert!(cooling_resp.starts_with("HTTP/1.1 200"));
+        assert!(cooling_resp.contains("data-view=\"cooling\""));
+        assert!(cooling_resp.contains("id=\"view-cooling\""));
+        assert!(cooling_resp.contains("href=\"/favicon.svg\""));
+        assert!(cooling_resp.contains("script-src 'self'"));
+
+        let favicon_svg =
+            send("GET /favicon.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await;
+        assert!(favicon_svg.starts_with("HTTP/1.1 200"));
+        assert!(favicon_svg.contains("image/svg+xml"));
+        assert!(favicon_svg.contains("<svg"));
+        assert!(favicon_svg.contains("img-src 'self'"));
+
+        let send_bytes = |raw: &'static str| async move {
+            let mut client = tokio::net::TcpStream::connect(ui_addr).await.unwrap();
+            client.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = Vec::new();
+            client.read_to_end(&mut resp).await.unwrap();
+            resp
+        };
+        let favicon_ico =
+            send_bytes("GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await;
+        let favicon_ico_head = String::from_utf8_lossy(&favicon_ico);
+        assert!(favicon_ico_head.starts_with("HTTP/1.1 200"));
+        assert!(favicon_ico_head.contains("image/png"));
 
         let _ = ui_task.await;
     }
@@ -618,7 +655,7 @@ mod tests {
         let app_srv = Arc::clone(&app);
 
         let ui_task = tokio::spawn(async move {
-            for _ in 0..5 {
+            for _ in 0..6 {
                 let (socket, _) = ui_listener.accept().await.unwrap();
                 let app = Arc::clone(&app_srv);
                 let service = service_fn(move |req: Request<Incoming>| {
@@ -682,6 +719,14 @@ mod tests {
         .await;
         assert!(pools_ok.starts_with("HTTP/1.1 200"), "got: {pools_ok}");
         assert!(pools_ok.contains("data-view=\"pools\""));
+
+        // 6. /favicon.svg is auth-exempt and returns 200 without Authorization header
+        let fav = send(
+            "GET /favicon.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into(),
+        )
+        .await;
+        assert!(fav.starts_with("HTTP/1.1 200"), "got: {fav}");
+        assert!(fav.contains("image/svg+xml"));
 
         let _ = ui_task.await;
         backend_task.abort();

@@ -109,6 +109,7 @@ struct NativeState {
     os_version: Option<String>,
     channel: Channel,
     available_channels: Vec<String>,
+    channel_empty: bool,
     nand: Value,
     running_release: u64,
 }
@@ -380,6 +381,7 @@ impl BoardSupport {
                     && ((is_newer && agent_matches_newer) || (is_current && agent_matches_reapply));
 
                 view["phase"] = json!(phase);
+                view["channelEmpty"] = json!(false);
 
                 let mut latest_obj = json!({
                     "revision": template.revision,
@@ -419,8 +421,20 @@ impl BoardSupport {
                     view["update"] = update_obj;
                 }
             }
-            Ok(None) => (),
-            Err(_) => view["phase"] = json!("unavailable"),
+            Ok(None) => {
+                view["phase"] = json!("current");
+                view["channelEmpty"] = json!(true);
+                view["latest"] = Value::Null;
+            }
+            Err(_) => {
+                if state.channel_empty {
+                    view["phase"] = json!("current");
+                    view["channelEmpty"] = json!(true);
+                    view["latest"] = Value::Null;
+                } else {
+                    view["phase"] = json!("unavailable");
+                }
+            }
         }
         Ok(view)
     }
@@ -552,6 +566,7 @@ impl Updater {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let offer_release = channels["os_offer"]["release"].as_str().map(str::to_owned);
+        let channel_empty = channels["channel_empty"] == true;
         let nand = channels.get("nand").cloned().unwrap_or(Value::Null);
         Ok(NativeState {
             can_write: admin && channels["selection_writable"] == true,
@@ -565,6 +580,7 @@ impl Updater {
             os_version,
             channel,
             available_channels,
+            channel_empty,
             nand,
             running_release,
         })
@@ -624,7 +640,7 @@ impl Updater {
         }
         drop(transfer);
         let user = self.agent.get_json("/api/status", &auth)?;
-        if !can_update(&user) {
+        if !can_manage_channel(&user) {
             return Err(AgentError::Forbidden);
         }
         let csrf = user["request_token"]
@@ -817,6 +833,12 @@ fn can_update(user: &Value) -> bool {
         && user["device"]["ui_runtime_mode"] == "installed"
 }
 
+fn can_manage_channel(user: &Value) -> bool {
+    user["identity"]["role"] == "admin"
+        && user["initial_password"] == false
+        && user["device"]["ui_runtime_mode"] == "installed"
+}
+
 fn valid_component_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -930,6 +952,7 @@ mod tests {
             os_version: None,
             channel: Channel::Rc,
             available_channels: vec!["stable".into(), "rc".into()],
+            channel_empty: false,
             nand: Value::Null,
             running_release: 0,
         };
@@ -1147,6 +1170,7 @@ mod tests {
             os_version: None,
             channel: Channel::Rc,
             available_channels: vec!["stable".into(), "rc".into()],
+            channel_empty: false,
             nand: Value::Null,
             running_release: 10,
         };
@@ -1769,6 +1793,389 @@ mod tests {
         assert_eq!(snap_stable_mining["update"]["revision"], "12");
         assert_eq!(snap_stable_mining["update"]["canApply"], false);
         assert_eq!(snap_stable_mining["latest"]["canApply"], false);
+
+        stop_feed.store(true, Ordering::Relaxed);
+        stop_agent.store(true, Ordering::Relaxed);
+        feed_server.join().unwrap();
+        agent_server.join().unwrap();
+    }
+
+    #[test]
+    fn switch_channel_allowed_while_mining_blocked_but_enforces_admin_and_initial_password() {
+        use ed25519_dalek::SigningKey;
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Clone)]
+        struct AgentState {
+            channel: String,
+            role: String,
+            initial_password: bool,
+            settings_writes_blocked: bool,
+            mining: bool,
+            channel_posts: Vec<String>,
+        }
+
+        let state = Arc::new(Mutex::new(AgentState {
+            channel: "rc".into(),
+            role: "admin".into(),
+            initial_password: false,
+            settings_writes_blocked: true,
+            mining: true,
+            channel_posts: Vec::new(),
+        }));
+        let state_srv = Arc::clone(&state);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        listener.set_nonblocking(true).unwrap();
+
+        let server = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let mut content_len = 0usize;
+                        let mut csrf_hdr = String::new();
+                        let mut hdr = String::new();
+                        loop {
+                            hdr.clear();
+                            if reader.read_line(&mut hdr).unwrap_or(0) == 0 || hdr == "\r\n" {
+                                break;
+                            }
+                            let lower = hdr.to_ascii_lowercase();
+                            if let Some(val) = lower.strip_prefix("content-length:") {
+                                content_len = val.trim().parse().unwrap_or(0);
+                            } else if lower.starts_with("x-una-request-token:") {
+                                csrf_hdr = hdr.split_once(':').unwrap().1.trim().to_owned();
+                            }
+                        }
+                        let mut body_buf = vec![0u8; content_len];
+                        if content_len > 0 {
+                            let _ = reader.read_exact(&mut body_buf);
+                        }
+                        let parts: Vec<&str> = req_line.split_whitespace().collect();
+                        let method = parts.first().copied().unwrap_or("");
+                        let path = parts.get(1).copied().unwrap_or("");
+                        let mut st = state_srv.lock().unwrap();
+                        let (status, payload) = match (method, path) {
+                            ("GET", "/api/status") => (
+                                "200 OK",
+                                json!({
+                                    "identity": {"username": "admin", "role": st.role},
+                                    "initial_password": st.initial_password,
+                                    "settings_writes": {"blocked": st.settings_writes_blocked},
+                                    "device": {"ui_runtime_mode": "installed"},
+                                    "request_token": "csrf-tok-mining"
+                                }),
+                            ),
+                            ("POST", "/api/updates/channel") => {
+                                assert_eq!(csrf_hdr, "csrf-tok-mining");
+                                assert!(st.mining);
+                                let body: Value = serde_json::from_slice(&body_buf).unwrap();
+                                let ch = body["channel"].as_str().unwrap().to_owned();
+                                st.channel_posts.push(ch.clone());
+                                st.channel = ch;
+                                ("200 OK", json!({"channel": st.channel}))
+                            }
+                            _ => ("404 Not Found", json!({"error": "not_found"})),
+                        };
+                        let body_bytes = serde_json::to_vec(&payload).unwrap();
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body_bytes.len()
+                        );
+                        let _ = stream.write_all(&body_bytes);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let key = SigningKey::from_bytes(&[88; 32]);
+        let temp_dir = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            "http://127.0.0.1:9",
+            Channel::Rc,
+            key.verifying_key(),
+            temp_dir.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let updater = Updater {
+            browser_origin: AllowedOrigin::parse(
+                "http://localhost:8080",
+                "UNA_BOARD_SUPPORT_ORIGIN",
+            )
+            .unwrap(),
+            agent: BoardAgentClient::new(
+                format!("http://{addr}"),
+                DEFAULT_GUEST_HOST.into(),
+                Duration::from_secs(5),
+            ),
+            reboot: new_agent(Duration::from_secs(5)),
+            install: new_agent(Duration::from_secs(5)),
+            feed,
+            transfer: Mutex::new(None),
+        };
+
+        let make_channel_req = |channel: &str| {
+            let body = json!({ "channel": channel }).to_string();
+            parse_test_request(&format!(
+                "POST {CHANNEL} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: http://localhost:8080\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ))
+        };
+
+        // Allowed while mining and settings_writes.blocked == true for admin with rotated password
+        assert!(updater.switch_channel(&make_channel_req("stable")).is_ok());
+        assert_eq!(updater.feed.channel(), Channel::Stable);
+        assert_eq!(
+            state.lock().unwrap().channel_posts,
+            vec!["stable".to_owned()]
+        );
+
+        // Forbidden (403) when role != admin
+        state.lock().unwrap().role = "operator".into();
+        let err = updater.switch_channel(&make_channel_req("rc")).unwrap_err();
+        assert!(matches!(err, AgentError::Forbidden));
+        assert_eq!(updater.feed.channel(), Channel::Stable);
+
+        // Forbidden (403) when initial_password == true
+        {
+            let mut st = state.lock().unwrap();
+            st.role = "admin".into();
+            st.initial_password = true;
+        }
+        let err = updater.switch_channel(&make_channel_req("rc")).unwrap_err();
+        assert!(matches!(err, AgentError::Forbidden));
+        assert_eq!(updater.feed.channel(), Channel::Stable);
+
+        // Confirm write_error maps AgentError::Forbidden to HTTP 403
+        let resp_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let resp_addr = resp_listener.local_addr().unwrap();
+        let resp_thread = thread::spawn(move || {
+            let mut client = TcpStream::connect(resp_addr).unwrap();
+            let mut out = String::new();
+            client.read_to_string(&mut out).unwrap();
+            out
+        });
+        let (mut srv_stream, _) = resp_listener.accept().unwrap();
+        write_error(err, &mut srv_stream, false).unwrap();
+        drop(srv_stream);
+        let http_resp = resp_thread.join().unwrap();
+        assert!(http_resp.starts_with("HTTP/1.1 403 "));
+
+        // Verify NAND apply remains strictly blocked while settings_writes.blocked == true
+        {
+            let mut st = state.lock().unwrap();
+            st.initial_password = false;
+            st.settings_writes_blocked = true;
+        }
+        let installed_manifest = manifest("11");
+        let installed_rec = installed_record("11", &installed_manifest);
+        let installed_info = verify_installation_with(
+            installed_rec.clone(),
+            &installed_manifest,
+            BootProof {
+                boot_id: INITIAL_BOOT.into(),
+                template: installed_rec.template.clone(),
+            },
+            INITIAL_BOOT.as_bytes(),
+            None,
+        )
+        .unwrap();
+        let apply_body = json!({
+            "bootId": INITIAL_BOOT,
+            "installedDigest": installed_info.template.digest,
+            "release": "12",
+            "targetDigest": installed_info.template.digest,
+        })
+        .to_string();
+        let apply_req = parse_test_request(&format!(
+            "POST {APPLY} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: http://localhost:8080\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{apply_body}",
+            apply_body.len()
+        ));
+        assert!(matches!(
+            Arc::new(updater).mutate(&installed_info, &apply_req),
+            Err(AgentError::Forbidden)
+        ));
+
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn empty_channel_returns_current_with_channel_empty_and_null_latest() {
+        use ed25519_dalek::SigningKey;
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let feed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let feed_addr = feed_listener.local_addr().unwrap();
+        let stop_feed = Arc::new(AtomicBool::new(false));
+        let stop_feed_srv = Arc::clone(&stop_feed);
+        feed_listener.set_nonblocking(true).unwrap();
+
+        let feed_server = thread::spawn(move || {
+            while !stop_feed_srv.load(Ordering::Relaxed) {
+                match feed_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        let _ = reader.read_line(&mut req_line);
+                        let mut hdr = String::new();
+                        while reader.read_line(&mut hdr).unwrap_or(0) > 0 && hdr != "\r\n" {
+                            hdr.clear();
+                        }
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let agent_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let agent_addr = agent_listener.local_addr().unwrap();
+        let stop_agent = Arc::new(AtomicBool::new(false));
+        let stop_agent_srv = Arc::clone(&stop_agent);
+        agent_listener.set_nonblocking(true).unwrap();
+
+        let agent_server = thread::spawn(move || {
+            while !stop_agent_srv.load(Ordering::Relaxed) {
+                match agent_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let mut hdr = String::new();
+                        while reader.read_line(&mut hdr).unwrap_or(0) > 0 && hdr != "\r\n" {
+                            hdr.clear();
+                        }
+                        let path = req_line.split_whitespace().nth(1).unwrap_or("");
+                        let payload = match path {
+                            "/api/status" => json!({
+                                "identity": {"username": "admin", "role": "admin"},
+                                "initial_password": false,
+                                "settings_writes": {"blocked": false},
+                                "device": {"ui_runtime_mode": "installed"},
+                                "request_token": "csrf-empty-ch"
+                            }),
+                            "/api/system/boot" => json!({
+                                "boot_id": INITIAL_BOOT,
+                                "running_release": "12"
+                            }),
+                            "/api/updates/channels/check" | "/api/updates/channels" => json!({
+                                "channel": "stable",
+                                "available_channels": ["stable", "rc"],
+                                "channel_empty": true,
+                                "selection_writable": true,
+                                "os_offer": null,
+                                "os_update": {
+                                    "running": 12,
+                                    "pending": null,
+                                    "verified": false,
+                                    "mining": false,
+                                    "os_version": "2.0.0-rc.12",
+                                    "error": null
+                                }
+                            }),
+                            "/api/updates/os/progress" => json!({
+                                "phase": "idle"
+                            }),
+                            _ => json!({"error": "not_found"}),
+                        };
+                        let body = serde_json::to_vec(&payload).unwrap();
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(&body);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let key = SigningKey::from_bytes(&[99; 32]);
+        let temp_dir = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            &format!("http://{feed_addr}"),
+            Channel::Stable,
+            key.verifying_key(),
+            temp_dir.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let updater = Arc::new(Updater {
+            browser_origin: AllowedOrigin::parse(
+                "http://localhost:8080",
+                "UNA_BOARD_SUPPORT_ORIGIN",
+            )
+            .unwrap(),
+            agent: BoardAgentClient::new(
+                format!("http://{agent_addr}"),
+                DEFAULT_GUEST_HOST.into(),
+                Duration::from_secs(5),
+            ),
+            reboot: new_agent(Duration::from_secs(5)),
+            install: new_agent(Duration::from_secs(5)),
+            feed,
+            transfer: Mutex::new(None),
+        });
+        let bs = BoardSupport {
+            updater: Some(updater),
+            operator: None,
+        };
+        let installed_manifest = manifest("12");
+        let installed_rec = installed_record("12", &installed_manifest);
+        let installed_info = verify_installation_with(
+            installed_rec.clone(),
+            &installed_manifest,
+            BootProof {
+                boot_id: INITIAL_BOOT.into(),
+                template: installed_rec.template.clone(),
+            },
+            INITIAL_BOOT.as_bytes(),
+            None,
+        )
+        .unwrap();
+        let get_req = parse_test_request(&format!(
+            "GET {STATUS} HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\n\r\n"
+        ));
+        let snap = bs.snapshot(&installed_info, &get_req).unwrap();
+        assert_eq!(snap["channel"], "stable");
+        assert_eq!(snap["phase"], "current");
+        assert_eq!(snap["channelEmpty"], true);
+        assert!(snap["latest"].is_null());
+        assert_eq!(snap["osVersion"], "2.0.0-rc.12");
 
         stop_feed.store(true, Ordering::Relaxed);
         stop_agent.store(true, Ordering::Relaxed);

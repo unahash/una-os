@@ -17,6 +17,7 @@ use ureq::http::HeaderValue;
 pub const USERS: &str = "/api/v1/users";
 pub const USERS_PREFIX: &str = "/api/v1/users/";
 pub const COOLING: &str = "/api/v1/cooling";
+pub const COOLING_PWM: &str = "/api/v1/cooling/pwm";
 pub const CATALOG_SOLUTIONS: &str = "/api/v1/catalog/solutions";
 pub const SERVICES_SSH: &str = "/api/v1/services/ssh";
 pub const TELEMETRY_HISTORY: &str = "/api/v1/telemetry/history";
@@ -39,6 +40,7 @@ enum Route {
     Users,
     UserDelete(String),
     Cooling,
+    CoolingPwm,
     CatalogSolutions,
     ServicesSsh,
     TelemetryHistory,
@@ -60,6 +62,7 @@ fn match_route(path: &str) -> Option<Route> {
     match path {
         USERS => Some(Route::Users),
         COOLING => Some(Route::Cooling),
+        COOLING_PWM => Some(Route::CoolingPwm),
         CATALOG_SOLUTIONS => Some(Route::CatalogSolutions),
         SERVICES_SSH => Some(Route::ServicesSsh),
         TELEMETRY_HISTORY => Some(Route::TelemetryHistory),
@@ -213,6 +216,7 @@ impl BoardApiProxy {
                 request.method == "POST",
                 false,
             ),
+            Route::CoolingPwm => ("/api/cooling/pwm".to_owned(), "POST", true, false),
             Route::CatalogSolutions => (
                 "/api/catalog/solutions".to_owned(),
                 "GET, HEAD, POST",
@@ -244,6 +248,7 @@ impl BoardApiProxy {
         let method_ok = match &route {
             Route::Users => matches!(request.method.as_str(), "GET" | "HEAD" | "POST" | "DELETE"),
             Route::UserDelete(_) => request.method == "DELETE",
+            Route::CoolingPwm => request.method == "POST",
             Route::Cooling | Route::CatalogSolutions | Route::ServicesSsh => {
                 matches!(request.method.as_str(), "GET" | "HEAD" | "POST")
             }
@@ -501,6 +506,10 @@ mod tests {
                     }
                     ("GET", "/api/cooling") => (200, json!({"mode": "standard"})),
                     ("POST", "/api/cooling") => (200, json!({"mode": "external_air_no_tach"})),
+                    ("POST", "/api/cooling/pwm") => {
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-board-789"));
+                        (200, json!({"ok": true, "fan_pwm": 65}))
+                    }
                     ("GET", "/api/catalog/solutions") => (200, json!({"solutions": []})),
                     ("POST", "/api/catalog/solutions") => (200, json!({"ok": true})),
                     ("GET", "/api/services/ssh") => (200, json!({"enabled": true, "port": 2244})),
@@ -617,6 +626,25 @@ mod tests {
             ),
         );
         assert_eq!(st, 403);
+
+        // POST /api/v1/cooling/pwm forwards to /api/cooling/pwm with CSRF; GET is rejected with 405
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/cooling/pwm HTTP/1.1\r\nHost: 192.168.1.10\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 405);
+        let pwm_body = r#"{"pwm":65}"#;
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/cooling/pwm HTTP/1.1\r\nHost: 192.168.1.10\r\nOrigin: http://192.168.1.10\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{pwm_body}",
+                pwm_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["fan_pwm"], 65);
 
         // GET /metrics preserves text/plain; version=0.0.4 when enabled
         let (st, hdrs, body) = send_http(

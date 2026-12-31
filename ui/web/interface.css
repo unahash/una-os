@@ -1595,12 +1595,20 @@
   padding: 0;
 }
 .una-installed-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px 16px;
+  gap: 12px 18px;
   padding: 14px 22px;
   border-top: 1px solid var(--line);
+}
+.una-installed-row > a,
+.una-installed-row > button {
+  justify-self: end;
+  min-width: 114px;
+  text-align: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 .una-installed-row:first-child {
   border-top: 0;
@@ -2026,6 +2034,14 @@ main,
 }
 
 /* Tab 1: UNA Overview Hero Card */
+#una-tab-overview,
+#una-tab-updates,
+#una-tab-ssh {
+  max-width: 1140px;
+}
+#una-tab-catalog {
+  max-width: 1360px;
+}
 .una-hero-card {
   display: flex;
   flex-wrap: wrap;
@@ -2359,7 +2375,7 @@ main,
 }
 .os-title-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   min-width: 0;
 }
@@ -2402,6 +2418,11 @@ main,
   font-size: 12px;
   min-block-size: 30px;
 }
+#os-channel-segmented button.active {
+  background: var(--theme-secondary, #263740);
+  color: var(--ink);
+  border: 1px solid var(--line-input);
+}
 .os-toolbar-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2421,7 +2442,14 @@ main,
 .os-versions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: 14px;
+  font-size: inherit;
+}
+.os-channel-empty-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
 }
 .os-version-card {
   gap: 8px;
@@ -2474,11 +2502,11 @@ main,
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
-.os-step {
+.os-steps > .os-step {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 12px;
+  padding: 11px 14px;
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--surface-inset);
@@ -2500,31 +2528,31 @@ main,
   font-weight: 600;
   flex-shrink: 0;
 }
-.os-step.is-done {
+.os-steps > .os-step.is-done {
   border-color: color-mix(in srgb, #6ce0b4 45%, var(--line));
   color: var(--ink);
 }
-.os-step.is-done .os-step-num {
+.os-steps > .os-step.is-done .os-step-num {
   background: #193129;
   border-color: #6ce0b4;
   color: #6ce0b4;
 }
-.os-step.is-active {
+.os-steps > .os-step.is-active {
   border-color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent-surface) 45%, var(--surface-inset));
   color: var(--ink);
 }
-.os-step.is-active .os-step-num {
+.os-steps > .os-step.is-active .os-step-num {
   background: var(--accent-surface);
   border-color: var(--accent-ink);
   color: var(--accent-ink);
 }
-.os-step.is-error {
+.os-steps > .os-step.is-error {
   border-color: var(--theme-danger, #f19b99);
   background: color-mix(in srgb, var(--theme-danger-surface, #392425) 65%, var(--surface-inset));
   color: var(--theme-danger, #f19b99);
 }
-.os-step.is-error .os-step-num {
+.os-steps > .os-step.is-error .os-step-num {
   border-color: var(--theme-danger, #f19b99);
   color: var(--theme-danger, #f19b99);
 }
@@ -2598,16 +2626,33 @@ main,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px 16px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
+.os-action-bar .ota-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 .os-status-message {
+  margin: 0;
   font-size: 13px;
   color: var(--subtle);
   min-width: 0;
   flex: 1 1 220px;
+}
+.os-status-message:empty {
+  display: none;
+}
+.os-status-message.is-error {
+  color: var(--theme-danger, #f19b99);
+}
+.os-status-message.is-good {
+  color: var(--status-good-ink, #6ce0b4);
 }
 
 /* NAND Storage Card (/dev/mtd) */
@@ -3061,5 +3106,400 @@ main,
   }
   .schedule-save-actions > button {
     flex: 1 1 140px;
+  }
+}
+
+/* ==========================================================================
+   Dedicated Cooling & Interactive Fan Curve View (/overview/cooling)
+   ========================================================================== */
+.hardware-cooling-summary-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.cooling-view {
+  max-width: 1200px;
+}
+.cooling-live-readout {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.cooling-curve-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(248px, 0.85fr);
+  gap: 20px;
+  align-items: start;
+}
+.cooling-curve-chart-wrap {
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  padding: 12px 10px 8px;
+}
+.cooling-curve-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  touch-action: none;
+}
+.curve-plot-bg {
+  fill: color-mix(in srgb, var(--surface) 70%, transparent);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.curve-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+.curve-grid-line-minor {
+  stroke: color-mix(in srgb, var(--line) 50%, transparent);
+  stroke-width: 0.75;
+}
+.curve-axis-line {
+  stroke: var(--line-input);
+  stroke-width: 1.25;
+}
+.curve-axis-label {
+  fill: var(--subtle);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.curve-axis-label-minor {
+  opacity: 0.65;
+  font-size: 9px;
+}
+.curve-axis-title {
+  fill: var(--subtle);
+  font-size: 10px;
+  font-weight: 600;
+}
+.curve-ext-line {
+  stroke: #f97316;
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  opacity: 0.7;
+}
+.curve-ext-line.is-disabled {
+  stroke: var(--subtle);
+  opacity: 0.45;
+}
+.curve-main-line {
+  fill: none;
+  stroke: #f97316;
+  stroke-width: 2.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.curve-main-line.is-disabled {
+  stroke: var(--subtle);
+  stroke-dasharray: 5 5;
+  opacity: 0.6;
+}
+.curve-live-guide {
+  stroke: color-mix(in srgb, #6ce0b4 50%, transparent);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+}
+.curve-live-pulse {
+  fill: color-mix(in srgb, #6ce0b4 24%, transparent);
+  stroke: #6ce0b4;
+  stroke-width: 1.25;
+  animation: coolingPulse 2.2s ease-in-out infinite;
+}
+.curve-live-dot {
+  fill: #6ce0b4;
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+@keyframes coolingPulse {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.35; }
+}
+.curve-handle-hit {
+  cursor: grab;
+}
+.curve-handle-hit.is-readonly {
+  cursor: default;
+}
+.curve-handle-group.is-dragging .curve-handle-hit {
+  cursor: grabbing;
+}
+.curve-handle {
+  fill: #f97316;
+  stroke: #ffffff;
+  stroke-width: 2.2;
+  pointer-events: none;
+}
+.curve-handle-group.is-disabled .curve-handle {
+  fill: var(--subtle);
+}
+.curve-handle-group.is-dragging .curve-handle {
+  fill: #ea580c;
+}
+.curve-handle-label {
+  fill: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.cooling-curve-points-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.cooling-curve-points-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 68px;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--subtle);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.cooling-curve-points-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cooling-curve-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 68px;
+  gap: 8px;
+  align-items: center;
+}
+.cooling-curve-num {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.cooling-curve-del-btn {
+  padding: 4px 6px;
+  justify-content: center;
+  font-size: 12px;
+}
+.cooling-curve-points-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.cooling-curve-actions {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cooling-status-msg {
+  margin: 0;
+  font-size: 13px;
+  color: var(--subtle);
+}
+.cooling-bottom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.cooling-kv-summary {
+  border-bottom: 1px solid var(--line);
+}
+.cooling-startup-hint {
+  margin: 12px 0 14px;
+}
+.cooling-live-fans-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.cooling-live-fans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cooling-fan-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.cooling-fan-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.cooling-fan-name {
+  color: var(--subtle);
+}
+.cooling-fan-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.cooling-fan-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f97316, #6ce0b4);
+  transition: width 0.25s ease;
+}
+.cooling-notach-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+}
+.cooling-notach-box p {
+  margin: 0;
+  font-size: 13px;
+}
+.cooling-live-pwm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cooling-live-pwm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.cooling-live-pwm-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--subtle);
+  flex: 1 1 160px;
+}
+
+/* ==========================================================================
+   Rich v1-Style Debug Panels (/overview/debug)
+   ========================================================================== */
+.debug-latencies-table .debug-stage-cell {
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.debug-diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.debug-diag-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+.debug-diag-row:first-child {
+  border-top: 0;
+}
+.debug-diag-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+.debug-diag-dot.is-good {
+  background: #6ce0b4;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #6ce0b4 20%, transparent);
+}
+.debug-diag-dot.is-warn {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f59e0b 20%, transparent);
+}
+.debug-diag-dot.is-danger {
+  background: #f19b99;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f19b99 22%, transparent);
+}
+.debug-diag-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.debug-diag-copy strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.debug-diag-copy span {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.debug-diag-counter {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.debug-diag-counter.is-warn {
+  color: #f59e0b;
+}
+.debug-diag-counter.is-danger {
+  color: var(--theme-danger, #f19b99);
+}
+.debug-report-actions {
+  align-items: center;
+}
+.debug-report-preview-wrap {
+  margin-top: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  max-height: 420px;
+  overflow: auto;
+}
+.debug-report-pre {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre;
+}
+
+@media (max-width: 960px) {
+  .cooling-curve-layout,
+  .cooling-bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .una-installed-row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+  .una-installed-row > a,
+  .una-installed-row > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .debug-diag-row {
+    padding: 12px 16px;
+    gap: 10px;
   }
 }

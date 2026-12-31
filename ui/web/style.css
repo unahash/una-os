@@ -1253,20 +1253,6 @@ a.profile-list-name:hover, .profile-pools-link:hover { text-decoration: underlin
   .una-installed-actions:empty { display: none; }
 }
 
-.os-update-body { display: grid; gap: 16px; }
-.os-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; font-size: clamp(1.05rem, 2vw, 1.5rem); }
-.os-versions strong { color: var(--ink); }
-#os-next-version > [aria-hidden] { margin-inline-end: 8px; color: var(--subtle); }
-#os-update-message { margin: 0; }
-#os-update-action { justify-self: start; }
-.os-steps { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; list-style: none; }
-.os-steps li { flex: 1 1 6.5rem; color: var(--subtle); border-top: 3px solid var(--line); padding: 6px 0; font-size: .86rem; }
-.os-steps li.done { border-color: var(--status-good-ink); }
-.os-steps li[aria-current] { color: var(--ink); font-weight: 650; border-color: var(--accent-ink); }
 .update-section { min-width: 0; border-top: 1px solid var(--line); }
 .update-section > summary { padding: 16px 0; font-weight: 600; cursor: pointer; }
 .update-section[open] > .panel, .update-section[open] > .settings-columns { margin-bottom: var(--section-gap); }
-@media (max-width: 540px) {
-  .os-steps { display: grid; grid-template-columns: 1fr; gap: 2px; }
-  .os-steps li { border-top: 0; border-inline-start: 3px solid var(--line); padding: 3px 8px; }
-}

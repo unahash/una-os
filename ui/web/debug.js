@@ -11,6 +11,18 @@
   let debugLoading = false;
   let debugEnabling = false;
   let debugAlerts = [];
+  let debugReportVisible = false;
+
+  const SENSITIVE_KEY_RE = /(password|passwd|secret|token|authorization|cookie|private_key|api_key)/i;
+  const LATENCY_STAGES = [
+    { key: 'control_step', aliases: ['control_step', 'control_loop', 'control', 'tick'], labelKey: 'debugStageControlStep' },
+    { key: 'pool_recv', aliases: ['pool_recv', 'pool_wait', 'stratum_wait', 'pool_messages', 'stratum_recv'], labelKey: 'debugStagePoolWait' },
+    { key: 'driver_send_job', aliases: ['driver_send_job', 'send_job', 'job_dispatch', 'driver_job', 'dispatch_job'], labelKey: 'debugStageDriverSendJob' },
+    { key: 'driver_read_results', aliases: ['driver_read_results', 'read_results', 'driver_read', 'uart_read', 'poll_results'], labelKey: 'debugStageDriverReadResults' },
+    { key: 'verify_equihash', aliases: ['verify_equihash', 'equihash_verify', 'verify_solution', 'verify', 'verifier'], labelKey: 'debugStageVerifyEquihash' },
+    { key: 'share_submit', aliases: ['share_submit', 'submit_share', 'pool_submit', 'stratum_submit'], labelKey: 'debugStageShareSubmit' },
+    { key: 'pool_ack', aliases: ['pool_ack', 'share_ack', 'pool_confirm', 'stratum_ack', 'pool_response'], labelKey: 'debugStagePoolAck' }
+  ];
 
   function timeoutSignal(ms) {
     return typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
@@ -37,6 +49,253 @@
   function formatNumber(val) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return '—';
     return displayValue(val);
+  }
+
+  function formatLatencyMs(val) {
+    if (val === null || val === undefined) return '—';
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 0) return '—';
+    if (num >= 100) return displayValue(Math.round(num));
+    if (num >= 10) return displayValue(Number(num.toFixed(1)));
+    return displayValue(Number(num.toFixed(2)));
+  }
+
+  function pickMs(obj, msKeys, usKeys) {
+    if (!obj || typeof obj !== 'object') return null;
+    for (const k of msKeys) {
+      if (obj[k] !== null && obj[k] !== undefined && Number.isFinite(Number(obj[k]))) return Number(obj[k]);
+    }
+    for (const k of usKeys) {
+      if (obj[k] !== null && obj[k] !== undefined && Number.isFinite(Number(obj[k]))) return Number(obj[k]) / 1000;
+    }
+    return null;
+  }
+
+  function resolveLatencyMap(snap) {
+    const raw = snap?.latencies || snap?.call_latencies || snap?.timings || snap?.diagnostics?.latencies;
+    const map = new Map();
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const key = String(item?.stage || item?.name || item?.id || '').trim().toLowerCase();
+        if (key) map.set(key, item);
+      }
+    } else if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v === 'object') map.set(String(k).trim().toLowerCase(), v);
+      }
+    }
+    return map;
+  }
+
+  function renderLatencies(snap) {
+    const tbody = $('debug-latencies-body');
+    if (!tbody) return;
+    tbody.replaceChildren();
+    const map = resolveLatencyMap(snap);
+    const consumed = new Set();
+
+    const appendRow = (label, entry) => {
+      const calls = Number(entry?.calls ?? entry?.count ?? entry?.samples ?? 0);
+      const hasCalls = Number.isFinite(calls) && calls > 0;
+      const avg = hasCalls ? pickMs(entry, ['avg_ms', 'mean_ms', 'avg', 'mean'], ['avg_us', 'mean_us']) : null;
+      const p50 = hasCalls ? pickMs(entry, ['p50_ms', 'p50', 'p50_le_ms'], ['p50_us']) : null;
+      const p95 = hasCalls ? pickMs(entry, ['p95_ms', 'p95', 'p95_le_ms'], ['p95_us']) : null;
+      const p99 = hasCalls ? pickMs(entry, ['p99_ms', 'p99', 'p99_le_ms'], ['p99_us']) : null;
+      const max = hasCalls ? pickMs(entry, ['max_ms', 'max'], ['max_us']) : null;
+
+      const tr = element('tr');
+      tr.append(
+        element('td', 'debug-stage-cell', label),
+        element('td', 'num-cell', formatNumber(Number.isFinite(calls) ? calls : 0)),
+        element('td', 'num-cell', formatLatencyMs(avg)),
+        element('td', 'num-cell', formatLatencyMs(p50)),
+        element('td', 'num-cell', formatLatencyMs(p95)),
+        element('td', 'num-cell', formatLatencyMs(p99)),
+        element('td', 'num-cell', formatLatencyMs(max))
+      );
+      tbody.append(tr);
+    };
+
+    for (const stage of LATENCY_STAGES) {
+      let found = null;
+      for (const alias of stage.aliases) {
+        if (map.has(alias)) {
+          found = map.get(alias);
+          consumed.add(alias);
+          break;
+        }
+      }
+      appendRow(t(stage.labelKey), found);
+    }
+
+    for (const [key, entry] of map.entries()) {
+      if (consumed.has(key)) continue;
+      appendRow(entry.label || key, entry);
+    }
+  }
+
+  function renderRunDiagnostics(snap) {
+    const list = $('debug-run-diagnostics-list');
+    if (!list) return;
+    list.replaceChildren();
+
+    const diag = snap?.diagnostics || {};
+    const boards = Array.isArray(snap?.boards) ? snap.boards : [];
+    const poolFallback = typeof getLastPoolStats === 'function' ? getLastPoolStats() : null;
+
+    // 1. Pool
+    const pool = snap?.pool || diag.pool || {};
+    const accepted = Number(pool.accepted ?? pool.accepted_shares ?? poolFallback?.accepted ?? 0);
+    const rejected = Number(pool.rejected ?? pool.rejected_shares ?? poolFallback?.rejected ?? 0);
+    const rejectReason = typeof (pool.last_reject_reason ?? pool.reject_reason) === 'string'
+      ? String(pool.last_reject_reason ?? pool.reject_reason).trim() : '';
+    const poolDetail = rejectReason
+      ? t('debugDiagPoolDetailReason', {
+        accepted: formatNumber(accepted),
+        rejected: formatNumber(rejected),
+        reason: rejectReason
+      })
+      : t('debugDiagPoolDetail', {
+        accepted: formatNumber(accepted),
+        rejected: formatNumber(rejected)
+      });
+
+    // 2. Equihash verification
+    let chipInvalidTotal = 0;
+    for (const b of boards) {
+      for (const c of (Array.isArray(b.chips) ? b.chips : [])) {
+        chipInvalidTotal += Number(c.invalid_total ?? c.hw_errors ?? 0) || 0;
+      }
+    }
+    const eq = snap?.equihash || diag.equihash || {};
+    const invalidProofs = Number(eq.invalid_proofs ?? eq.invalid_total ?? snap?.invalid_proofs ?? chipInvalidTotal) || 0;
+
+    // 3. UART transport
+    let boardFrameFaults = 0;
+    let boardRxOverflows = 0;
+    let boardExpired = 0;
+    for (const b of boards) {
+      boardFrameFaults += Number(b?.uart_rx?.frame_faults ?? 0) || 0;
+      boardRxOverflows += Number(b?.uart_rx?.full_fifo_samples ?? b?.uart_rx?.rx_overflows ?? 0) || 0;
+      boardExpired += Number(b?.solution_assembly?.expired_groups ?? 0) || 0;
+    }
+    const uart = snap?.uart || diag.uart || {};
+    const badCrc = Number(uart.bad_crc ?? uart.crc_errors ?? uart.frame_faults ?? boardFrameFaults) || 0;
+    const rxOverflows = Number(uart.rx_overflows ?? uart.fifo_overflows ?? uart.full_fifo_samples ?? boardRxOverflows) || 0;
+    const uartTotal = badCrc + rxOverflows;
+
+    // 4. Sensor polling
+    const sensors = snap?.sensors || diag.sensors || snap?.temp_sensors || {};
+    const sRetries = Number(sensors.retries ?? 0) || 0;
+    const sBusy = Number(sensors.busy ?? 0) || 0;
+    const sTimeouts = Number(sensors.timeouts ?? 0) || 0;
+    const sLate = Number(sensors.late ?? sensors.late_responses ?? 0) || 0;
+    const sensorsTotal = sRetries + sBusy + sTimeouts + sLate;
+
+    // 5. Stale solutions
+    const staleCount = Number(
+      snap?.stale_solutions ?? diag.stale_solutions ?? pool.stale ?? pool.stale_shares ?? boardExpired
+    ) || 0;
+
+    // 6. Thermal control
+    const thermal = snap?.thermal || diag.thermal || {};
+    const chipLimit = thermal.chip_limit_c ?? thermal.max_chip_temp_c ?? snap?.chip_temp_limit_c ?? 85;
+    const pcbLimit = thermal.pcb_limit_c ?? thermal.max_pcb_temp_c ?? snap?.pcb_temp_limit_c ?? 75;
+    const thermalTrips = Number(thermal.trips ?? thermal.thermal_trips ?? snap?.thermal_trips ?? 0) || 0;
+
+    const rows = [
+      {
+        title: t('debugDiagPoolTitle'),
+        detail: poolDetail,
+        count: rejected,
+        tone: rejected > 0 ? 'warn' : 'good'
+      },
+      {
+        title: t('debugDiagEquihashTitle'),
+        detail: t('debugDiagEquihashDetail', { invalid: formatNumber(invalidProofs) }),
+        count: invalidProofs,
+        tone: invalidProofs > 0 ? 'warn' : 'good'
+      },
+      {
+        title: t('debugDiagUartTitle'),
+        detail: t('debugDiagUartDetail', { crc: formatNumber(badCrc), overflow: formatNumber(rxOverflows) }),
+        count: uartTotal,
+        tone: uartTotal > 0 ? 'warn' : 'good'
+      },
+      {
+        title: t('debugDiagSensorsTitle'),
+        detail: t('debugDiagSensorsDetail', {
+          retries: formatNumber(sRetries),
+          busy: formatNumber(sBusy),
+          timeouts: formatNumber(sTimeouts),
+          late: formatNumber(sLate)
+        }),
+        count: sensorsTotal,
+        tone: sensorsTotal > 0 ? 'warn' : 'good'
+      },
+      {
+        title: t('debugDiagStaleTitle'),
+        detail: t('debugDiagStaleDetail', { count: formatNumber(staleCount) }),
+        count: staleCount,
+        tone: staleCount > 0 ? 'warn' : 'good'
+      },
+      {
+        title: t('debugDiagThermalTitle'),
+        detail: t('debugDiagThermalDetail', {
+          chipLimit: formatNumber(chipLimit),
+          pcbLimit: formatNumber(pcbLimit),
+          trips: formatNumber(thermalTrips)
+        }),
+        count: thermalTrips,
+        tone: thermalTrips > 0 ? 'danger' : 'good'
+      }
+    ];
+
+    for (const item of rows) {
+      const li = element('li', 'debug-diag-row');
+      const dot = element('span', `debug-diag-dot is-${item.tone}`);
+      dot.setAttribute('aria-hidden', 'true');
+      const copy = element('div', 'debug-diag-copy');
+      copy.append(
+        element('strong', '', item.title),
+        element('span', 'muted', item.detail)
+      );
+      const val = element('span', `debug-diag-counter tabular-nums${item.count > 0 ? ` is-${item.tone}` : ''}`, formatNumber(item.count));
+      li.append(dot, copy, val);
+      list.append(li);
+    }
+  }
+
+  function redactSensitive(value) {
+    if (Array.isArray(value)) return value.map(redactSensitive);
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = SENSITIVE_KEY_RE.test(k) ? '[REDACTED]' : redactSensitive(v);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  function buildSanitizedReportJson() {
+    const bundle = {
+      exported_at: new Date().toISOString(),
+      snapshot: redactSensitive(debugSnapshot),
+      inventory: redactSensitive(debugInventory)
+    };
+    return JSON.stringify(bundle, null, 2);
+  }
+
+  function renderReportPreview() {
+    const wrap = $('debug-report-preview-wrap');
+    const pre = $('debug-report-pre');
+    const btn = $('debug-view-report-btn');
+    if (wrap) wrap.hidden = !debugReportVisible;
+    if (btn) btn.textContent = t(debugReportVisible ? 'debugHideReportBtn' : 'debugViewReportBtn');
+    if (debugReportVisible && pre && debugSnapshot) {
+      pre.textContent = buildSanitizedReportJson();
+    }
   }
 
   function renderRuntimeSummary(snap) {
@@ -229,6 +488,9 @@
     workspace.hidden = debugAuthRequired || debugDisabled || debugSnapshot === null;
 
     if (!debugSnapshot) return;
+    renderLatencies(debugSnapshot);
+    renderRunDiagnostics(debugSnapshot);
+    renderReportPreview();
     renderRuntimeSummary(debugSnapshot);
     renderChipTable(debugSnapshot);
     renderBoardDiagnostics(debugSnapshot);
@@ -305,12 +567,7 @@
 
   function exportDebugJson() {
     if (!debugSnapshot || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return;
-    const bundle = {
-      exported_at: new Date().toISOString(),
-      snapshot: debugSnapshot,
-      inventory: debugInventory
-    };
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const blob = new Blob([buildSanitizedReportJson()], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -319,6 +576,28 @@
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function copyDebugReportJson() {
+    if (!debugSnapshot) return;
+    const payload = buildSanitizedReportJson();
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(payload);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = payload;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      if ($('debug-report-status')) text('debug-report-status', t('debugReportCopied'));
+    } catch {
+      if ($('debug-report-status')) text('debug-report-status', t('debugReportCopyFailed'));
+    }
   }
 
   function bindDebug() {
@@ -330,6 +609,17 @@
     if (refreshBtn) refreshBtn.addEventListener('click', () => void loadDebugPage(false));
     const exportBtn = $('debug-export-json');
     if (exportBtn) exportBtn.addEventListener('click', exportDebugJson);
+    const viewBtn = $('debug-view-report-btn');
+    if (viewBtn) {
+      viewBtn.addEventListener('click', () => {
+        debugReportVisible = !debugReportVisible;
+        renderReportPreview();
+      });
+    }
+    const copyBtn = $('debug-copy-report-btn');
+    if (copyBtn) copyBtn.addEventListener('click', () => void copyDebugReportJson());
+    const downloadBtn = $('debug-download-report-btn');
+    if (downloadBtn) downloadBtn.addEventListener('click', exportDebugJson);
   }
 
   window.loadDebugPage = loadDebugPage;

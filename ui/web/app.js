@@ -8,7 +8,7 @@ const mobileMenu = $('una-menu');
 const mobileNavigation = matchMedia('(max-width: 760px)');
 const scenario = new URLSearchParams(location.search).get('scenario');
 const viewNames = { overview: 'summary', boards: 'hashboards', profiles: 'profiles', pools: 'pools',
-  schedule: 'schedule', hardware: 'hardware', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
+  schedule: 'schedule', hardware: 'hardware', cooling: 'cooling', scanner: 'scanner', debug: 'debug', system: 'system', users: 'users', components: 'components' };
 const overviewMetrics = new Map([
   ['hashrate', 'rate'],
   ['max-chip-temperature', 'temperature'],
@@ -49,7 +49,7 @@ const statusLabels = {
 };
 let restoredView;
 let deviceReadings = new Map();
-const installedViews = { profiles: false, pools: false, schedule: false, hardware: false, scanner: false, debug: false, system: false, users: false, components: false };
+const installedViews = { profiles: false, pools: false, schedule: false, hardware: false, cooling: false, scanner: false, debug: false, system: false, users: false, components: false };
 const views = {
   summary: {
     section: $('view-overview'),
@@ -86,6 +86,11 @@ const views = {
     section: $('view-hardware'),
     title: t('hardware'),
     description: t('hardwareDescription')
+  },
+  cooling: {
+    section: $('view-cooling'),
+    title: t('coolingTitle'),
+    description: t('coolingDescription')
   },
   scanner: {
     section: $('view-scanner'),
@@ -199,16 +204,64 @@ function renderDeviceViews() {
   text('header-board-adapter', adapter || '—');
   text('header-board-count', boards == null ? '—' : displayValue(boards));
   if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
-  const fwVersion = metricValue('firmware-version') || boardSupport?.installed?.revision || '';
-  const fwEl = $('una-overview-firmware-version');
-  if (fwEl) fwEl.textContent = fwVersion || '—';
-  const sideFwEl = $('sidebar-firmware-version');
-  if (sideFwEl) sideFwEl.textContent = fwVersion ? ` · ${fwVersion}` : '';
+  if (typeof renderCoolingCard === 'function' && (main.dataset.view === 'cooling' || main.dataset.view === 'hardware')) {
+    renderCoolingCard();
+  }
+  syncOsVersionBadges();
 }
 
 let boardSupport;
+let canonicalOsVersion = '';
 let summarySourcesUnavailable = false;
+let lastSummarySourcesKey = null;
+let lastNandRenderKey = null;
 let lastPoolStats = { accepted: null, rejected: null, latency: null, difficulty: null };
+
+function resolvedOsVersion() {
+  const fromBoard = typeof boardSupport?.osVersion === 'string' ? boardSupport.osVersion.trim() : '';
+  if (fromBoard) {
+    canonicalOsVersion = fromBoard;
+    return fromBoard;
+  }
+  const fwMetric = deviceReadings.get('firmware-version');
+  if (hasReading(fwMetric)) {
+    const val = [displayValue(fwMetric.value), fwMetric.unit].filter(Boolean).join(' ').trim();
+    if (val) {
+      if (!canonicalOsVersion || !/^\d+$/.test(val)) canonicalOsVersion = val;
+      return canonicalOsVersion || val;
+    }
+  }
+  if (canonicalOsVersion) return canonicalOsVersion;
+  const rev = boardSupport?.installed?.revision;
+  if (rev !== undefined && rev !== null && String(rev).trim()) {
+    const raw = String(rev).trim();
+    return /^\d+$/.test(raw) ? `r${raw}` : raw;
+  }
+  return '—';
+}
+
+function setTextIfChanged(id, value) {
+  const el = $(id);
+  if (el && el.textContent !== value) el.textContent = value;
+}
+
+function syncOsVersionBadges() {
+  const osVer = resolvedOsVersion();
+  const hasVer = osVer && osVer !== '—';
+  setTextIfChanged('una-overview-firmware-version', osVer);
+  if (hasVer) {
+    setTextIfChanged('una-hero-os-version', osVer);
+    setTextIfChanged('una-ov-os-ver', osVer);
+    setTextIfChanged('sidebar-firmware-version', ` · ${osVer}`);
+  } else {
+    if ($('una-hero-os-version') && !$('una-hero-os-version').textContent) setTextIfChanged('una-hero-os-version', '—');
+    if ($('una-ov-os-ver') && !$('una-ov-os-ver').textContent) setTextIfChanged('una-ov-os-ver', '—');
+  }
+}
+
+window.resolvedOsVersion = resolvedOsVersion;
+window.getLatestDeviceReadings = () => deviceReadings;
+window.getLastPoolStats = () => lastPoolStats;
 
 function formatHashrateDisplay(value, unit) {
   const trimmed = typeof unit === 'string' ? unit.trim() : '';
@@ -282,14 +335,19 @@ function renderSummarySources(widgets, unavailable) {
   const sources = new Map();
   for (const { source } of widgets) sources.set(JSON.stringify([source.kind, source.id]), source);
   const grid = $('component-grid');
-  grid.replaceChildren();
-  for (const source of sources.values()) {
-    const card = element('article', 'market-card');
-    card.dataset.source = source.id;
-    const kind = t(source.kind === 'plugin' ? 'sourcePlugin' : 'sourceSolution');
-    card.append(element('span', 'market-category', kind), element('h3', '', source.name),
-      element('bdi', 'market-version', source.id));
-    grid.append(card);
+  const entries = [...sources.values()];
+  const renderKey = JSON.stringify([uiLocale, entries.map(s => [s.kind, s.id, s.name])]);
+  if (renderKey !== lastSummarySourcesKey) {
+    lastSummarySourcesKey = renderKey;
+    grid.replaceChildren();
+    for (const source of entries) {
+      const card = element('article', 'market-card');
+      card.dataset.source = source.id;
+      const kind = t(source.kind === 'plugin' ? 'sourcePlugin' : 'sourceSolution');
+      card.append(element('span', 'market-category', kind), element('h3', '', source.name),
+        element('bdi', 'market-version', source.id));
+      grid.append(card);
+    }
   }
   summarySourcesUnavailable = unavailable;
   renderComponentPresence();
@@ -332,6 +390,22 @@ const boardSupportPhasePills = new Map([
   ['authentication_required', { key: 'otaPhaseAuthRequired', tone: 'tag-warning' }]
 ]);
 const boardSupportActivePhases = new Set(['downloading', 'unpacking', 'verifying', 'installing', 'readback']);
+const boardSupportErrorKeys = new Set([
+  'updateSignInFailed',
+  'otaForbidden',
+  'otaInitialPasswordRequired',
+  'otaChannelFailed',
+  'updateConflict',
+  'errorUnavailable',
+  'updateBootMismatch',
+  'updateBootUnconfirmed',
+  'updateFailed'
+]);
+const boardSupportGoodKeys = new Set([
+  'otaCheckedNow',
+  'otaChannelSwitched',
+  'updateBootConfirmed'
+]);
 let boardSupportBusy = false;
 let boardSupportChannelBusy = false;
 let boardSupportLoading = false;
@@ -414,6 +488,10 @@ function renderNandStorageCard() {
   card.hidden = !hasNand;
   if (!hasNand) return;
 
+  const nandKey = JSON.stringify([uiLocale, boardSupport?.bootId || '', nand]);
+  if (nandKey === lastNandRenderKey) return;
+  lastNandRenderKey = nandKey;
+
   const targetDev = nand.target_device || '';
   const targetPill = $('nand-target-pill');
   if (targetPill) {
@@ -460,13 +538,24 @@ function renderNandStorageCard() {
   }
 }
 
+function boardSupportForbiddenKey() {
+  return typeof authState !== 'undefined'
+    && authState === 'authenticated'
+    && (authStatus?.initialPassword === true || authStatus?.initial_password === true)
+    ? 'otaInitialPasswordRequired'
+    : 'otaForbidden';
+}
+
 function renderBoardSupport() {
   $('board-support-catalog').hidden = !boardSupport;
   const update = boardSupport?.update;
   const latest = boardSupport?.latest;
   const target = update || latest;
-  const installedDisplay = boardSupport?.osVersion || boardSupport?.installed?.revision || '—';
+  const installedDisplay = (boardSupport?.osVersion || canonicalOsVersion)
+    ? resolvedOsVersion()
+    : (boardSupport?.installed?.revision || resolvedOsVersion());
   const targetDisplay = target ? (target.version || target.revision || '') : '';
+  const isChannelEmpty = Boolean(boardSupport?.channelEmpty && !target);
   const feedHost = boardSupport?.feedHost || 'hub.unahash.com';
   const activeChannel = String(boardSupport?.channel || latest?.channel || 'rc').toLowerCase();
   const isTransfer = boardSupportActivePhases.has(boardSupport?.phase);
@@ -474,9 +563,18 @@ function renderBoardSupport() {
     ? 'rebooting'
     : (boardSupportOffline ? 'unavailable' : (boardSupport?.phase || 'current'));
 
-  $('board-support-target-line').hidden = !target;
-  text('board-support-installed', installedDisplay);
-  text('board-support-target', targetDisplay);
+  $('board-support-target-line').hidden = !target && !isChannelEmpty;
+  setTextIfChanged('board-support-installed', installedDisplay);
+  const targetValEl = $('board-support-target');
+  if (targetValEl) {
+    targetValEl.hidden = isChannelEmpty;
+    if (targetValEl.textContent !== targetDisplay) targetValEl.textContent = targetDisplay;
+  }
+  const latestEmptyEl = $('os-latest-empty');
+  if (latestEmptyEl) {
+    latestEmptyEl.hidden = !isChannelEmpty;
+    if (isChannelEmpty) setTextIfChanged('os-latest-empty', t('otaChannelEmptyMessage'));
+  }
 
   const subtitleEl = $('os-update-subtitle');
   if (subtitleEl) subtitleEl.textContent = t('otaHeroSubtitle', { host: feedHost });
@@ -580,7 +678,12 @@ function renderBoardSupport() {
     ? (Date.now() <= boardSupportReboot.deadline ? 'updateRebooting' : 'updateBootUnconfirmed')
     : boardSupportResult || (boardSupportOffline ? 'errorUnavailable' : phase);
   const message = key ? t(key, boardSupportResultVars) : '';
-  if ($('board-support-status').textContent !== message) text('board-support-status', message);
+  const statusEl = $('board-support-status');
+  if (statusEl.textContent !== message) text('board-support-status', message);
+  if (statusEl.classList) {
+    statusEl.classList.toggle('is-error', Boolean(key && boardSupportErrorKeys.has(key)));
+    statusEl.classList.toggle('is-good', Boolean(key && boardSupportGoodKeys.has(key)));
+  }
 
   const canReboot = Boolean(update?.canReboot || latest?.canReboot);
   const canApplyNew = Boolean(update?.canApply);
@@ -608,59 +711,56 @@ function renderBoardSupport() {
   renderNandStorageCard();
 
   // Sync UNA Overview Hero & Rows
-  const heroVer = $('una-hero-os-version');
-  if (heroVer) heroVer.textContent = installedDisplay;
+  syncOsVersionBadges();
   const heroCh = $('una-hero-channel');
   if (heroCh) {
     heroCh.hidden = !boardSupport;
-    heroCh.textContent = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
-    heroCh.className = `tag ${activeChannel === 'stable' ? 'tag-good' : 'tag-accent'}`;
+    const chTxt = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    if (heroCh.textContent !== chTxt) heroCh.textContent = chTxt;
+    const chCls = `tag ${activeChannel === 'stable' ? 'tag-good' : 'tag-accent'}`;
+    if (heroCh.className !== chCls) heroCh.className = chCls;
   }
   const heroPlat = $('una-hero-platform');
-  if (heroPlat && boardSupport?.installed?.id) heroPlat.textContent = boardSupport.installed.id;
+  if (heroPlat && boardSupport?.installed?.id) setTextIfChanged('una-hero-platform', boardSupport.installed.id);
   const heroFeed = $('una-hero-feed-host');
-  if (heroFeed) heroFeed.textContent = feedHost;
+  if (heroFeed) setTextIfChanged('una-hero-feed-host', feedHost);
 
-  const ovOsVer = $('una-ov-os-ver');
-  if (ovOsVer && installedDisplay !== '—') ovOsVer.textContent = installedDisplay;
   const ovFwVer = $('una-ov-fw-ver');
   if (ovFwVer && boardSupport?.installed?.revision) {
-    ovFwVer.textContent = t('otaReleaseNum', { release: String(boardSupport.installed.revision) });
+    setTextIfChanged('una-ov-fw-ver', t('otaReleaseNum', { release: String(boardSupport.installed.revision) }));
   }
   const ovOtaVer = $('una-ov-ota-ver');
   if (ovOtaVer) {
-    ovOtaVer.textContent = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    setTextIfChanged('una-ov-ota-ver', activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc'));
   }
   const ovOtaStatus = $('una-ov-ota-status');
   if (ovOtaStatus) {
     const hasUpd = Boolean(update);
-    ovOtaStatus.textContent = t(canReboot ? 'otaPhaseRebootRequired' : hasUpd ? 'unaStatusUpdateAvail' : 'unaStatusCurrent');
-    ovOtaStatus.className = `tag tag-dot ${canReboot || hasUpd ? 'tag-accent' : 'tag-good'}`;
+    const otaTxt = t(canReboot ? 'otaPhaseRebootRequired' : hasUpd ? 'unaStatusUpdateAvail' : 'unaStatusCurrent');
+    if (ovOtaStatus.textContent !== otaTxt) ovOtaStatus.textContent = otaTxt;
+    const otaCls = `tag tag-dot ${canReboot || hasUpd ? 'tag-accent' : 'tag-good'}`;
+    if (ovOtaStatus.className !== otaCls) ovOtaStatus.className = otaCls;
   }
   const updateSummaryEl = $('una-overview-update-summary');
   if (updateSummaryEl) {
     const targetDev = boardSupport?.nand?.target_device;
     const chLabel = activeChannel === 'stable' ? t('otaChannelStable') : t('otaChannelRc');
+    let nextSummary = t('unaUpdateUpToDate');
     if (update) {
-      updateSummaryEl.textContent = t('unaUpdateAvailableSummary', { version: update.version || update.revision });
+      nextSummary = t('unaUpdateAvailableSummary', { version: update.version || update.revision });
     } else if (boardSupport?.installed?.revision && targetDev) {
-      updateSummaryEl.textContent = t('unaOtaAgentMetrics', {
+      nextSummary = t('unaOtaAgentMetrics', {
         channel: chLabel,
         release: String(boardSupport.installed.revision),
         device: targetDev
       });
     } else if (boardSupport?.installed?.revision) {
-      updateSummaryEl.textContent = t('unaOtaAgentMetricsSimple', {
+      nextSummary = t('unaOtaAgentMetricsSimple', {
         channel: chLabel,
         release: String(boardSupport.installed.revision)
       });
-    } else {
-      updateSummaryEl.textContent = t('unaUpdateUpToDate');
     }
-  }
-  const sideFwEl = $('sidebar-firmware-version');
-  if (sideFwEl && !sideFwEl.textContent && installedDisplay !== '—') {
-    sideFwEl.textContent = ` · ${installedDisplay}`;
+    if (updateSummaryEl.textContent !== nextSummary) updateSummaryEl.textContent = nextSummary;
   }
 
   syncBoardSupportPolling();
@@ -740,8 +840,10 @@ async function switchBoardSupportChannel(channel) {
     boardSupportResult = 'otaChannelSwitched';
     boardSupportResultVars = { channel: channel === 'stable' ? t('otaChannelStable') : t('otaChannelRc') };
   } catch (error) {
-    boardSupportResult = error.status === 401 || error.status === 403
-      ? 'updateSignInFailed' : error.status === 409 ? 'updateConflict' : 'otaChannelFailed';
+    boardSupportResult = error.status === 401
+      ? 'updateSignInFailed' : error.status === 403
+        ? boardSupportForbiddenKey() : error.status === 409
+          ? 'updateConflict' : 'otaChannelFailed';
     boardSupportResultVars = {};
   } finally {
     boardSupportChannelBusy = false;
@@ -786,8 +888,10 @@ async function changeBoardSupport() {
       if (boardSupport.latest) boardSupport.latest.canApply = false;
     }
   } catch (error) {
-    boardSupportResult = error.status === 409 ? 'updateConflict' : error.status === 401
-      ? 'updateSignInFailed' : 'errorUnavailable';
+    boardSupportResult = error.status === 401
+      ? 'updateSignInFailed' : error.status === 403
+        ? boardSupportForbiddenKey() : error.status === 409
+          ? 'updateConflict' : 'errorUnavailable';
     boardSupportResultVars = {};
   } finally {
     boardSupportBusy = false;
@@ -818,8 +922,10 @@ async function reapplyBoardSupport() {
     boardSupport.phase = accepted.phase;
     if (boardSupport.latest) boardSupport.latest.canApply = false;
   } catch (error) {
-    boardSupportResult = error.status === 409 ? 'updateConflict' : error.status === 401 || error.status === 403
-      ? 'updateSignInFailed' : 'errorUnavailable';
+    boardSupportResult = error.status === 401
+      ? 'updateSignInFailed' : error.status === 403
+        ? boardSupportForbiddenKey() : error.status === 409
+          ? 'updateConflict' : 'errorUnavailable';
     boardSupportResultVars = {};
   } finally {
     boardSupportBusy = false;
@@ -1130,12 +1236,12 @@ function refresh() {
   if ((main.dataset.view === 'system' || main.dataset.view === 'components') && typeof loadSshService === 'function') {
     void loadSshService();
   }
-  if ((main.dataset.view === 'hardware' || main.dataset.view === 'hashboards') && typeof loadCooling === 'function') {
+  if ((main.dataset.view === 'hardware' || main.dataset.view === 'cooling' || main.dataset.view === 'hashboards') && typeof loadCooling === 'function') {
     void loadCooling();
   }
   if (main.dataset.view === 'components' || main.dataset.view === 'system' || main.dataset.view === 'users'
-      || main.dataset.view === 'hardware' || main.dataset.view === 'hashboards' || main.dataset.view === 'debug'
-      || main.dataset.view === 'schedule' || main.dataset.view === 'summary' || authState === 'unknown') {
+      || main.dataset.view === 'hardware' || main.dataset.view === 'cooling' || main.dataset.view === 'hashboards'
+      || main.dataset.view === 'debug' || main.dataset.view === 'schedule' || main.dataset.view === 'summary' || authState === 'unknown') {
     void loadAuthStatus();
   }
   if (main.dataset.view === 'components') void loadBoardSupport();
@@ -1178,7 +1284,7 @@ function restoreView() {
       link.removeAttribute('aria-current');
     }
   }
-  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', schedule: 'profiles', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
+  const group = { summary: 'overview', hashboards: 'overview', pools: 'profiles', schedule: 'profiles', cooling: 'hardware', scanner: 'hardware', debug: 'hardware', users: 'system' }[name] ?? name;
   $('overview-tabs').hidden = group !== 'overview';
   if ($('profiles-tabs')) $('profiles-tabs').hidden = group !== 'profiles';
   if ($('hardware-tabs')) $('hardware-tabs').hidden = group !== 'hardware';

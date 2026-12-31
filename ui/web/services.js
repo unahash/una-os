@@ -4,6 +4,7 @@
   const catalogSolutionsApiPath = '/api/v1/catalog/solutions';
   const sshApiPath = '/api/v1/services/ssh';
   const coolingApiPath = '/api/v1/cooling';
+  const coolingPwmApiPath = '/api/v1/cooling/pwm';
 
   let usersSnapshot = null;
   let usersAuthRequired = false;
@@ -19,6 +20,8 @@
   let catalogStatusFilter = 'all';
   let catalogSearchQuery = '';
   let catalogDetailItemId = null;
+  let lastCatalogRenderKey = null;
+  let lastCatalogDetailKey = null;
 
   let sshSnapshot = null;
   let sshAuthRequired = false;
@@ -30,6 +33,16 @@
   let coolingLoading = false;
   let coolingBusy = false;
   let coolingFormDirty = false;
+  let coolingCurvePoints = [
+    { temp_c: 55, pwm: 45 },
+    { temp_c: 65, pwm: 70 },
+    { temp_c: 75, pwm: 100 }
+  ];
+  let coolingCurveEnabled = true;
+  let coolingCurveDirty = false;
+  let coolingDragIndex = -1;
+  let coolingLivePwmBusy = false;
+  let coolingLivePwmDirty = false;
 
   let initialPwSaving = false;
   let initialPwExpanded = false;
@@ -409,7 +422,8 @@
 
   function buildCatalogItems() {
     const bs = typeof getBoardSupportSnapshot === 'function' ? getBoardSupportSnapshot() : null;
-    const osVersion = bs?.osVersion || bs?.installed?.revision || 'v2';
+    const resolvedVer = typeof resolvedOsVersion === 'function' ? resolvedOsVersion() : '';
+    const osVersion = (resolvedVer && resolvedVer !== '—') ? resolvedVer : (bs?.osVersion || (bs?.installed?.revision ? `r${bs.installed.revision}` : '—'));
     const boardId = bs?.installed?.id || 'z15e-zynq7000';
     const releaseNum = bs?.installed?.revision || '—';
     const chRaw = String(bs?.channel || bs?.latest?.channel || 'rc').toLowerCase();
@@ -638,6 +652,7 @@
 
   function closeCatalogDetail() {
     catalogDetailItemId = null;
+    lastCatalogDetailKey = null;
     const dialog = $('catalog-detail-dialog');
     if (!dialog) return;
     if (typeof dialog.close === 'function' && dialog.open) dialog.close();
@@ -731,9 +746,14 @@
     if (authBox) authBox.hidden = !solutionsAuthRequired;
     if (marketLayout) marketLayout.hidden = solutionsAuthRequired;
     section.hidden = false;
-    grid.replaceChildren();
 
-    if (solutionsAuthRequired) return;
+    if (solutionsAuthRequired) {
+      if (lastCatalogRenderKey !== 'auth') {
+        lastCatalogRenderKey = 'auth';
+        grid.replaceChildren();
+      }
+      return;
+    }
 
     const allItems = buildCatalogItems();
 
@@ -753,7 +773,8 @@
         if (!cat) continue;
         btn.setAttribute('aria-pressed', String(catalogCategory === cat));
         const badge = btn.querySelector?.(`[data-cat-count="${cat}"]`);
-        if (badge) badge.textContent = String(counts[cat] ?? 0);
+        const nextCount = String(counts[cat] ?? 0);
+        if (badge && badge.textContent !== nextCount) badge.textContent = nextCount;
       }
     }
 
@@ -781,64 +802,99 @@
       return true;
     });
 
-    if (!filtered.length) {
-      grid.append(element('p', 'market-empty', t(allItems.length ? 'catalogNoMatches' : 'catalogSolutionsEmpty')));
-    } else {
-      const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
-      for (const item of filtered) {
-        const card = element('article', 'panel market-card solution-card');
-        card.dataset.solutionId = item.id;
-        card.dataset.category = item.category;
+    const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+    const renderKey = JSON.stringify([
+      uiLocale,
+      isAdmin,
+      allItems.length,
+      filtered.map(item => [
+        item.id,
+        item.title,
+        item.version,
+        item.categoryLabel,
+        item.statusText,
+        item.statusGood,
+        item.description,
+        item.metrics,
+        item.toggleable,
+        item.enabled,
+        item.busy,
+        item.iconName,
+        item.tone,
+        item.shortcut
+      ])
+    ]);
 
-        const head = element('div', 'market-card-head solution-card-head');
-        const headLeft = element('div', 'solution-head-left');
-        const iconBox = element('span', `market-icon ${item.tone}`);
-        iconBox.append(icon(item.iconName));
-        const titleWrap = element('div', 'solution-card-title');
-        const titleRow = element('div', 'solution-title-row');
-        titleRow.append(
-          element('h3', '', item.title),
-          element('span', 'una-ver-pill tabular-nums', item.version)
-        );
-        titleWrap.append(
-          element('span', 'solution-kind', item.categoryLabel),
-          titleRow
-        );
-        headLeft.append(iconBox, titleWrap);
+    if (renderKey !== lastCatalogRenderKey) {
+      lastCatalogRenderKey = renderKey;
+      grid.replaceChildren();
+      if (!filtered.length) {
+        grid.append(element('p', 'market-empty', t(allItems.length ? 'catalogNoMatches' : 'catalogSolutionsEmpty')));
+      } else {
+        for (const item of filtered) {
+          const card = element('article', 'panel market-card solution-card');
+          card.dataset.solutionId = item.id;
+          card.dataset.category = item.category;
 
-        const statusBadge = element('span', `tag tag-dot ${item.statusGood ? 'tag-good' : ''}`.trim(), item.statusText);
-        head.append(headLeft, statusBadge);
-
-        const desc = element('p', 'solution-summary', item.description);
-        const metricsStrip = element('div', 'solution-metrics-strip', item.metrics);
-
-        const footer = element('div', 'solution-card-actions');
-        if (item.toggleable) {
-          const toggleBtn = element(
-            'button',
-            item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
-            t(item.enabled ? 'catalogDisable' : 'catalogEnable')
+          const head = element('div', 'market-card-head solution-card-head');
+          const headLeft = element('div', 'solution-head-left');
+          const iconBox = element('span', `market-icon ${item.tone}`);
+          iconBox.append(icon(item.iconName));
+          const titleWrap = element('div', 'solution-card-title');
+          const titleRow = element('div', 'solution-title-row');
+          titleRow.append(
+            element('h3', '', item.title),
+            element('span', 'una-ver-pill tabular-nums', item.version)
           );
-          toggleBtn.type = 'button';
-          toggleBtn.disabled = item.busy || !isAdmin;
-          toggleBtn.addEventListener('click', () => void toggleCatalogSolution(item.id, !item.enabled));
-          footer.append(toggleBtn);
+          titleWrap.append(
+            element('span', 'solution-kind', item.categoryLabel),
+            titleRow
+          );
+          headLeft.append(iconBox, titleWrap);
+
+          const statusBadge = element('span', `tag tag-dot ${item.statusGood ? 'tag-good' : ''}`.trim(), item.statusText);
+          head.append(headLeft, statusBadge);
+
+          const desc = element('p', 'solution-summary', item.description);
+          const metricsStrip = element('div', 'solution-metrics-strip', item.metrics);
+
+          const footer = element('div', 'solution-card-actions');
+          if (item.toggleable) {
+            const toggleBtn = element(
+              'button',
+              item.enabled ? 'secondary-button btn-sm' : 'primary-button btn-sm',
+              t(item.enabled ? 'catalogDisable' : 'catalogEnable')
+            );
+            toggleBtn.type = 'button';
+            toggleBtn.disabled = item.busy || !isAdmin;
+            toggleBtn.addEventListener('click', () => void toggleCatalogSolution(item.id, !item.enabled));
+            footer.append(toggleBtn);
+          }
+          appendItemShortcut(footer, item, false);
+
+          const detailsBtn = element('button', 'text-button btn-sm solution-details-btn', t('unaActionDetails'));
+          detailsBtn.type = 'button';
+          detailsBtn.addEventListener('click', () => {
+            lastCatalogDetailKey = null;
+            openCatalogDetail(item);
+          });
+          footer.append(detailsBtn);
+
+          card.append(head, desc, metricsStrip, footer);
+          grid.append(card);
         }
-        appendItemShortcut(footer, item, false);
-
-        const detailsBtn = element('button', 'text-button btn-sm solution-details-btn', t('unaActionDetails'));
-        detailsBtn.type = 'button';
-        detailsBtn.addEventListener('click', () => openCatalogDetail(item));
-        footer.append(detailsBtn);
-
-        card.append(head, desc, metricsStrip, footer);
-        grid.append(card);
       }
     }
 
     if (catalogDetailItemId) {
       const updated = allItems.find(i => i.id === catalogDetailItemId);
-      if (updated) openCatalogDetail(updated);
+      if (updated) {
+        const detailKey = JSON.stringify([isAdmin, updated]);
+        if (detailKey !== lastCatalogDetailKey) {
+          lastCatalogDetailKey = detailKey;
+          openCatalogDetail(updated);
+        }
+      }
     }
 
     if (typeof renderComponentPresence === 'function') renderComponentPresence();
@@ -1099,8 +1155,18 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Cooling & Fan Control Card (in Hardware -> Status)
+  // 5. Dedicated Interactive Cooling & Fan Curve Tab (/overview/cooling)
   // ---------------------------------------------------------------------------
+  const CURVE_TEMP_MIN = 20;
+  const CURVE_TEMP_MAX = 95;
+  const CURVE_PWM_MIN = 10;
+  const CURVE_PWM_MAX = 100;
+  const CURVE_MAX_POINTS = 8;
+  const CURVE_SVG_W = 560;
+  const CURVE_SVG_H = 280;
+  const CURVE_PAD = { left: 48, right: 20, top: 20, bottom: 38 };
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
   function defaultCurve() {
     return [
       { temp_c: 55, pwm: 45 },
@@ -1109,87 +1175,563 @@
     ];
   }
 
-  function updateCoolingModeHint() {
-    const mode = $('cooling-mode-select')?.value || 'standard';
-    text('cooling-mode-hint', t(mode === 'external_air_no_tach' ? 'coolingModeExternalHint' : 'coolingModeStandardHint'));
+  function svgEl(tag, attrs = {}, content) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    if (content !== undefined) node.textContent = String(content);
+    return node;
   }
 
-  function syncManualPwmState() {
-    const enabled = Boolean($('cooling-manual-toggle')?.checked);
-    const input = $('cooling-manual-pwm');
-    if (input) input.disabled = !enabled || coolingBusy;
+  function clampInt(val, min, max, fallback) {
+    const num = Math.round(Number(val));
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+  }
+
+  function normalizeCurvePoints(rawPoints) {
+    const src = Array.isArray(rawPoints) && rawPoints.length >= 2 ? rawPoints : defaultCurve();
+    const cleaned = src.slice(0, CURVE_MAX_POINTS).map((pt, idx) => ({
+      temp_c: clampInt(pt?.temp_c, CURVE_TEMP_MIN, CURVE_TEMP_MAX, 50 + idx * 10),
+      pwm: clampInt(pt?.pwm, CURVE_PWM_MIN, CURVE_PWM_MAX, 50)
+    }));
+    cleaned.sort((a, b) => a.temp_c - b.temp_c);
+    for (let i = 1; i < cleaned.length; i++) {
+      if (cleaned[i].temp_c <= cleaned[i - 1].temp_c) {
+        cleaned[i].temp_c = Math.min(CURVE_TEMP_MAX, cleaned[i - 1].temp_c + 1);
+      }
+    }
+    for (let i = cleaned.length - 2; i >= 0; i--) {
+      if (cleaned[i].temp_c >= cleaned[i + 1].temp_c) {
+        cleaned[i].temp_c = Math.max(CURVE_TEMP_MIN, cleaned[i + 1].temp_c - 1);
+      }
+    }
+    return cleaned;
+  }
+
+  function coolingModeShortLabel(mode) {
+    if (mode === 'immersion') return t('coolingModeImmersionShort');
+    if (mode === 'external_air_no_tach') return t('coolingModeExternalShort');
+    return t('coolingModeStandardShort');
+  }
+
+  function coolingModeHintKey(mode) {
+    if (mode === 'immersion') return 'coolingModeImmersionHint';
+    if (mode === 'external_air_no_tach') return 'coolingModeExternalHint';
+    return 'coolingModeStandardHint';
+  }
+
+  function isNoTachMode(mode) {
+    return mode === 'external_air_no_tach' || mode === 'immersion';
+  }
+
+  function updateCoolingModeHint() {
+    const mode = $('cooling-mode-select')?.value || 'standard';
+    if ($('cooling-mode-hint')) text('cooling-mode-hint', t(coolingModeHintKey(mode)));
+  }
+
+  function liveCoolingReadings() {
+    const readings = typeof getLatestDeviceReadings === 'function' ? getLatestDeviceReadings() : null;
+    const tempMetric = readings?.get?.('max-chip-temperature');
+    const pwmMetric = readings?.get?.('controller-fan-pwm');
+    const rawTemp = coolingSnapshot?.max_chip_temp_c ?? coolingSnapshot?.chip_temp_c
+      ?? (tempMetric && tempMetric.value != null ? Number(tempMetric.value) : null);
+    const rawPwm = coolingSnapshot?.fan_pwm
+      ?? (pwmMetric && pwmMetric.value != null ? Number(pwmMetric.value) : null);
+    return {
+      temp: Number.isFinite(Number(rawTemp)) ? Number(rawTemp) : null,
+      pwm: Number.isFinite(Number(rawPwm)) ? Number(rawPwm) : null
+    };
+  }
+
+  function curveTempToX(temp) {
+    const plotW = CURVE_SVG_W - CURVE_PAD.left - CURVE_PAD.right;
+    const clamped = Math.min(CURVE_TEMP_MAX, Math.max(CURVE_TEMP_MIN, temp));
+    return CURVE_PAD.left + ((clamped - CURVE_TEMP_MIN) / (CURVE_TEMP_MAX - CURVE_TEMP_MIN)) * plotW;
+  }
+
+  function curvePwmToY(pwm) {
+    const plotH = CURVE_SVG_H - CURVE_PAD.top - CURVE_PAD.bottom;
+    const clamped = Math.min(100, Math.max(0, pwm));
+    return CURVE_PAD.top + (1 - clamped / 100) * plotH;
+  }
+
+  function curveXToTemp(x) {
+    const plotW = CURVE_SVG_W - CURVE_PAD.left - CURVE_PAD.right;
+    const ratio = (x - CURVE_PAD.left) / plotW;
+    return clampInt(CURVE_TEMP_MIN + ratio * (CURVE_TEMP_MAX - CURVE_TEMP_MIN), CURVE_TEMP_MIN, CURVE_TEMP_MAX, 55);
+  }
+
+  function curveYToPwm(y) {
+    const plotH = CURVE_SVG_H - CURVE_PAD.top - CURVE_PAD.bottom;
+    const ratio = 1 - (y - CURVE_PAD.top) / plotH;
+    return clampInt(ratio * 100, CURVE_PWM_MIN, CURVE_PWM_MAX, 50);
+  }
+
+  function renderCoolingCurveSvg() {
+    const svg = $('cooling-curve-svg');
+    if (!svg) return;
+    const points = coolingCurvePoints;
+    const plotLeft = CURVE_PAD.left;
+    const plotRight = CURVE_SVG_W - CURVE_PAD.right;
+    const plotTop = CURVE_PAD.top;
+    const plotBottom = CURVE_SVG_H - CURVE_PAD.bottom;
+    const live = liveCoolingReadings();
+
+    svg.replaceChildren();
+    const defs = svgEl('defs');
+    const grad = svgEl('linearGradient', { id: 'cooling-curve-fill-grad', x1: '0', y1: '0', x2: '0', y2: '1' });
+    grad.append(
+      svgEl('stop', { offset: '0%', 'stop-color': '#f97316', 'stop-opacity': coolingCurveEnabled ? '0.32' : '0.10' }),
+      svgEl('stop', { offset: '100%', 'stop-color': '#f97316', 'stop-opacity': '0.02' })
+    );
+    defs.append(grad);
+    svg.append(defs);
+
+    // Background plot frame
+    svg.append(svgEl('rect', {
+      x: plotLeft,
+      y: plotTop,
+      width: plotRight - plotLeft,
+      height: plotBottom - plotTop,
+      rx: 6,
+      class: 'curve-plot-bg'
+    }));
+
+    // Y-axis gridlines & labels (0, 25, 50, 75, 100%)
+    for (const pwm of [0, 25, 50, 75, 100]) {
+      const y = curvePwmToY(pwm);
+      svg.append(svgEl('line', {
+        x1: plotLeft,
+        y1: y,
+        x2: plotRight,
+        y2: y,
+        class: pwm === 0 ? 'curve-axis-line' : 'curve-grid-line'
+      }));
+      svg.append(svgEl('text', {
+        x: plotLeft - 8,
+        y: y + 3.5,
+        'text-anchor': 'end',
+        class: 'curve-axis-label'
+      }, `${pwm}%`));
+    }
+
+    // X-axis gridlines & ticks (20, 25, ..., 95 °C)
+    for (let temp = CURVE_TEMP_MIN; temp <= CURVE_TEMP_MAX; temp += 5) {
+      const x = curveTempToX(temp);
+      const isMajor = temp % 10 === 0 || temp === CURVE_TEMP_MAX;
+      svg.append(svgEl('line', {
+        x1: x,
+        y1: plotTop,
+        x2: x,
+        y2: plotBottom,
+        class: isMajor ? 'curve-grid-line' : 'curve-grid-line-minor'
+      }));
+      svg.append(svgEl('text', {
+        x,
+        y: plotBottom + 16,
+        'text-anchor': 'middle',
+        class: isMajor ? 'curve-axis-label' : 'curve-axis-label curve-axis-label-minor'
+      }, String(temp)));
+    }
+    svg.append(svgEl('text', {
+      x: (plotLeft + plotRight) / 2,
+      y: CURVE_SVG_H - 4,
+      'text-anchor': 'middle',
+      class: 'curve-axis-title'
+    }, '°C'));
+
+    if (points.length >= 2) {
+      const first = points[0];
+      const last = points[points.length - 1];
+      const firstX = curveTempToX(first.temp_c);
+      const firstY = curvePwmToY(first.pwm);
+      const lastX = curveTempToX(last.temp_c);
+      const lastY = curvePwmToY(last.pwm);
+
+      // Shaded area under extended curve
+      const areaCoords = [
+        `${plotLeft},${plotBottom}`,
+        `${plotLeft},${firstY}`,
+        ...points.map(pt => `${curveTempToX(pt.temp_c)},${curvePwmToY(pt.pwm)}`),
+        `${plotRight},${lastY}`,
+        `${plotRight},${plotBottom}`
+      ].join(' ');
+      svg.append(svgEl('polygon', {
+        points: areaCoords,
+        fill: 'url(#cooling-curve-fill-grad)'
+      }));
+
+      // Dashed horizontal extensions before first and after last point
+      if (first.temp_c > CURVE_TEMP_MIN) {
+        svg.append(svgEl('line', {
+          x1: plotLeft,
+          y1: firstY,
+          x2: firstX,
+          y2: firstY,
+          class: coolingCurveEnabled ? 'curve-ext-line' : 'curve-ext-line is-disabled'
+        }));
+      }
+      if (last.temp_c < CURVE_TEMP_MAX) {
+        svg.append(svgEl('line', {
+          x1: lastX,
+          y1: lastY,
+          x2: plotRight,
+          y2: lastY,
+          class: coolingCurveEnabled ? 'curve-ext-line' : 'curve-ext-line is-disabled'
+        }));
+      }
+
+      // Main curve path
+      const lineCoords = points.map(pt => `${curveTempToX(pt.temp_c)},${curvePwmToY(pt.pwm)}`).join(' ');
+      svg.append(svgEl('polyline', {
+        points: lineCoords,
+        class: coolingCurveEnabled ? 'curve-main-line' : 'curve-main-line is-disabled'
+      }));
+    }
+
+    // Live operating point indicator (currentMaxChipTemp, currentFanPwm)
+    if (live.temp !== null && live.pwm !== null) {
+      const lx = curveTempToX(live.temp);
+      const ly = curvePwmToY(live.pwm);
+      const liveGroup = svgEl('g', { class: 'curve-live-point' });
+      liveGroup.append(
+        svgEl('line', { x1: lx, y1: plotBottom, x2: lx, y2: ly, class: 'curve-live-guide' }),
+        svgEl('circle', { cx: lx, cy: ly, r: 10, class: 'curve-live-pulse' }),
+        svgEl('circle', { cx: lx, cy: ly, r: 4.5, class: 'curve-live-dot' }),
+        svgEl('title', {}, `${displayValue(Number(live.temp.toFixed(1)))} °C · ${displayValue(Math.round(live.pwm))}%`)
+      );
+      svg.append(liveGroup);
+    }
+
+    // Draggable handles
+    const isAdmin = typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role === 'admin';
+    points.forEach((pt, idx) => {
+      const cx = curveTempToX(pt.temp_c);
+      const cy = curvePwmToY(pt.pwm);
+      const g = svgEl('g', {
+        class: `curve-handle-group${coolingDragIndex === idx ? ' is-dragging' : ''}${!coolingCurveEnabled ? ' is-disabled' : ''}`
+      });
+      const hit = svgEl('circle', {
+        cx,
+        cy,
+        r: 16,
+        fill: 'transparent',
+        class: isAdmin && !coolingBusy ? 'curve-handle-hit' : 'curve-handle-hit is-readonly',
+        'data-curve-index': idx
+      });
+      const dot = svgEl('circle', {
+        cx,
+        cy,
+        r: coolingDragIndex === idx ? 8.5 : 7,
+        class: 'curve-handle',
+        'data-curve-index': idx
+      });
+      const label = svgEl('text', {
+        x: cx,
+        y: cy - 12,
+        'text-anchor': 'middle',
+        class: 'curve-handle-label'
+      }, `${pt.temp_c}° / ${pt.pwm}%`);
+      g.append(hit, dot, label);
+      svg.append(g);
+    });
+  }
+
+  function renderCoolingPointsList(forceRebuild = false) {
+    const list = $('cooling-curve-points-list');
+    if (!list) return;
+    const isAdmin = typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role === 'admin';
+    const existingRows = list.querySelectorAll('.cooling-curve-row');
+    if (!forceRebuild && existingRows.length === coolingCurvePoints.length && coolingDragIndex >= 0) {
+      coolingCurvePoints.forEach((pt, idx) => {
+        const row = existingRows[idx];
+        const tInput = row?.querySelector('input[data-curve-field="temp"]');
+        const pInput = row?.querySelector('input[data-curve-field="pwm"]');
+        if (tInput) tInput.value = String(pt.temp_c);
+        if (pInput) pInput.value = String(pt.pwm);
+      });
+      return;
+    }
+
+    list.replaceChildren();
+    coolingCurvePoints.forEach((pt, idx) => {
+      const row = element('div', 'cooling-curve-row');
+      const tempInput = element('input', 'cooling-curve-num tabular-nums');
+      tempInput.type = 'number';
+      tempInput.min = String(CURVE_TEMP_MIN);
+      tempInput.max = String(CURVE_TEMP_MAX);
+      tempInput.step = '1';
+      tempInput.value = String(pt.temp_c);
+      tempInput.dataset.curveIndex = String(idx);
+      tempInput.dataset.curveField = 'temp';
+      tempInput.disabled = coolingBusy || !isAdmin;
+      tempInput.setAttribute('aria-label', `${t('coolingCurveTempHeader')} #${idx + 1}`);
+
+      const pwmInput = element('input', 'cooling-curve-num tabular-nums');
+      pwmInput.type = 'number';
+      pwmInput.min = String(CURVE_PWM_MIN);
+      pwmInput.max = String(CURVE_PWM_MAX);
+      pwmInput.step = '1';
+      pwmInput.value = String(pt.pwm);
+      pwmInput.dataset.curveIndex = String(idx);
+      pwmInput.dataset.curveField = 'pwm';
+      pwmInput.disabled = coolingBusy || !isAdmin;
+      pwmInput.setAttribute('aria-label', `${t('coolingCurvePwmHeader')} #${idx + 1}`);
+
+      const delBtn = element('button', 'text-button btn-sm cooling-curve-del-btn', t('coolingDeletePoint'));
+      delBtn.type = 'button';
+      delBtn.disabled = coolingBusy || !isAdmin || coolingCurvePoints.length <= 2;
+      delBtn.addEventListener('click', () => {
+        if (coolingCurvePoints.length <= 2) return;
+        coolingCurvePoints.splice(idx, 1);
+        coolingCurveDirty = true;
+        renderCoolingCurveSvg();
+        renderCoolingPointsList(true);
+      });
+
+      const onInput = () => {
+        const nextTemp = Number(tempInput.value);
+        const nextPwm = Number(pwmInput.value);
+        if (Number.isFinite(nextTemp)) coolingCurvePoints[idx].temp_c = clampInt(nextTemp, CURVE_TEMP_MIN, CURVE_TEMP_MAX, pt.temp_c);
+        if (Number.isFinite(nextPwm)) coolingCurvePoints[idx].pwm = clampInt(nextPwm, CURVE_PWM_MIN, CURVE_PWM_MAX, pt.pwm);
+        coolingCurveDirty = true;
+        renderCoolingCurveSvg();
+      };
+      const onChange = () => {
+        coolingCurvePoints = normalizeCurvePoints(coolingCurvePoints);
+        coolingCurveDirty = true;
+        renderCoolingCurveSvg();
+        renderCoolingPointsList(true);
+      };
+      tempInput.addEventListener('input', onInput);
+      pwmInput.addEventListener('input', onInput);
+      tempInput.addEventListener('change', onChange);
+      pwmInput.addEventListener('change', onChange);
+
+      row.append(tempInput, pwmInput, delBtn);
+      list.append(row);
+    });
+
+    const addBtn = $('cooling-curve-add-btn');
+    if (addBtn) {
+      addBtn.disabled = coolingBusy || !isAdmin || coolingCurvePoints.length >= CURVE_MAX_POINTS;
+    }
+  }
+
+  function addCoolingCurvePoint() {
+    if (coolingCurvePoints.length >= CURVE_MAX_POINTS) return;
+    const pts = normalizeCurvePoints(coolingCurvePoints);
+    let bestIdx = 0;
+    let bestGap = -1;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const gap = pts[i + 1].temp_c - pts[i].temp_c;
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestIdx = i;
+      }
+    }
+    let newTemp;
+    let newPwm;
+    if (bestGap >= 2) {
+      newTemp = Math.round((pts[bestIdx].temp_c + pts[bestIdx + 1].temp_c) / 2);
+      newPwm = Math.round((pts[bestIdx].pwm + pts[bestIdx + 1].pwm) / 2);
+    } else if (pts[pts.length - 1].temp_c + 5 <= CURVE_TEMP_MAX) {
+      newTemp = pts[pts.length - 1].temp_c + 5;
+      newPwm = Math.min(CURVE_PWM_MAX, pts[pts.length - 1].pwm + 5);
+    } else if (pts[0].temp_c - 5 >= CURVE_TEMP_MIN) {
+      newTemp = pts[0].temp_c - 5;
+      newPwm = Math.max(CURVE_PWM_MIN, pts[0].pwm - 5);
+    } else {
+      return;
+    }
+    coolingCurvePoints = normalizeCurvePoints([...pts, { temp_c: newTemp, pwm: newPwm }]);
+    coolingCurveDirty = true;
+    renderCoolingCurveSvg();
+    renderCoolingPointsList(true);
+  }
+
+  function svgClientToPoint(svg, clientX, clientY) {
+    if (typeof svg.getScreenCTM === 'function') {
+      const ctm = svg.getScreenCTM();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const local = pt.matrixTransform(ctm.inverse());
+        return { x: local.x, y: local.y };
+      }
+    }
+    const rect = svg.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? CURVE_SVG_W / rect.width : 1;
+    const scaleY = rect.height > 0 ? CURVE_SVG_H / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
+  }
+
+  function bindCoolingCurveDrag() {
+    const svg = $('cooling-curve-svg');
+    if (!svg || svg.dataset.dragBound === '1') return;
+    svg.dataset.dragBound = '1';
+
+    svg.addEventListener('pointerdown', event => {
+      const idxAttr = event.target?.getAttribute?.('data-curve-index');
+      if (idxAttr == null) return;
+      const isAdmin = typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role === 'admin';
+      if (!isAdmin || coolingBusy) return;
+      const idx = Number(idxAttr);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= coolingCurvePoints.length) return;
+      event.preventDefault();
+      coolingDragIndex = idx;
+      coolingCurveDirty = true;
+      svg.setPointerCapture?.(event.pointerId);
+      renderCoolingCurveSvg();
+    });
+
+    svg.addEventListener('pointermove', event => {
+      if (coolingDragIndex < 0 || coolingDragIndex >= coolingCurvePoints.length) return;
+      event.preventDefault();
+      const { x, y } = svgClientToPoint(svg, event.clientX, event.clientY);
+      const nextTemp = curveXToTemp(x);
+      const nextPwm = curveYToPwm(y);
+      const dragged = coolingCurvePoints[coolingDragIndex];
+      dragged.temp_c = nextTemp;
+      dragged.pwm = nextPwm;
+      coolingCurvePoints.sort((a, b) => a.temp_c - b.temp_c);
+      coolingDragIndex = coolingCurvePoints.indexOf(dragged);
+      // Enforce strictly increasing temps around dragged point
+      for (let i = coolingDragIndex - 1; i >= 0; i--) {
+        if (coolingCurvePoints[i].temp_c >= coolingCurvePoints[i + 1].temp_c) {
+          coolingCurvePoints[i].temp_c = Math.max(CURVE_TEMP_MIN, coolingCurvePoints[i + 1].temp_c - 1);
+        }
+      }
+      for (let i = coolingDragIndex + 1; i < coolingCurvePoints.length; i++) {
+        if (coolingCurvePoints[i].temp_c <= coolingCurvePoints[i - 1].temp_c) {
+          coolingCurvePoints[i].temp_c = Math.min(CURVE_TEMP_MAX, coolingCurvePoints[i - 1].temp_c + 1);
+        }
+      }
+      renderCoolingCurveSvg();
+      renderCoolingPointsList(false);
+    });
+
+    const endDrag = event => {
+      if (coolingDragIndex < 0) return;
+      coolingDragIndex = -1;
+      try { svg.releasePointerCapture?.(event.pointerId); } catch (_) {}
+      coolingCurvePoints = normalizeCurvePoints(coolingCurvePoints);
+      renderCoolingCurveSvg();
+      renderCoolingPointsList(true);
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
   }
 
   function populateCoolingForm(settings) {
     if (!settings) return;
     const modeSelect = $('cooling-mode-select');
-    if (modeSelect) modeSelect.value = settings.mode || 'standard';
+    if (modeSelect) {
+      const modeVal = settings.mode || 'standard';
+      modeSelect.value = ['standard', 'external_air_no_tach', 'immersion'].includes(modeVal) ? modeVal : 'standard';
+    }
     if ($('cooling-min-rpm')) $('cooling-min-rpm').value = String(settings.min_fan_rpm ?? 600);
     if ($('cooling-min-pwm')) $('cooling-min-pwm').value = String(settings.min_fan_pwm ?? 20);
-    const hasManual = settings.manual_pwm !== null && settings.manual_pwm !== undefined;
-    if ($('cooling-manual-toggle')) $('cooling-manual-toggle').checked = hasManual;
-    if ($('cooling-manual-pwm')) $('cooling-manual-pwm').value = String(hasManual ? settings.manual_pwm : 70);
-
-    const curve = Array.isArray(settings.fan_curve) && settings.fan_curve.length >= 3
-      ? settings.fan_curve.slice(0, 3) : defaultCurve();
-    for (let i = 0; i < 3; i++) {
-      const pt = curve[i] || defaultCurve()[i];
-      if ($(`cooling-curve-temp-${i}`)) $(`cooling-curve-temp-${i}`).value = String(pt.temp_c);
-      if ($(`cooling-curve-pwm-${i}`)) $(`cooling-curve-pwm-${i}`).value = String(pt.pwm);
-    }
     updateCoolingModeHint();
-    syncManualPwmState();
   }
 
-  function renderCoolingCard() {
-    const card = $('cooling-control-card');
+  function populateCoolingCurve(settings) {
+    if (!settings) return;
+    coolingCurveEnabled = settings.fan_curve_enabled !== undefined
+      ? Boolean(settings.fan_curve_enabled)
+      : (settings.manual_pwm === null || settings.manual_pwm === undefined);
+    coolingCurvePoints = normalizeCurvePoints(settings.fan_curve);
+  }
+
+  function renderHardwareCoolingSummary() {
+    const card = $('hardware-cooling-summary-card');
     if (!card) return;
     if (coolingSnapshot === null && !coolingAuthRequired) {
       card.hidden = true;
       return;
     }
     card.hidden = false;
+    const mode = coolingSnapshot?.mode || coolingSnapshot?.settings?.mode || 'standard';
+    const modeBadge = $('hardware-cooling-mode-badge');
+    if (modeBadge) {
+      modeBadge.textContent = coolingModeShortLabel(mode);
+      modeBadge.className = `tag ${isNoTachMode(mode) ? 'tag-warning' : 'tag-good'}`;
+    }
+    const voltBadge = $('hardware-cooling-voltage-badge');
+    if (voltBadge) {
+      const vAvail = typeof authStatus !== 'undefined' ? authStatus?.voltage_available : undefined;
+      if (vAvail === true) {
+        voltBadge.textContent = t('coolingVoltageSupported');
+        voltBadge.className = 'tag tag-good';
+        voltBadge.hidden = false;
+      } else if (vAvail === false) {
+        voltBadge.textContent = t('coolingVoltageFixed');
+        voltBadge.className = 'tag';
+        voltBadge.hidden = false;
+      } else {
+        voltBadge.hidden = true;
+      }
+    }
+    const pills = $('hardware-cooling-live-pills');
+    if (pills) {
+      pills.replaceChildren();
+      const channels = Array.isArray(coolingSnapshot?.fans_rpm) ? coolingSnapshot.fans_rpm : [];
+      if (channels.length) {
+        channels.forEach((rpm, idx) => {
+          pills.append(element('span', 'tag tabular-nums', t('coolingFanChannel', {
+            index: String(idx + 1),
+            rpm: displayValue(rpm)
+          })));
+        });
+      } else if (isNoTachMode(mode)) {
+        pills.append(element('span', 'tag tag-warning', t('coolingExternalNoTachBadge')));
+      } else if (coolingSnapshot?.fan_rpm != null) {
+        pills.append(element('span', 'tag tabular-nums', `${displayValue(coolingSnapshot.fan_rpm)} RPM`));
+      } else {
+        pills.append(element('span', 'muted', t('fanSpeedNoData')));
+      }
+      if (coolingSnapshot?.fan_pwm != null) {
+        pills.append(element('span', 'tag tag-accent tabular-nums', `PWM ${displayValue(coolingSnapshot.fan_pwm)}%`));
+      }
+    }
+  }
+
+  function renderCoolingCard() {
+    renderHardwareCoolingSummary();
+
     const authBox = $('cooling-auth-box');
     const body = $('cooling-workspace');
+    if (!body && !authBox) return;
     if (authBox) authBox.hidden = !coolingAuthRequired;
     if (body) body.hidden = coolingAuthRequired || coolingSnapshot === null;
     if (!coolingSnapshot) return;
 
     const isAdmin = typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role === 'admin';
-    const saveBtn = $('cooling-save-btn');
-    if (saveBtn) saveBtn.disabled = coolingBusy || !isAdmin;
+    const settings = coolingSnapshot.settings || {};
+    const mode = coolingSnapshot.mode || settings.mode || 'standard';
+    const processMode = coolingSnapshot.process_mode || coolingSnapshot.active_mode || mode;
+    const processRpm = coolingSnapshot.process_min_fan_rpm ?? settings.min_fan_rpm;
+    const sourceLabel = coolingSnapshot.mode_source || coolingSnapshot.source || t('coolingSourceSaved');
 
-    const mode = coolingSnapshot.mode || coolingSnapshot.settings?.mode || 'standard';
+    if (!coolingFormDirty && coolingSnapshot.settings) {
+      populateCoolingForm(coolingSnapshot.settings);
+    }
+    if (!coolingCurveDirty && coolingSnapshot.settings) {
+      populateCoolingCurve(coolingSnapshot.settings);
+    }
+
     const badge = $('cooling-active-mode-badge');
     if (badge) {
-      badge.textContent = t(mode === 'external_air_no_tach' ? 'coolingModeExternalShort' : 'coolingModeStandardShort');
-      badge.className = `tag ${mode === 'external_air_no_tach' ? 'tag-warning' : 'tag-good'}`.trim();
+      badge.textContent = coolingModeShortLabel(mode);
+      badge.className = `tag ${isNoTachMode(mode) ? 'tag-warning' : 'tag-good'}`.trim();
     }
 
-    // Live Fan Channels RPM summary
-    const fansWrap = $('cooling-fan-channels');
-    if (fansWrap) {
-      fansWrap.replaceChildren();
-      const channels = Array.isArray(coolingSnapshot.fans_rpm) ? coolingSnapshot.fans_rpm : [];
-      if (channels.length) {
-        channels.forEach((rpm, idx) => {
-          const pill = element('span', 'tag tabular-nums', t('coolingFanChannel', {
-            index: String(idx + 1),
-            rpm: displayValue(rpm)
-          }));
-          fansWrap.append(pill);
-        });
-      } else if (coolingSnapshot.fan_rpm !== undefined && coolingSnapshot.fan_rpm !== null) {
-        fansWrap.append(element('span', 'tag tabular-nums', `${displayValue(coolingSnapshot.fan_rpm)} RPM`));
-      } else {
-        fansWrap.append(element('span', 'muted', t('fanSpeedNoData')));
-      }
-      if (coolingSnapshot.fan_pwm !== undefined && coolingSnapshot.fan_pwm !== null) {
-        fansWrap.append(element('span', 'tag tag-accent tabular-nums', `PWM ${displayValue(coolingSnapshot.fan_pwm)}%`));
-      }
-    }
-
-    // Voltage capability readout
     const voltEl = $('cooling-voltage-capability');
     if (voltEl) {
       const vAvail = typeof authStatus !== 'undefined' && authStatus?.voltage_available !== undefined
@@ -1207,10 +1749,114 @@
       }
     }
 
-    if (!coolingFormDirty && coolingSnapshot.settings) {
-      populateCoolingForm(coolingSnapshot.settings);
+    // Live readout header in fan curve card
+    const live = liveCoolingReadings();
+    const readoutEl = $('cooling-curve-live-readout');
+    if (readoutEl) {
+      readoutEl.textContent = t('coolingCurveLiveReadout', {
+        temp: live.temp !== null ? displayValue(Number(live.temp.toFixed(1))) : '—',
+        pwm: live.pwm !== null ? displayValue(Math.round(live.pwm)) : '—'
+      });
     }
-    syncManualPwmState();
+
+    // Curve card controls
+    const curveSaveBtn = $('cooling-curve-save-btn');
+    if (curveSaveBtn) curveSaveBtn.disabled = coolingBusy || !isAdmin;
+    const curveToggleBtn = $('cooling-curve-toggle-btn');
+    if (curveToggleBtn) {
+      curveToggleBtn.disabled = coolingBusy || !isAdmin;
+      curveToggleBtn.textContent = t(coolingCurveEnabled ? 'coolingDisableCurve' : 'coolingEnableCurve');
+    }
+
+    renderCoolingCurveSvg();
+    if (coolingDragIndex < 0) {
+      const activeEl = document.activeElement;
+      const editingCurve = activeEl && $('cooling-curve-points-list')?.contains?.(activeEl);
+      if (!editingCurve) renderCoolingPointsList(true);
+    }
+
+    // Bottom Left Card: Next launch summary
+    if ($('cooling-meta-source')) text('cooling-meta-source', sourceLabel);
+    if ($('cooling-meta-process-mode')) text('cooling-meta-process-mode', coolingModeShortLabel(processMode));
+    if ($('cooling-meta-process-rpm')) {
+      text('cooling-meta-process-rpm', isNoTachMode(processMode)
+        ? t('coolingNoTachShort')
+        : (processRpm != null ? `${displayValue(processRpm)} RPM` : '—'));
+    }
+    if ($('cooling-meta-next-start')) {
+      const nextParts = [
+        coolingModeShortLabel(settings.mode || mode),
+        `PWM ≥ ${displayValue(settings.min_fan_pwm ?? 20)}%`
+      ];
+      if (!isNoTachMode(settings.mode || mode) && settings.min_fan_rpm != null) {
+        nextParts.push(`RPM ≥ ${displayValue(settings.min_fan_rpm)}`);
+      }
+      text('cooling-meta-next-start', nextParts.join(' · '));
+    }
+
+    const saveBtn = $('cooling-save-btn');
+    if (saveBtn) saveBtn.disabled = coolingBusy || !isAdmin;
+    const refreshFormBtn = $('cooling-refresh-form-btn');
+    if (refreshFormBtn) refreshFormBtn.disabled = coolingBusy || coolingLoading;
+
+    // Bottom Right Card: Live fans & PWM override
+    const livePwmBadge = $('cooling-live-pwm-badge');
+    if (livePwmBadge) {
+      const hasPwm = live.pwm !== null;
+      livePwmBadge.hidden = !hasPwm;
+      if (hasPwm) livePwmBadge.textContent = `PWM ${displayValue(Math.round(live.pwm))}%`;
+    }
+
+    const fansWrap = $('cooling-fan-channels');
+    if (fansWrap) {
+      fansWrap.replaceChildren();
+      const channels = Array.isArray(coolingSnapshot.fans_rpm) ? coolingSnapshot.fans_rpm : [];
+      const anySpinning = channels.some(rpm => Number(rpm) > 0);
+      if (channels.length && (anySpinning || !isNoTachMode(mode))) {
+        channels.forEach((rpm, idx) => {
+          const rpmNum = Number(rpm) || 0;
+          const pct = Math.min(100, Math.round((rpmNum / 6500) * 100));
+          const row = element('div', 'cooling-fan-row');
+          const top = element('div', 'cooling-fan-row-top');
+          top.append(
+            element('span', 'cooling-fan-name', t('coolingFanNumberLabel', { index: String(idx + 1) })),
+            element('strong', 'tabular-nums', `${displayValue(rpmNum)} ${t('unitRpm')}`)
+          );
+          const bar = element('div', 'cooling-fan-bar');
+          const fill = element('div', 'cooling-fan-bar-fill');
+          fill.style.width = `${pct}%`;
+          bar.append(fill);
+          row.append(top, bar);
+          fansWrap.append(row);
+        });
+      } else if (isNoTachMode(mode)) {
+        const note = element('div', 'cooling-notach-box');
+        note.append(
+          element('span', 'tag tag-warning', t('coolingExternalNoTachBadge')),
+          element('p', 'muted', t('coolingExternalNoTachDesc'))
+        );
+        fansWrap.append(note);
+      } else if (coolingSnapshot.fan_rpm !== undefined && coolingSnapshot.fan_rpm !== null) {
+        const row = element('div', 'cooling-fan-row');
+        const top = element('div', 'cooling-fan-row-top');
+        top.append(
+          element('span', 'cooling-fan-name', t('coolingFanNumberLabel', { index: '1' })),
+          element('strong', 'tabular-nums', `${displayValue(coolingSnapshot.fan_rpm)} ${t('unitRpm')}`)
+        );
+        row.append(top);
+        fansWrap.append(row);
+      } else {
+        fansWrap.append(element('p', 'muted', t('fanSpeedNoData')));
+      }
+    }
+
+    const livePwmInput = $('cooling-live-pwm-input');
+    if (livePwmInput && !coolingLivePwmDirty && live.pwm !== null) {
+      livePwmInput.value = String(clampInt(live.pwm, CURVE_PWM_MIN, CURVE_PWM_MAX, 60));
+    }
+    const applyPwmBtn = $('cooling-apply-pwm-btn');
+    if (applyPwmBtn) applyPwmBtn.disabled = coolingLivePwmBusy || !isAdmin;
+
     if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
     if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
   }
@@ -1222,7 +1868,10 @@
       const data = await apiJson(coolingApiPath + (authenticate ? '?authenticate=1' : ''));
       coolingAuthRequired = false;
       coolingSnapshot = data;
-      if (typeof installedViews !== 'undefined') installedViews.hardware = true;
+      if (typeof installedViews !== 'undefined') {
+        installedViews.hardware = true;
+        installedViews.cooling = true;
+      }
     } catch (error) {
       if (error.status === 401) {
         coolingAuthRequired = true;
@@ -1237,61 +1886,119 @@
     }
   }
 
+  async function persistCoolingPayload(payload, messageId, successKey) {
+    coolingBusy = true;
+    renderCoolingCard();
+    if (messageId && $(messageId)) text(messageId, '');
+    try {
+      let updated;
+      try {
+        updated = await apiJson(coolingApiPath, { method: 'POST', body: payload });
+      } catch (err) {
+        if (err.status === 400 && payload.mode === 'immersion' && /unknown variant/i.test(String(err.detail || err.message || ''))) {
+          updated = await apiJson(coolingApiPath, {
+            method: 'POST',
+            body: { ...payload, mode: 'external_air_no_tach' }
+          });
+        } else {
+          throw err;
+        }
+      }
+      coolingSnapshot = updated;
+      coolingFormDirty = false;
+      coolingCurveDirty = false;
+      if (messageId && $(messageId)) text(messageId, t(successKey));
+      if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
+    } catch (error) {
+      if (messageId && $(messageId)) {
+        text(messageId, error.detail || (error.status === 401 || error.status === 403
+          ? t('updateSignInFailed') : t('coolingSaveFailed')));
+      }
+    } finally {
+      coolingBusy = false;
+      renderCoolingCard();
+    }
+  }
+
+  function buildCurrentCoolingPayload(overrides = {}) {
+    const settings = coolingSnapshot?.settings || {};
+    const mode = overrides.mode ?? ($('cooling-mode-select')?.value || settings.mode || 'standard');
+    const minFanRpm = overrides.min_fan_rpm ?? Number($('cooling-min-rpm')?.value ?? settings.min_fan_rpm ?? 600);
+    const minFanPwm = overrides.min_fan_pwm ?? Number($('cooling-min-pwm')?.value ?? settings.min_fan_pwm ?? 20);
+    const curveOn = overrides.curveEnabled !== undefined ? overrides.curveEnabled : coolingCurveEnabled;
+    const fanCurve = normalizeCurvePoints(overrides.fan_curve ?? coolingCurvePoints);
+    const manualPwm = curveOn ? null : clampInt(minFanPwm, 20, 100, 60);
+    return {
+      mode,
+      min_fan_rpm: minFanRpm,
+      min_fan_pwm: minFanPwm,
+      manual_pwm: manualPwm,
+      fan_curve: fanCurve
+    };
+  }
+
   async function saveCooling(event) {
     event.preventDefault();
     if (coolingBusy) return;
-    const mode = $('cooling-mode-select')?.value || 'standard';
-    const minFanRpm = Number($('cooling-min-rpm')?.value);
-    const minFanPwm = Number($('cooling-min-pwm')?.value);
-    const manualEnabled = Boolean($('cooling-manual-toggle')?.checked);
-    const manualPwm = manualEnabled ? Number($('cooling-manual-pwm')?.value) : null;
-
-    const fanCurve = [];
-    for (let i = 0; i < 3; i++) {
-      const tempC = Number($(`cooling-curve-temp-${i}`)?.value);
-      const pwm = Number($(`cooling-curve-pwm-${i}`)?.value);
-      fanCurve.push({ temp_c: tempC, pwm });
-    }
-
-    if (!Number.isInteger(minFanRpm) || minFanRpm < 100 || minFanRpm > 3000
-        || !Number.isInteger(minFanPwm) || minFanPwm < 20 || minFanPwm > 100
-        || (manualEnabled && (!Number.isInteger(manualPwm) || manualPwm < 20 || manualPwm > 100))) {
+    const payload = buildCurrentCoolingPayload();
+    if (!Number.isInteger(payload.min_fan_rpm) || payload.min_fan_rpm < 0 || payload.min_fan_rpm > 3000
+        || !Number.isInteger(payload.min_fan_pwm) || payload.min_fan_pwm < 10 || payload.min_fan_pwm > 100) {
       text('cooling-save-message', t('coolingValidationError'));
       return;
     }
-    for (let i = 0; i < fanCurve.length; i++) {
-      const pt = fanCurve[i];
-      if (!Number.isInteger(pt.temp_c) || pt.temp_c < 30 || pt.temp_c > 85
-          || !Number.isInteger(pt.pwm) || pt.pwm < 20 || pt.pwm > 100
-          || (i > 0 && pt.temp_c <= fanCurve[i - 1].temp_c)) {
-        text('cooling-save-message', t('coolingCurveValidationError'));
-        return;
-      }
-    }
+    await persistCoolingPayload(payload, 'cooling-save-message', 'coolingSaved');
+  }
 
-    coolingBusy = true;
+  async function saveCoolingCurve() {
+    if (coolingBusy) return;
+    coolingCurvePoints = normalizeCurvePoints(coolingCurvePoints);
+    renderCoolingCurveSvg();
+    renderCoolingPointsList(true);
+    const payload = buildCurrentCoolingPayload({ fan_curve: coolingCurvePoints, curveEnabled: coolingCurveEnabled });
+    await persistCoolingPayload(payload, 'cooling-curve-message', 'coolingCurveSaved');
+  }
+
+  async function toggleCoolingCurve() {
+    if (coolingBusy) return;
+    coolingCurveEnabled = !coolingCurveEnabled;
+    coolingCurveDirty = true;
+    const payload = buildCurrentCoolingPayload({ curveEnabled: coolingCurveEnabled });
+    await persistCoolingPayload(
+      payload,
+      'cooling-curve-message',
+      coolingCurveEnabled ? 'coolingCurveEnabledMsg' : 'coolingCurveDisabledMsg'
+    );
+  }
+
+  async function applyLiveCoolingPwm(event) {
+    event.preventDefault();
+    if (coolingLivePwmBusy) return;
+    const raw = Number($('cooling-live-pwm-input')?.value);
+    if (!Number.isInteger(raw) || raw < CURVE_PWM_MIN || raw > CURVE_PWM_MAX) {
+      text('cooling-live-pwm-message', t('coolingLivePwmValidation'));
+      return;
+    }
+    coolingLivePwmBusy = true;
     renderCoolingCard();
-    text('cooling-save-message', '');
+    text('cooling-live-pwm-message', '');
     try {
-      const updated = await apiJson(coolingApiPath, {
+      const result = await apiJson(coolingPwmApiPath, {
         method: 'POST',
-        body: {
-          mode,
-          min_fan_rpm: minFanRpm,
-          min_fan_pwm: minFanPwm,
-          manual_pwm: manualPwm,
-          fan_curve: fanCurve
-        }
+        body: { pwm: raw }
       });
-      coolingSnapshot = updated;
-      coolingFormDirty = false;
-      text('cooling-save-message', t('coolingSaved'));
-      if (typeof loadAuthStatus === 'function') void loadAuthStatus(false);
+      coolingLivePwmDirty = false;
+      if (coolingSnapshot && typeof result?.fan_pwm === 'number') {
+        coolingSnapshot.fan_pwm = result.fan_pwm;
+      } else if (coolingSnapshot) {
+        coolingSnapshot.fan_pwm = raw;
+      }
+      text('cooling-live-pwm-message', t('coolingLivePwmApplied', { pwm: String(raw) }));
+      void loadCooling(false);
     } catch (error) {
-      text('cooling-save-message', error.detail || (error.status === 401 || error.status === 403
-        ? t('updateSignInFailed') : t('coolingSaveFailed')));
+      text('cooling-live-pwm-message', error.detail || (error.status === 401 || error.status === 403
+        ? t('updateSignInFailed') : t('coolingLivePwmFailed')));
     } finally {
-      coolingBusy = false;
+      coolingLivePwmBusy = false;
       renderCoolingCard();
     }
   }
@@ -1427,7 +2134,7 @@
     const sshKeyForm = $('ssh-add-key-form');
     if (sshKeyForm) sshKeyForm.addEventListener('submit', event => void addSshKey(event));
 
-    // Cooling control panel
+    // Cooling tab & curve controls
     const coolingSignIn = $('cooling-sign-in-btn');
     if (coolingSignIn) coolingSignIn.addEventListener('click', () => void triggerSignIn('cooling-save-message'));
     const coolingForm = $('cooling-control-form');
@@ -1438,8 +2145,31 @@
     }
     const coolingMode = $('cooling-mode-select');
     if (coolingMode) coolingMode.addEventListener('change', updateCoolingModeHint);
-    const manualToggle = $('cooling-manual-toggle');
-    if (manualToggle) manualToggle.addEventListener('change', syncManualPwmState);
+    const refreshFormBtn = $('cooling-refresh-form-btn');
+    if (refreshFormBtn) {
+      refreshFormBtn.addEventListener('click', () => {
+        coolingFormDirty = false;
+        coolingCurveDirty = false;
+        coolingLivePwmDirty = false;
+        text('cooling-save-message', '');
+        text('cooling-curve-message', '');
+        text('cooling-live-pwm-message', '');
+        void loadCooling(false);
+      });
+    }
+    const addPointBtn = $('cooling-curve-add-btn');
+    if (addPointBtn) addPointBtn.addEventListener('click', addCoolingCurvePoint);
+    const curveSaveBtn = $('cooling-curve-save-btn');
+    if (curveSaveBtn) curveSaveBtn.addEventListener('click', () => void saveCoolingCurve());
+    const curveToggleBtn = $('cooling-curve-toggle-btn');
+    if (curveToggleBtn) curveToggleBtn.addEventListener('click', () => void toggleCoolingCurve());
+    const livePwmForm = $('cooling-live-pwm-form');
+    if (livePwmForm) {
+      livePwmForm.addEventListener('submit', event => void applyLiveCoolingPwm(event));
+    }
+    const livePwmInput = $('cooling-live-pwm-input');
+    if (livePwmInput) livePwmInput.addEventListener('input', () => { coolingLivePwmDirty = true; });
+    bindCoolingCurveDrag();
   }
 
   window.renderInitialPasswordBanner = renderInitialPasswordBanner;
@@ -1449,6 +2179,7 @@
   window.toggleCatalogSolution = toggleCatalogSolution;
   window.loadSshService = loadSshService;
   window.loadCooling = loadCooling;
+  window.renderCoolingCard = renderCoolingCard;
   window.getCoolingSnapshot = () => coolingSnapshot;
   window.bindServices = bindServices;
 })();

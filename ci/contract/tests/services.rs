@@ -660,7 +660,7 @@ fn actual_services_preview_providers_and_public_boundary() {
     for (path, want) in [
         (
             "/style.css",
-            "53dcff2c90a3609362f9c539cb7830fdd74c697982dd501f576a898ed5f27617",
+            "dab1dc00df1d940dac7096eb1312f532bfa501b903ba1451d1d0dc9e67c2076f",
         ),
         (
             "/theme.js",
