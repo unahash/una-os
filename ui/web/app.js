@@ -521,7 +521,14 @@ function renderNandStorageCard() {
     const parts = Array.isArray(nand.partitions) ? nand.partitions : [];
     for (const part of parts) {
       const isTarget = Boolean(part.is_ota_target || (targetDev && part.device === targetDev));
-      const tr = element('tr', isTarget ? 'is-ota-target' : '');
+      const lowerName = String(part.name || '').toLowerCase();
+      const isConfig = !isTarget && Boolean(
+        part.is_config
+        || part.device === '/dev/mtd2'
+        || lowerName === 'configs'
+        || lowerName === 'config'
+      );
+      const tr = element('tr', isTarget ? 'is-ota-target' : isConfig ? 'is-config-part' : '');
       const devTd = element('td');
       devTd.append(element('code', '', part.device || '—'));
       const nameTd = element('td', '', part.name || '—');
@@ -530,11 +537,67 @@ function renderNandStorageCard() {
       const roleTd = element('td');
       if (isTarget) {
         roleTd.append(element('span', 'tag tag-accent', t('nandRoleOtaTarget')));
+      } else if (isConfig) {
+        roleTd.append(element('span', 'tag tag-info', t('nandRoleConfigModules')));
       } else {
         roleTd.append(element('span', 'muted', t('nandRoleSystem')));
       }
       tr.append(devTd, nameTd, sizeTd, eraseTd, roleTd);
       tbody.append(tr);
+    }
+  }
+
+  const configBox = $('nand-config-storage-box');
+  if (configBox) {
+    const cs = nand.config_storage;
+    const hasConfigStorage = Boolean(cs && typeof cs === 'object');
+    configBox.hidden = !hasConfigStorage;
+    if (hasConfigStorage) {
+      const mountPath = cs.mount_path || cs.path || '/config';
+      const devPath = cs.device || '/dev/mtd2';
+      const totalBytes = Number(cs.total_bytes ?? cs.capacity_bytes ?? 0);
+      const usedBytes = Number(cs.used_bytes ?? 0);
+      const freeBytes = Number(cs.free_bytes ?? cs.available_bytes ?? Math.max(0, totalBytes - usedBytes));
+      const pct = totalBytes > 0
+        ? Math.min(100, Math.max(usedBytes > 0 ? 2 : 0, Math.round((usedBytes / totalBytes) * 100)))
+        : 0;
+      if ($('nand-config-storage-title')) {
+        text('nand-config-storage-title', t('nandConfigStorageTitle', { mount: mountPath, device: devPath }));
+      }
+      if ($('nand-config-storage-usage')) {
+        text('nand-config-storage-usage', t('nandConfigUsageSummary', {
+          used: formatByteSize(usedBytes),
+          total: formatByteSize(totalBytes),
+          free: formatByteSize(freeBytes)
+        }));
+      }
+      const fill = $('nand-config-usage-fill');
+      if (fill) {
+        fill.style.width = `${pct}%`;
+        fill.className = `nand-usage-fill${pct >= 92 ? ' is-danger' : pct >= 80 ? ' is-warn' : ''}`;
+      }
+      const filesWrap = $('nand-config-files-list');
+      if (filesWrap) {
+        filesWrap.replaceChildren();
+        const rawFiles = Array.isArray(cs.files) ? cs.files
+          : Array.isArray(cs.entries) ? cs.entries : [];
+        if (rawFiles.length) {
+          for (const entry of rawFiles) {
+            const rawName = typeof entry === 'string' ? entry : (entry?.name || entry?.path || '');
+            if (!rawName) continue;
+            const baseName = rawName.split('/').pop() || rawName;
+            const sizeBytes = typeof entry === 'object' ? (entry.size_bytes ?? entry.size ?? null) : null;
+            const pill = element('span', 'nand-file-pill');
+            pill.append(element('code', '', baseName));
+            if (sizeBytes !== null && Number.isFinite(Number(sizeBytes))) {
+              pill.append(element('span', 'muted tabular-nums', formatByteSize(Number(sizeBytes))));
+            }
+            filesWrap.append(pill);
+          }
+        } else {
+          filesWrap.append(element('span', 'muted', t('nandConfigFilesEmpty')));
+        }
+      }
     }
   }
 }
@@ -1052,6 +1115,7 @@ function renderSummary({ widgets: contributions, observedAt }, unavailable = fal
   }
   renderDeviceViews();
   renderSummarySources(contributions, unavailable);
+  if (main.dataset.view === 'cooling' && typeof renderCoolingCard === 'function') renderCoolingCard();
 
   const widgets = $('summary-widgets');
   widgets.replaceChildren();
@@ -1169,17 +1233,22 @@ async function load(name) {
 }
 
 let telemetryHistoryLoading = false;
+let telemetryHistorySeq = 0;
 
-async function loadTelemetryHistory() {
-  if (telemetryHistoryLoading || typeof overviewHistory?.ingestTelemetryHistory !== 'function') return;
+async function loadTelemetryHistory(force = false) {
+  if (typeof overviewHistory?.ingestTelemetryHistory !== 'function') return;
+  if (telemetryHistoryLoading && !force) return;
   telemetryHistoryLoading = true;
+  const seq = ++telemetryHistorySeq;
+  const win = typeof overviewHistory?.getWindow === 'function' ? overviewHistory.getWindow() : '1h';
   try {
-    const response = await fetch('/api/v1/telemetry/history', {
+    const response = await fetch(`/api/v1/telemetry/history?window=${encodeURIComponent(win)}`, {
       cache: 'no-store',
       credentials: 'same-origin',
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       headers: { Accept: 'application/json' }
     });
+    if (seq !== telemetryHistorySeq) return;
     if (response.status === 503) {
       const err = await response.json().catch(() => null);
       if (err?.error === 'module_unavailable' || err?.error?.code === 'module_unavailable') {
@@ -1189,14 +1258,16 @@ async function loadTelemetryHistory() {
     }
     if (!response.ok) return;
     const data = await response.json().catch(() => null);
+    if (seq !== telemetryHistorySeq) return;
     overviewHistory.setTelemetryModuleUnavailable(false);
-    if (data) overviewHistory.ingestTelemetryHistory(data);
+    if (data) overviewHistory.ingestTelemetryHistory(data, win);
   } catch {
     // Keep live summary points if history endpoint is temporarily unreachable.
   } finally {
-    telemetryHistoryLoading = false;
+    if (seq === telemetryHistorySeq) telemetryHistoryLoading = false;
   }
 }
+window.loadTelemetryHistory = loadTelemetryHistory;
 
 function refresh() {
   if (document.hidden) return;
@@ -1306,6 +1377,7 @@ function restoreView() {
   text('page-title', activeView.title);
   text('page-description', activeView.description);
   if (name === 'summary') overviewHistory.render();
+  if (name === 'pools' && typeof window.maybeAutoProbePools === 'function') window.maybeAutoProbePools();
   renderConnection();
   refresh();
 }

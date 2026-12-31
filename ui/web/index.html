@@ -327,14 +327,15 @@
         <div class="chart-footer">
           <div class="chart-legend" id="chart-legend"></div>
           <span id="history-range">—</span>
-          <label class="history-window" for="history-window">{{ catalog.get("historyPeriod") }}
-            <select id="history-window">
-              <option value="5">{{ catalog.get("history5Minutes") }}</option>
-              <option value="15" selected>{{ catalog.get("history15Minutes") }}</option>
-              <option value="30">{{ catalog.get("history30Minutes") }}</option>
-              <option value="60">{{ catalog.get("history1Hour") }}</option>
-            </select>
-          </label>
+          <div class="history-window-group">
+            <span class="muted">{{ catalog.get("historyPeriod") }}</span>
+            <div class="segmented history-window-tabs" id="history-window" role="group" aria-label="{{ catalog.get("historyPeriod") }}">
+              <button type="button" data-history-window="1h" class="active" aria-pressed="true">{{ catalog.get("historyWindow1h") }}</button>
+              <button type="button" data-history-window="4h" aria-pressed="false">{{ catalog.get("historyWindow4h") }}</button>
+              <button type="button" data-history-window="24h" aria-pressed="false">{{ catalog.get("historyWindow24h") }}</button>
+              <button type="button" data-history-window="all" aria-pressed="false">{{ catalog.get("historyWindowAll") }}</button>
+            </div>
+          </div>
         </div>
       </article>
       <section class="controller-resources" id="controller-resources" aria-labelledby="resources-title">
@@ -640,10 +641,17 @@
         <div class="panel-heading"><h2 id="pools-config-title">{{ catalog.get("poolsConfigTitle") }}</h2></div>
         <div class="settings-body">
           <div class="pool-builder">
-            <div class="segmented pool-mode-tabs" role="group" aria-label="{{ catalog.get("poolModeLabel") }}">
-              <button type="button" id="pool-mode-tab-direct" class="active" aria-selected="true">{{ catalog.get("poolModeDirect") }}</button>
-              <button type="button" id="pool-mode-tab-una-pool" aria-selected="false">{{ catalog.get("poolModeUnaPool") }}</button>
-              <button type="button" id="pool-mode-tab-una-proxy" aria-selected="false">{{ catalog.get("poolModeUnaProxy") }}</button>
+            <div class="pool-builder-topbar">
+              <div class="segmented pool-mode-tabs" role="group" aria-label="{{ catalog.get("poolModeLabel") }}">
+                <button type="button" id="pool-mode-tab-direct" class="active" aria-selected="true">{{ catalog.get("poolModeDirect") }}</button>
+                <button type="button" id="pool-mode-tab-una-pool" aria-selected="false">{{ catalog.get("poolModeUnaPool") }}</button>
+                <button type="button" id="pool-mode-tab-una-proxy" aria-selected="false">{{ catalog.get("poolModeUnaProxy") }}</button>
+                <button type="button" id="pool-mode-tab-custom-proxy" aria-selected="false">{{ catalog.get("poolModeCustomProxy") }}</button>
+              </div>
+              <div class="pool-probe-controls">
+                <button type="button" class="secondary-button btn-sm" id="pools-probe-btn">{{ catalog.get("poolProbeBtn") }}</button>
+                <span class="muted pool-probe-status" id="pools-probe-status" role="status" aria-live="polite"></span>
+              </div>
             </div>
             <div class="pool-mode-panel" id="pool-mode-direct">
               <div class="settings-fields pool-builder-fields">
@@ -671,6 +679,7 @@
             </div>
             <div class="pool-mode-panel" id="pool-mode-una-pool" hidden>
               <p class="field-hint">{{ catalog.get("poolUnaPoolDesc") }}</p>
+              <div class="pool-region-latency-row" id="una-pool-region-badges" aria-label="{{ catalog.get("poolUnaRegionLabel") }}"></div>
               <div class="settings-fields pool-builder-fields">
                 <label>{{ catalog.get("poolUnaRegionLabel") }}
                   <select id="una-pool-region">
@@ -703,18 +712,19 @@
             </div>
             <div class="pool-mode-panel" id="pool-mode-una-proxy" hidden>
               <p class="field-hint">{{ catalog.get("poolUnaProxyDesc") }}</p>
+              <div class="pool-region-latency-row" id="una-proxy-region-badges" aria-label="{{ catalog.get("poolUnaRegionLabel") }}"></div>
               <div class="settings-fields pool-builder-fields">
                 <label>{{ catalog.get("poolUnaRegionLabel") }}
                   <select id="una-proxy-region">
-                    <option value="ru">RU (ru-pool.unahash.com:3333)</option>
-                    <option value="eu">EU (eu-pool.unahash.com:3333)</option>
-                    <option value="us">US (us-pool.unahash.com:3333)</option>
+                    <option value="ru" selected>RU (wss://ru-pool.unahash.com:443)</option>
+                    <option value="eu">EU (wss://eu-pool.unahash.com:443)</option>
+                    <option value="us">US (wss://us-pool.unahash.com:443)</option>
                   </select>
                 </label>
                 <label>{{ catalog.get("poolProxyUpstreamLabel") }}
                   <select id="una-proxy-upstream">
+                    <option value="kryptex" selected>Kryptex</option>
                     <option value="viabtc">ViaBTC</option>
-                    <option value="kryptex">Kryptex</option>
                     <option value="f2pool">F2Pool</option>
                     <option value="luxor">Luxor</option>
                     <option value="2miners">2Miners ZEC</option>
@@ -741,11 +751,47 @@
                 <p class="muted" id="una-proxy-message" role="status" aria-live="polite"></p>
               </div>
             </div>
+            <div class="pool-mode-panel" id="pool-mode-custom-proxy" hidden>
+              <p class="field-hint">{{ catalog.get("poolCustomProxyDesc") }}</p>
+              <div class="settings-fields pool-builder-fields">
+                <label>{{ catalog.get("poolCustomProxyEndpointLabel") }}
+                  <input id="custom-proxy-endpoint" type="text" autocomplete="off" spellcheck="false" placeholder="wss://my-proxy.example.com:443/zec/proxy/kryptex">
+                </label>
+                <label>{{ catalog.get("poolProxyUpstreamLabel") }}
+                  <select id="custom-proxy-alias-select">
+                    <option value="kryptex" selected>Kryptex (kryptex)</option>
+                    <option value="viabtc">ViaBTC (viabtc)</option>
+                    <option value="f2pool">F2Pool (f2pool)</option>
+                    <option value="2miners">2Miners (2miners)</option>
+                    <option value="2miners-solo">2Miners SOLO (2miners-solo)</option>
+                    <option value="luxor">Luxor (luxor)</option>
+                    <option value="custom">{{ catalog.get("poolTemplateCustom") }}</option>
+                  </select>
+                </label>
+                <label id="custom-proxy-alias-custom-wrap" hidden>{{ catalog.get("poolCustomProxyAliasLabel") }}
+                  <input id="custom-proxy-alias-custom" type="text" autocomplete="off" spellcheck="false" placeholder="my-pool">
+                </label>
+                <label>{{ catalog.get("poolProxyAccountLabel") }}
+                  <input id="custom-proxy-account" type="text" autocomplete="off" spellcheck="false" placeholder="account / t1...">
+                </label>
+                <label>{{ catalog.get("poolUnaWorkerNameLabel") }}
+                  <input id="custom-proxy-worker" type="text" autocomplete="off" spellcheck="false" value="z15e" placeholder="z15e">
+                </label>
+              </div>
+              <div class="pool-builder-preview">
+                <span class="muted">{{ catalog.get("poolPreviewLabel") }}</span>
+                <code id="custom-proxy-preview"></code>
+              </div>
+              <div class="pool-template-controls">
+                <button type="button" class="secondary-button" id="custom-proxy-apply">{{ catalog.get("poolBuilderFillSlots") }}</button>
+                <p class="muted" id="custom-proxy-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
           </div>
           <form id="pools-config-form" novalidate>
             <div class="pool-settings-grid">
               <fieldset class="pool-editor">
-                <legend>{{ catalog.get("poolPrimary") }}</legend>
+                <legend class="pool-slot-legend"><span>{{ catalog.get("poolPrimary") }}</span><span class="pool-slot-latency" id="pool-slot-latency-0" hidden></span></legend>
                 <div class="settings-fields">
                   <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-0" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://ru-pool.unahash.com:3333"></label>
                   <label>{{ catalog.get("poolWorkerLabel") }}<input id="pool-worker-0" type="text" autocomplete="off" spellcheck="false" placeholder="t1Wallet.rig1"></label>
@@ -753,7 +799,7 @@
                 </div>
               </fieldset>
               <fieldset class="pool-editor">
-                <legend>{{ catalog.get("poolBackup1") }}</legend>
+                <legend class="pool-slot-legend"><span>{{ catalog.get("poolBackup1") }}</span><span class="pool-slot-latency" id="pool-slot-latency-1" hidden></span></legend>
                 <div class="settings-fields">
                   <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-1" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://..."></label>
                   <label>{{ catalog.get("poolWorkerLabel") }}<input id="pool-worker-1" type="text" autocomplete="off" spellcheck="false"></label>
@@ -761,7 +807,7 @@
                 </div>
               </fieldset>
               <fieldset class="pool-editor">
-                <legend>{{ catalog.get("poolBackup2") }}</legend>
+                <legend class="pool-slot-legend"><span>{{ catalog.get("poolBackup2") }}</span><span class="pool-slot-latency" id="pool-slot-latency-2" hidden></span></legend>
                 <div class="settings-fields">
                   <label>{{ catalog.get("poolUrlLabel") }}<input id="pool-url-2" type="text" autocomplete="off" spellcheck="false" placeholder="stratum+tcp://..."></label>
                   <label>{{ catalog.get("poolWorkerLabel") }}<input id="pool-worker-2" type="text" autocomplete="off" spellcheck="false"></label>
@@ -938,11 +984,11 @@
         </div>
       </article>
       <div id="cooling-workspace" class="settings-stack" hidden>
-        <article class="panel settings-card cooling-curve-card" id="cooling-curve-card" aria-labelledby="cooling-curve-card-title">
+        <article class="panel settings-card cooling-modes-card" id="cooling-modes-card" aria-labelledby="cooling-modes-title">
           <div class="panel-heading">
             <div>
-              <h2 id="cooling-curve-card-title">{{ catalog.get("coolingCurveCardTitle") }}</h2>
-              <p class="muted cooling-live-readout" id="cooling-curve-live-readout">{{ catalog.get("coolingCurveDragHint") }}</p>
+              <h2 id="cooling-modes-title">{{ catalog.get("coolingModeSelectorTitle") }}</h2>
+              <p class="muted">{{ catalog.get("coolingModeSelectorSubtitle") }}</p>
             </div>
             <div class="cooling-heading-badges">
               <span class="tag" id="cooling-active-mode-badge">—</span>
@@ -950,9 +996,63 @@
             </div>
           </div>
           <div class="settings-body">
+            <div class="cooling-mode-cards" role="group" aria-label="{{ catalog.get("coolingModeSelectorTitle") }}">
+              <button type="button" class="cooling-mode-card is-active" data-cooling-ui-mode="curve" aria-pressed="true">
+                <div class="cooling-mode-card-head">
+                  <span class="cooling-mode-card-icon tone-accent" aria-hidden="true"><svg><use href="#activity"/></svg></span>
+                  <strong>{{ catalog.get("coolingUiModeCurveTitle") }}</strong>
+                  <span class="cooling-mode-check" aria-hidden="true">✓</span>
+                </div>
+                <p class="muted">{{ catalog.get("coolingUiModeCurveDesc") }}</p>
+              </button>
+              <button type="button" class="cooling-mode-card" data-cooling-ui-mode="manual" aria-pressed="false">
+                <div class="cooling-mode-card-head">
+                  <span class="cooling-mode-card-icon tone-amber" aria-hidden="true"><svg><use href="#sliders"/></svg></span>
+                  <strong>{{ catalog.get("coolingUiModeManualTitle") }}</strong>
+                  <span class="cooling-mode-check" aria-hidden="true">✓</span>
+                </div>
+                <p class="muted">{{ catalog.get("coolingUiModeManualDesc") }}</p>
+              </button>
+              <button type="button" class="cooling-mode-card" data-cooling-ui-mode="external" aria-pressed="false">
+                <div class="cooling-mode-card-head">
+                  <span class="cooling-mode-card-icon tone-violet" aria-hidden="true"><svg><use href="#shield"/></svg></span>
+                  <strong>{{ catalog.get("coolingUiModeExternalTitle") }}</strong>
+                  <span class="cooling-mode-check" aria-hidden="true">✓</span>
+                </div>
+                <p class="muted">{{ catalog.get("coolingUiModeExternalDesc") }}</p>
+              </button>
+            </div>
+            <div class="cooling-manual-pwm-panel" id="cooling-manual-pwm-panel" hidden>
+              <div class="cooling-manual-pwm-head">
+                <label for="cooling-manual-pwm-input">{{ catalog.get("coolingManualPwmFixedLabel") }}</label>
+                <strong class="tabular-nums" id="cooling-manual-pwm-value">60%</strong>
+              </div>
+              <div class="cooling-manual-pwm-controls">
+                <input id="cooling-manual-pwm-range" type="range" min="20" max="100" step="1" value="60">
+                <input id="cooling-manual-pwm-input" type="number" min="20" max="100" step="1" value="60" class="tabular-nums">
+              </div>
+            </div>
+            <div class="cooling-external-note-box" id="cooling-external-note-box" hidden>
+              <span class="tag tag-warning">{{ catalog.get("coolingExternalNoTachBadge") }}</span>
+              <p class="muted">{{ catalog.get("coolingUiModeExternalBanner") }}</p>
+            </div>
+            <div class="form-actions cooling-mode-actions">
+              <button type="button" class="primary-button" id="cooling-mode-save-btn">{{ catalog.get("coolingSaveModeBtn") }}</button>
+              <p id="cooling-mode-save-message" class="cooling-status-msg" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </article>
+        <article class="panel settings-card cooling-curve-card" id="cooling-curve-card" aria-labelledby="cooling-curve-card-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="cooling-curve-card-title">{{ catalog.get("coolingCurveCardTitle") }}</h2>
+              <p class="muted cooling-live-readout" id="cooling-curve-live-readout">{{ catalog.get("coolingCurveDragHint") }}</p>
+            </div>
+          </div>
+          <div class="settings-body">
             <div class="cooling-curve-layout">
               <div class="cooling-curve-chart-wrap">
-                <svg id="cooling-curve-svg" class="cooling-curve-svg" viewBox="0 0 560 280" role="img" aria-label="{{ catalog.get("coolingCurveCardTitle") }}"></svg>
+                <svg id="cooling-curve-svg" class="cooling-curve-svg" viewBox="0 0 560 292" role="img" aria-label="{{ catalog.get("coolingCurveCardTitle") }}"></svg>
               </div>
               <div class="cooling-curve-points-panel">
                 <div class="cooling-curve-points-head">
@@ -1361,65 +1461,69 @@
       </div>
     </section>
     <section class="view settings-panel{% if system %} active{% endif %}" id="view-system" aria-labelledby="page-title" aria-busy="true">
-      <div class="settings-columns">
-        <article class="panel settings-card" id="system-controller">
-          <div class="panel-heading"><h2>{{ catalog.get("controllerAndFirmware") }}</h2></div>
-          <dl class="settings-pairs" id="device-system"></dl>
-          <p class="settings-body board-connect-note" id="system-empty" hidden>{{ catalog.get("noReadings") }}</p>
-        </article>
-        <article class="panel settings-card" id="device-selection-panel" hidden>
-          <div class="panel-heading"><h2>{{ catalog.get("device") }}</h2></div>
-          <dl class="settings-pairs" id="device-selection-details"></dl>
-        </article>
-        <article class="panel settings-card" id="auth-card" aria-labelledby="auth-card-title" hidden>
-          <div class="panel-heading">
-            <h2 id="auth-card-title">{{ catalog.get("deviceAccessTitle") }}</h2>
-            <span class="tag" id="auth-initial-badge" hidden>{{ catalog.get("authDefaultPasswordBadge") }}</span>
-          </div>
-          <div class="settings-body" id="auth-signin-box" hidden>
-            <p class="muted">{{ catalog.get("authSignInHint") }}</p>
-            <div class="form-actions">
-              <button type="button" class="secondary-button" id="auth-sign-in-button">{{ catalog.get("authSignIn") }}</button>
-              <p id="auth-signin-message" role="status" aria-live="polite"></p>
+      <div class="system-columns">
+        <div class="system-col-stack">
+          <article class="panel settings-card" id="system-controller">
+            <div class="panel-heading"><h2>{{ catalog.get("controllerAndFirmware") }}</h2></div>
+            <dl class="settings-pairs" id="device-system"></dl>
+            <p class="settings-body board-connect-note" id="system-empty" hidden>{{ catalog.get("noReadings") }}</p>
+          </article>
+          <article class="panel settings-card" id="device-selection-panel" hidden>
+            <div class="panel-heading"><h2>{{ catalog.get("device") }}</h2></div>
+            <dl class="settings-pairs" id="device-selection-details"></dl>
+          </article>
+          <article class="panel settings-card" id="system-ssh-shortcut-card" aria-labelledby="system-ssh-shortcut-title">
+            <div class="panel-heading">
+              <h2 id="system-ssh-shortcut-title">{{ catalog.get("sshServiceTitle") }}</h2>
             </div>
-          </div>
-          <div class="settings-body" id="auth-account-box" hidden>
-            <p class="muted">{{ catalog.get("authSignedInAs") }} <strong id="auth-username">—</strong></p>
-            <p class="notice" id="auth-default-warning" hidden>{{ catalog.get("authDefaultPasswordWarning") }}</p>
-            <form id="auth-password-form" novalidate>
-              <div class="settings-fields auth-password-fields">
-                <label>{{ catalog.get("authNewPasswordLabel") }}<input id="auth-new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
-                <label>{{ catalog.get("authConfirmPasswordLabel") }}<input id="auth-confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
-              </div>
+            <div class="settings-body">
+              <p class="muted" id="system-ssh-summary">{{ catalog.get("sshManageInUnaHint") }}</p>
               <div class="form-actions">
-                <button type="submit" class="secondary-button" id="auth-password-save">{{ catalog.get("authSavePassword") }}</button>
-                <a class="text-button" href="{{ users_link }}" data-goto="users">{{ catalog.get("usersManageLink") }}</a>
-                <p id="auth-password-message" role="status" aria-live="polite"></p>
+                <a class="secondary-button" href="{{ components_ssh_link }}" data-goto="components" data-una-tab="ssh">{{ catalog.get("catalogConfigureSsh") }}</a>
               </div>
-            </form>
-          </div>
-        </article>
-        <article class="panel settings-card" id="system-reboot-card" aria-labelledby="system-reboot-title" hidden>
-          <div class="panel-heading"><h2 id="system-reboot-title">{{ catalog.get("systemRebootTitle") }}</h2></div>
-          <div class="settings-body">
-            <p class="muted">{{ catalog.get("systemRebootHint") }}</p>
-            <div class="form-actions">
-              <button type="button" class="secondary-button danger-button" id="system-reboot-button">{{ catalog.get("systemRebootButton") }}</button>
-              <p id="system-reboot-message" role="status" aria-live="polite"></p>
             </div>
-          </div>
-        </article>
-        <article class="panel settings-card" id="system-ssh-shortcut-card" aria-labelledby="system-ssh-shortcut-title">
-          <div class="panel-heading">
-            <h2 id="system-ssh-shortcut-title">{{ catalog.get("sshServiceTitle") }}</h2>
-          </div>
-          <div class="settings-body">
-            <p class="muted" id="system-ssh-summary">{{ catalog.get("sshManageInUnaHint") }}</p>
-            <div class="form-actions">
-              <a class="secondary-button" href="{{ components_ssh_link }}" data-goto="components" data-una-tab="ssh">{{ catalog.get("catalogConfigureSsh") }}</a>
+          </article>
+        </div>
+        <div class="system-col-stack">
+          <article class="panel settings-card" id="auth-card" aria-labelledby="auth-card-title" hidden>
+            <div class="panel-heading">
+              <h2 id="auth-card-title">{{ catalog.get("deviceAccessTitle") }}</h2>
+              <span class="tag" id="auth-initial-badge" hidden>{{ catalog.get("authDefaultPasswordBadge") }}</span>
             </div>
-          </div>
-        </article>
+            <div class="settings-body" id="auth-signin-box" hidden>
+              <p class="muted">{{ catalog.get("authSignInHint") }}</p>
+              <div class="form-actions">
+                <button type="button" class="secondary-button" id="auth-sign-in-button">{{ catalog.get("authSignIn") }}</button>
+                <p id="auth-signin-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+            <div class="settings-body" id="auth-account-box" hidden>
+              <p class="muted">{{ catalog.get("authSignedInAs") }} <strong id="auth-username">—</strong></p>
+              <p class="notice" id="auth-default-warning" hidden>{{ catalog.get("authDefaultPasswordWarning") }}</p>
+              <form id="auth-password-form" novalidate>
+                <div class="settings-fields auth-password-fields">
+                  <label>{{ catalog.get("authNewPasswordLabel") }}<input id="auth-new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+                  <label>{{ catalog.get("authConfirmPasswordLabel") }}<input id="auth-confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="secondary-button" id="auth-password-save">{{ catalog.get("authSavePassword") }}</button>
+                  <a class="text-button" href="{{ users_link }}" data-goto="users">{{ catalog.get("usersManageLink") }}</a>
+                  <p id="auth-password-message" role="status" aria-live="polite"></p>
+                </div>
+              </form>
+            </div>
+          </article>
+          <article class="panel settings-card" id="system-reboot-card" aria-labelledby="system-reboot-title" hidden>
+            <div class="panel-heading"><h2 id="system-reboot-title">{{ catalog.get("systemRebootTitle") }}</h2></div>
+            <div class="settings-body">
+              <p class="muted">{{ catalog.get("systemRebootHint") }}</p>
+              <div class="form-actions">
+                <button type="button" class="secondary-button danger-button" id="system-reboot-button">{{ catalog.get("systemRebootButton") }}</button>
+                <p id="system-reboot-message" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
     <section class="view settings-panel users-view{% if users %} active{% endif %}" id="view-users" aria-labelledby="page-title" aria-busy="true">
@@ -1851,6 +1955,16 @@
                     <tbody id="nand-partitions-body"></tbody>
                   </table>
                 </div>
+                <div class="nand-config-storage-box" id="nand-config-storage-box" hidden>
+                  <div class="nand-config-storage-head">
+                    <strong id="nand-config-storage-title"></strong>
+                    <span class="muted tabular-nums" id="nand-config-storage-usage">—</span>
+                  </div>
+                  <div class="nand-usage-track" aria-hidden="true">
+                    <div class="nand-usage-fill" id="nand-config-usage-fill"></div>
+                  </div>
+                  <div class="nand-config-files-list" id="nand-config-files-list"></div>
+                </div>
                 <dl class="nand-summary-grid">
                   <div class="nand-summary-item">
                     <dt>{{ catalog.get("nandTargetDeviceLabel") }}</dt>
@@ -2014,6 +2128,13 @@
             <div class="module-live-stat"><span class="muted">{{ catalog.get("plugVoltageCurrentLabel") }}</span><strong class="tabular-nums" id="smartlife-live-va">—</strong></div>
             <div class="module-live-stat"><span class="muted">{{ catalog.get("plugTodayLabel") }}</span><strong class="tabular-nums" id="smartlife-live-today">—</strong></div>
             <div class="module-live-stat"><span class="muted">{{ catalog.get("smartlifeTempRelayLabel") }}</span><strong class="tabular-nums" id="smartlife-live-extra">—</strong></div>
+          </div>
+          <div class="energy-discover-box">
+            <div class="energy-discover-head">
+              <button type="button" class="secondary-button btn-sm" id="smartlife-discover-btn">{{ catalog.get("smartlifeDiscoverBtn") }}</button>
+              <span class="muted" id="smartlife-discover-status" role="status" aria-live="polite"></span>
+            </div>
+            <div class="energy-discovered-list" id="smartlife-discovered-list" hidden></div>
           </div>
           <form id="smartlife-config-form" class="module-config-form" novalidate>
             <div class="settings-fields module-config-fields">

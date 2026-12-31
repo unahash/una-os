@@ -304,6 +304,9 @@ mod tests {
     fn api_proxy_allowlist_blocks_internal_and_unconfigured_demo_routes() {
         assert!(is_allowed_api_path("/api/v1/overview/summary", false));
         assert!(is_allowed_api_path("/api/v1/pools", false));
+        assert!(is_allowed_api_path("/api/v1/pools/probe", false));
+        assert!(is_allowed_api_path("/api/v1/smartlife/discover", false));
+        assert!(is_allowed_api_path("/api/v1/telemetry/history", false));
         assert!(is_allowed_api_path("/api/v1/operating/settings", false));
         assert!(!is_allowed_api_path(
             "/api/internal/board-support/operator-auth",

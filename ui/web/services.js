@@ -10,6 +10,7 @@
   const energyTestApiPath = '/api/v1/energy/test';
   const smartlifeSettingsApiPath = '/api/v1/smartlife/settings';
   const smartlifeStatusApiPath = '/api/v1/smartlife/status';
+  const smartlifeDiscoverApiPath = '/api/v1/smartlife/discover';
   const smartlifeTestApiPath = '/api/v1/smartlife/test';
   const coolingApiPath = '/api/v1/cooling';
   const coolingPwmApiPath = '/api/v1/cooling/pwm';
@@ -44,6 +45,7 @@
   let smartlifeSettings = null;
   let smartlifeStatus = null;
   let smartlifeBusy = false;
+  let smartlifeDiscoverBusy = false;
 
   let mcpSnapshot = null;
   let mcpRevealedToken = '';
@@ -60,6 +62,7 @@
     { temp_c: 75, pwm: 100 }
   ];
   let coolingCurveEnabled = true;
+  let coolingUiMode = 'curve';
   let coolingCurveDirty = false;
   let coolingDragIndex = -1;
   let coolingLivePwmBusy = false;
@@ -1495,7 +1498,55 @@
     }
     if ($('smartlife-save-btn')) $('smartlife-save-btn').disabled = smartlifeBusy || !isAdmin;
     if ($('smartlife-test-btn')) $('smartlife-test-btn').disabled = smartlifeBusy || !isAdmin;
+    if ($('smartlife-discover-btn')) $('smartlife-discover-btn').disabled = smartlifeDiscoverBusy || smartlifeBusy || !isAdmin;
     if ($('smartlife-uninstall-btn')) $('smartlife-uninstall-btn').disabled = smartlifeBusy || !isAdmin;
+  }
+
+  async function discoverSmartlifeDevices() {
+    if (smartlifeDiscoverBusy) return;
+    smartlifeDiscoverBusy = true;
+    renderSmartlifeDialog(false);
+    text('smartlife-discover-status', t('smartlifeDiscoverScanning'));
+    const list = $('smartlife-discovered-list');
+    if (list) {
+      list.replaceChildren();
+      list.hidden = true;
+    }
+    try {
+      const res = await apiJson(smartlifeDiscoverApiPath, { method: 'POST', body: {}, timeoutMs: 18000 });
+      const devices = Array.isArray(res?.devices) ? res.devices : (Array.isArray(res) ? res : []);
+      if (!devices.length) {
+        text('smartlife-discover-status', t('smartlifeDiscoverEmpty'));
+      } else {
+        text('smartlife-discover-status', t('smartlifeDiscoverFound', { count: String(devices.length) }));
+        if (list) {
+          list.hidden = false;
+          for (const dev of devices) {
+            const devId = String(dev.device_id || dev.gwId || dev.id || '').trim();
+            const ip = String(dev.ip || dev.host || '').trim();
+            const rawVer = String(dev.version || dev.protocol_version || dev.ver || '').trim();
+            const verLabel = rawVer ? (/^v/i.test(rawVer) ? rawVer : `v${rawVer}`) : '';
+            const btn = element('button', 'energy-discovered-item smartlife-discovered-item');
+            btn.type = 'button';
+            const left = element('span', 'smartlife-discovered-main');
+            left.append(element('code', 'tabular-nums', devId || '—'));
+            if (ip) left.append(element('span', 'muted tabular-nums', ip));
+            btn.append(left);
+            if (verLabel) btn.append(element('span', 'tag', verLabel));
+            btn.addEventListener('click', () => {
+              if ($('smartlife-device-id') && devId) $('smartlife-device-id').value = devId;
+              text('smartlife-config-message', t('smartlifeDiscoverFilled', { id: devId || ip }));
+            });
+            list.append(btn);
+          }
+        }
+      }
+    } catch (error) {
+      text('smartlife-discover-status', error.detail || t('errorUnavailable'));
+    } finally {
+      smartlifeDiscoverBusy = false;
+      renderSmartlifeDialog(false);
+    }
   }
 
   async function loadSmartlifeModule(populateForm = false) {
@@ -1888,8 +1939,8 @@
   const CURVE_PWM_MAX = 100;
   const CURVE_MAX_POINTS = 8;
   const CURVE_SVG_W = 560;
-  const CURVE_SVG_H = 280;
-  const CURVE_PAD = { left: 48, right: 20, top: 20, bottom: 38 };
+  const CURVE_SVG_H = 292;
+  const CURVE_PAD = { left: 48, right: 24, top: 32, bottom: 38 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   function defaultCurve() {
@@ -1956,17 +2007,82 @@
     if ($('cooling-mode-hint')) text('cooling-mode-hint', t(coolingModeHintKey(mode)));
   }
 
+  function deriveCoolingUiMode(mode, curveOn) {
+    if (isNoTachMode(mode)) return 'external';
+    return curveOn ? 'curve' : 'manual';
+  }
+
+  function applyCoolingUiMode(nextMode, markDirty = true) {
+    coolingUiMode = ['curve', 'manual', 'external'].includes(nextMode) ? nextMode : 'curve';
+    const modeSelect = $('cooling-mode-select');
+    if (coolingUiMode === 'external') {
+      if (modeSelect && !isNoTachMode(modeSelect.value)) modeSelect.value = 'external_air_no_tach';
+    } else {
+      if (modeSelect) modeSelect.value = 'standard';
+      coolingCurveEnabled = coolingUiMode === 'curve';
+    }
+    if (markDirty) {
+      coolingFormDirty = true;
+      coolingCurveDirty = true;
+    }
+    updateCoolingModeHint();
+    renderCoolingModeSelector();
+    renderCoolingCurveSvg();
+  }
+
+  function renderCoolingModeSelector() {
+    const isAdmin = typeof authState !== 'undefined' && authState === 'authenticated' && authStatus?.role === 'admin';
+    for (const card of document.querySelectorAll('.cooling-mode-card[data-cooling-ui-mode]')) {
+      const m = card.dataset.coolingUiMode;
+      const active = m === coolingUiMode;
+      card.classList.toggle('is-active', active);
+      card.setAttribute('aria-pressed', String(active));
+      card.disabled = coolingBusy || !isAdmin;
+    }
+    const curveCard = $('cooling-curve-card');
+    if (curveCard) {
+      curveCard.classList.toggle('is-mode-primary', coolingUiMode === 'curve');
+      curveCard.classList.toggle('is-mode-secondary', coolingUiMode !== 'curve');
+    }
+    const manualBox = $('cooling-manual-pwm-panel');
+    if (manualBox) {
+      manualBox.hidden = coolingUiMode !== 'manual';
+    }
+    const extNote = $('cooling-external-note-box');
+    if (extNote) {
+      extNote.hidden = coolingUiMode !== 'external';
+    }
+    const modeSaveBtn = $('cooling-mode-save-btn');
+    if (modeSaveBtn) modeSaveBtn.disabled = coolingBusy || !isAdmin;
+  }
+
   function liveCoolingReadings() {
     const readings = typeof getLatestDeviceReadings === 'function' ? getLatestDeviceReadings() : null;
     const tempMetric = readings?.get?.('max-chip-temperature');
     const pwmMetric = readings?.get?.('controller-fan-pwm');
-    const rawTemp = coolingSnapshot?.max_chip_temp_c ?? coolingSnapshot?.chip_temp_c
-      ?? (tempMetric && tempMetric.value != null ? Number(tempMetric.value) : null);
-    const rawPwm = coolingSnapshot?.fan_pwm
-      ?? (pwmMetric && pwmMetric.value != null ? Number(pwmMetric.value) : null);
+    let telemetryTemp = tempMetric && tempMetric.value != null && Number.isFinite(Number(tempMetric.value))
+      ? Number(tempMetric.value) : null;
+    if (telemetryTemp === null && typeof boardModel !== 'undefined' && Array.isArray(boardModel?.boards)) {
+      let maxChip = -Infinity;
+      for (const board of boardModel.boards) {
+        for (const chip of (board.chips || [])) {
+          const val = Number(chip?.temperature?.value ?? chip?.temp);
+          if (Number.isFinite(val) && val > maxChip) maxChip = val;
+        }
+      }
+      if (Number.isFinite(maxChip) && maxChip > -Infinity) telemetryTemp = maxChip;
+    }
+    const snapTemp = coolingSnapshot?.max_chip_temp_c ?? coolingSnapshot?.chip_temp_c;
+    const rawTemp = telemetryTemp !== null
+      ? telemetryTemp
+      : (snapTemp != null && Number.isFinite(Number(snapTemp)) ? Number(snapTemp) : null);
+    const snapPwm = coolingSnapshot?.fan_pwm;
+    const telemetryPwm = pwmMetric && pwmMetric.value != null && Number.isFinite(Number(pwmMetric.value))
+      ? Number(pwmMetric.value) : null;
+    const rawPwm = snapPwm != null && Number.isFinite(Number(snapPwm)) ? Number(snapPwm) : telemetryPwm;
     return {
-      temp: Number.isFinite(Number(rawTemp)) ? Number(rawTemp) : null,
-      pwm: Number.isFinite(Number(rawPwm)) ? Number(rawPwm) : null
+      temp: rawTemp !== null && Number.isFinite(rawTemp) ? rawTemp : null,
+      pwm: rawPwm !== null && Number.isFinite(rawPwm) ? rawPwm : null
     };
   }
 
@@ -2038,6 +2154,7 @@
         x: plotLeft - 8,
         y: y + 3.5,
         'text-anchor': 'end',
+        stroke: 'none',
         class: 'curve-axis-label'
       }, `${pwm}%`));
     }
@@ -2057,6 +2174,7 @@
         x,
         y: plotBottom + 16,
         'text-anchor': 'middle',
+        stroke: 'none',
         class: isMajor ? 'curve-axis-label' : 'curve-axis-label curve-axis-label-minor'
       }, String(temp)));
     }
@@ -2064,6 +2182,7 @@
       x: (plotLeft + plotRight) / 2,
       y: CURVE_SVG_H - 4,
       'text-anchor': 'middle',
+      stroke: 'none',
       class: 'curve-axis-title'
     }, '°C'));
 
@@ -2153,13 +2272,28 @@
         class: 'curve-handle',
         'data-curve-index': idx
       });
+      const labelText = `${pt.temp_c}° / ${pt.pwm}%`;
+      const nearTop = pt.pwm >= 90;
+      const labelY = nearTop ? cy + 22 : cy - 16;
+      const pillW = Math.max(58, labelText.length * 6.4 + 12);
+      const pillH = 18;
+      const clampedCx = Math.max(plotLeft + pillW / 2 + 2, Math.min(plotRight - pillW / 2 - 2, cx));
+      const pillBg = svgEl('rect', {
+        x: clampedCx - pillW / 2,
+        y: labelY - 12.5,
+        width: pillW,
+        height: pillH,
+        rx: 5,
+        class: 'curve-handle-label-bg'
+      });
       const label = svgEl('text', {
-        x: cx,
-        y: cy - 12,
+        x: clampedCx,
+        y: labelY,
         'text-anchor': 'middle',
+        stroke: 'none',
         class: 'curve-handle-label'
-      }, `${pt.temp_c}° / ${pt.pwm}%`);
-      g.append(hit, dot, label);
+      }, labelText);
+      g.append(hit, dot, pillBg, label);
       svg.append(g);
     });
   }
@@ -2363,6 +2497,12 @@
     }
     if ($('cooling-min-rpm')) $('cooling-min-rpm').value = String(settings.min_fan_rpm ?? 600);
     if ($('cooling-min-pwm')) $('cooling-min-pwm').value = String(settings.min_fan_pwm ?? 20);
+    const manualVal = settings.manual_pwm != null && Number.isFinite(Number(settings.manual_pwm))
+      ? clampInt(settings.manual_pwm, CURVE_PWM_MIN, CURVE_PWM_MAX, 60)
+      : clampInt(settings.min_fan_pwm ?? 60, CURVE_PWM_MIN, CURVE_PWM_MAX, 60);
+    if ($('cooling-manual-pwm-input')) $('cooling-manual-pwm-input').value = String(manualVal);
+    if ($('cooling-manual-pwm-range')) $('cooling-manual-pwm-range').value = String(manualVal);
+    if ($('cooling-manual-pwm-value')) text('cooling-manual-pwm-value', `${manualVal}%`);
     updateCoolingModeHint();
   }
 
@@ -2372,6 +2512,7 @@
       ? Boolean(settings.fan_curve_enabled)
       : (settings.manual_pwm === null || settings.manual_pwm === undefined);
     coolingCurvePoints = normalizeCurvePoints(settings.fan_curve);
+    coolingUiMode = deriveCoolingUiMode(settings.mode || coolingSnapshot?.mode || 'standard', coolingCurveEnabled);
   }
 
   function renderHardwareCoolingSummary() {
@@ -2493,6 +2634,7 @@
       curveToggleBtn.textContent = t(coolingCurveEnabled ? 'coolingDisableCurve' : 'coolingEnableCurve');
     }
 
+    renderCoolingModeSelector();
     renderCoolingCurveSvg();
     if (coolingDragIndex < 0) {
       const activeEl = document.activeElement;
@@ -2620,7 +2762,11 @@
       try {
         updated = await apiJson(coolingApiPath, { method: 'POST', body: payload });
       } catch (err) {
-        if (err.status === 400 && payload.mode === 'immersion' && /unknown variant/i.test(String(err.detail || err.message || ''))) {
+        const msg = String(err.detail || err.message || '');
+        if (err.status === 400 && /unknown field.*fan_curve_enabled/i.test(msg)) {
+          const { fan_curve_enabled: _omit, ...fallbackPayload } = payload;
+          updated = await apiJson(coolingApiPath, { method: 'POST', body: fallbackPayload });
+        } else if (err.status === 400 && payload.mode === 'immersion' && /unknown variant/i.test(msg)) {
           updated = await apiJson(coolingApiPath, {
             method: 'POST',
             body: { ...payload, mode: 'external_air_no_tach' }
@@ -2647,16 +2793,22 @@
 
   function buildCurrentCoolingPayload(overrides = {}) {
     const settings = coolingSnapshot?.settings || {};
-    const mode = overrides.mode ?? ($('cooling-mode-select')?.value || settings.mode || 'standard');
+    const mode = overrides.mode ?? (coolingUiMode === 'external'
+      ? (isNoTachMode($('cooling-mode-select')?.value) ? $('cooling-mode-select').value : 'external_air_no_tach')
+      : ($('cooling-mode-select')?.value || settings.mode || 'standard'));
     const minFanRpm = overrides.min_fan_rpm ?? Number($('cooling-min-rpm')?.value ?? settings.min_fan_rpm ?? 600);
     const minFanPwm = overrides.min_fan_pwm ?? Number($('cooling-min-pwm')?.value ?? settings.min_fan_pwm ?? 20);
-    const curveOn = overrides.curveEnabled !== undefined ? overrides.curveEnabled : coolingCurveEnabled;
+    const curveOn = overrides.curveEnabled !== undefined
+      ? overrides.curveEnabled
+      : (coolingUiMode === 'curve' ? true : coolingUiMode === 'manual' ? false : coolingCurveEnabled);
     const fanCurve = normalizeCurvePoints(overrides.fan_curve ?? coolingCurvePoints);
-    const manualPwm = curveOn ? null : clampInt(minFanPwm, 20, 100, 60);
+    const manualInput = Number($('cooling-manual-pwm-input')?.value ?? minFanPwm);
+    const manualPwm = curveOn ? null : clampInt(Number.isFinite(manualInput) ? manualInput : minFanPwm, 20, 100, 60);
     return {
       mode,
       min_fan_rpm: minFanRpm,
       min_fan_pwm: minFanPwm,
+      fan_curve_enabled: curveOn,
       manual_pwm: manualPwm,
       fan_curve: fanCurve
     };
@@ -2686,6 +2838,9 @@
   async function toggleCoolingCurve() {
     if (coolingBusy) return;
     coolingCurveEnabled = !coolingCurveEnabled;
+    if (coolingUiMode !== 'external') {
+      coolingUiMode = coolingCurveEnabled ? 'curve' : 'manual';
+    }
     coolingCurveDirty = true;
     const payload = buildCurrentCoolingPayload({ curveEnabled: coolingCurveEnabled });
     await persistCoolingPayload(
@@ -2693,6 +2848,12 @@
       'cooling-curve-message',
       coolingCurveEnabled ? 'coolingCurveEnabledMsg' : 'coolingCurveDisabledMsg'
     );
+  }
+
+  async function saveCoolingModeSelection() {
+    if (coolingBusy) return;
+    const payload = buildCurrentCoolingPayload();
+    await persistCoolingPayload(payload, 'cooling-mode-save-message', 'coolingSaved');
   }
 
   async function applyLiveCoolingPwm(event) {
@@ -2888,6 +3049,7 @@
     $('smartlife-config-dialog')?.addEventListener('click', e => {
       if (e.target === $('smartlife-config-dialog')) closeDialogById('smartlife-config-dialog');
     });
+    $('smartlife-discover-btn')?.addEventListener('click', () => void discoverSmartlifeDevices());
     $('smartlife-config-form')?.addEventListener('submit', e => void saveSmartlifeSettings(e));
     $('smartlife-test-btn')?.addEventListener('click', () => void testSmartlifeConnection());
     $('smartlife-toggle-btn')?.addEventListener('click', () => {
@@ -2968,6 +3130,31 @@
       void uninstallCatalogSolution(entry?.id || 'mcp-server');
     });
 
+    // Cooling 3-Mode Selector Cards & Manual PWM controls
+    for (const card of document.querySelectorAll('.cooling-mode-card[data-cooling-ui-mode]')) {
+      card.addEventListener('click', () => {
+        applyCoolingUiMode(card.dataset.coolingUiMode, true);
+      });
+    }
+    $('cooling-mode-save-btn')?.addEventListener('click', () => void saveCoolingModeSelection());
+    const manualRange = $('cooling-manual-pwm-range');
+    const manualInput = $('cooling-manual-pwm-input');
+    if (manualRange && manualInput) {
+      manualRange.addEventListener('input', () => {
+        manualInput.value = manualRange.value;
+        if ($('cooling-min-pwm')) $('cooling-min-pwm').value = manualRange.value;
+        if ($('cooling-manual-pwm-value')) text('cooling-manual-pwm-value', `${manualRange.value}%`);
+        coolingFormDirty = true;
+      });
+      manualInput.addEventListener('input', () => {
+        const clamped = clampInt(manualInput.value, 20, 100, 60);
+        manualRange.value = String(clamped);
+        if ($('cooling-min-pwm')) $('cooling-min-pwm').value = String(clamped);
+        if ($('cooling-manual-pwm-value')) text('cooling-manual-pwm-value', `${clamped}%`);
+        coolingFormDirty = true;
+      });
+    }
+
     // Cooling tab & curve controls
     const coolingSignIn = $('cooling-sign-in-btn');
     if (coolingSignIn) coolingSignIn.addEventListener('click', () => void triggerSignIn('cooling-save-message'));
@@ -2978,7 +3165,13 @@
       coolingForm.addEventListener('submit', event => void saveCooling(event));
     }
     const coolingMode = $('cooling-mode-select');
-    if (coolingMode) coolingMode.addEventListener('change', updateCoolingModeHint);
+    if (coolingMode) {
+      coolingMode.addEventListener('change', () => {
+        coolingUiMode = deriveCoolingUiMode(coolingMode.value, coolingCurveEnabled);
+        updateCoolingModeHint();
+        renderCoolingModeSelector();
+      });
+    }
     const refreshFormBtn = $('cooling-refresh-form-btn');
     if (refreshFormBtn) {
       refreshFormBtn.addEventListener('click', () => {

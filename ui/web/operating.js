@@ -327,24 +327,23 @@ function renderOperatingSettings() {
   const settings = snapshot.settings || {};
   const templates = Array.isArray(settings.templates) ? settings.templates : [];
   const selectedName = settings.selected ?? null;
-  const canEdit = snapshot.can_edit !== false;
   const liveState = demoOperatingSnapshot?.state || snapshot.state || lastTelemetryState;
   const busy = operatingSettingsSaving || demoSending || Boolean(demoApply);
 
   if (autostartWrap) autostartWrap.hidden = false;
   if (autostartInput) {
     autostartInput.checked = Boolean(settings.boot_autostart);
-    autostartInput.disabled = busy || !canEdit;
+    autostartInput.disabled = busy;
   }
   if (miningHint) miningHint.hidden = liveState !== 'mining';
   if (newBtn) {
-    newBtn.hidden = !canEdit;
+    newBtn.hidden = false;
     newBtn.disabled = busy;
   }
   if (editorCard) {
     editorCard.hidden = !profileEditorOpen;
     const saveBtn = $('profile-edit-save');
-    if (saveBtn) saveBtn.disabled = busy || !canEdit;
+    if (saveBtn) saveBtn.disabled = busy;
   }
 
   const list = $('op-profile-list');
@@ -381,30 +380,28 @@ function renderOperatingSettings() {
     } else {
       const selectBtn = element('button', 'secondary-button btn-sm', t('profileSelectAction'));
       selectBtn.type = 'button';
-      selectBtn.disabled = busy || !canEdit;
+      selectBtn.disabled = busy;
       selectBtn.addEventListener('click', () => void selectProfileTemplate(tpl.name));
       actions.append(selectBtn);
     }
 
-    if (canEdit) {
-      const editBtn = element('button', 'secondary-button btn-sm', t('profileEditAction'));
-      editBtn.type = 'button';
-      editBtn.disabled = busy;
-      editBtn.addEventListener('click', () => openProfileEditor(tpl, false));
+    const editBtn = element('button', 'secondary-button btn-sm', t('profileEditAction'));
+    editBtn.type = 'button';
+    editBtn.disabled = busy;
+    editBtn.addEventListener('click', () => openProfileEditor(tpl, false));
 
-      const copyBtn = element('button', 'secondary-button btn-sm', t('profileCopyAction'));
-      copyBtn.type = 'button';
-      copyBtn.disabled = busy;
-      copyBtn.addEventListener('click', () => openProfileEditor(tpl, true));
+    const copyBtn = element('button', 'secondary-button btn-sm', t('profileCopyAction'));
+    copyBtn.type = 'button';
+    copyBtn.disabled = busy;
+    copyBtn.addEventListener('click', () => openProfileEditor(tpl, true));
 
-      const delBtn = element('button', 'secondary-button btn-sm danger-button', t('profileDeleteAction'));
-      delBtn.type = 'button';
-      delBtn.disabled = busy || templates.length <= 1;
-      if (templates.length <= 1) delBtn.title = t('profileDeleteLastHint');
-      delBtn.addEventListener('click', () => void deleteProfileTemplate(tpl.name));
+    const delBtn = element('button', 'secondary-button btn-sm danger-button', t('profileDeleteAction'));
+    delBtn.type = 'button';
+    delBtn.disabled = busy || templates.length <= 1;
+    if (templates.length <= 1) delBtn.title = t('profileDeleteLastHint');
+    delBtn.addEventListener('click', () => void deleteProfileTemplate(tpl.name));
 
-      actions.append(editBtn, copyBtn, delBtn);
-    }
+    actions.append(editBtn, copyBtn, delBtn);
 
     row.append(actions);
     list.append(row);
@@ -1095,11 +1092,15 @@ function scheduleActionLabel(action) {
 function formatLastTriggerSummary(trigger, offsetMinutes) {
   if (!trigger || typeof trigger !== 'object') return t('scheduleLastTriggerNone');
   const parts = [];
-  if (trigger.unix) parts.push(formatDeviceLocalTime(trigger.unix, offsetMinutes));
+  const ts = Number(trigger.unix);
+  if (Number.isFinite(ts) && ts > 0) {
+    parts.push(ts < 1_700_000_000 ? t('scheduleTriggerOnBoot') : formatDeviceLocalTime(ts, offsetMinutes));
+  }
   const kindMap = {
     weekly: 'scheduleTriggerKindWeekly',
     calendar: 'scheduleTriggerKindCalendar',
-    mining_stopped: 'scheduleTriggerKindStopped'
+    mining_stopped: 'scheduleTriggerKindStopped',
+    boot_autostart: 'scheduleTriggerKindBoot'
   };
   if (trigger.kind && kindMap[trigger.kind]) parts.push(t(kindMap[trigger.kind]));
   if (trigger.action) {
@@ -1174,9 +1175,8 @@ function renderScheduleView() {
   const settings = snapshot.settings || {};
   const templates = Array.isArray(settings.templates) ? settings.templates : [];
   const presets = Array.isArray(poolConfigSnapshot?.presets) ? poolConfigSnapshot.presets : [];
-  const canEdit = snapshot.can_edit !== false;
   const busy = operatingSettingsSaving;
-  const disabled = busy || !canEdit;
+  const disabled = busy;
 
   const ntpWarn = $('schedule-ntp-warning');
   if (ntpWarn) ntpWarn.hidden = snapshot.clock_synced !== false;
@@ -1776,6 +1776,12 @@ function renderPools(widgets, used, unavailable) {
 }
 
 const poolsApiPath = '/api/v1/pools';
+const poolsProbeApiPath = '/api/v1/pools/probe';
+const UNA_REGION_ORDER = {
+  ru: ['ru', 'eu', 'us'],
+  eu: ['eu', 'ru', 'us'],
+  us: ['us', 'eu', 'ru']
+};
 const POOL_TEMPLATES = {
   kryptex: [
     'stratum+tcp://zec-ru.kryptex.network:7042',
@@ -1839,6 +1845,7 @@ const UNA_PROXY_ALIASES = new Set([
   'viabtc', 'kryptex', 'f2pool', 'luxor', '2miners', '2miners-solo',
   'kupool', 'mining-dutch', 'grandpool', 'solominers'
 ]);
+const POOL_BUILDER_MODES = ['direct', 'una-pool', 'una-proxy', 'custom-proxy'];
 let poolBuilderMode = 'direct';
 let poolConfigAvailable = false;
 let poolConfigAuthRequired = false;
@@ -1848,6 +1855,238 @@ let poolConfigSaving = false;
 let poolConfigDirty = false;
 let editingPresetId = null;
 let editingPresetPools = null;
+let poolProbing = false;
+let poolProbeAutoTriggered = false;
+const poolLatencyByUrl = new Map();
+const poolLatencyByOrigin = new Map();
+
+function unaProxyRegionEndpoints(region, alias) {
+  const order = UNA_REGION_ORDER[region] || UNA_REGION_ORDER.ru;
+  const cleanAlias = String(alias || 'kryptex').trim().toLowerCase() || 'kryptex';
+  return order.map(r => `wss://${r}-pool.unahash.com:443/zec/proxy/${cleanAlias}`);
+}
+
+function getCustomProxyAlias() {
+  const sel = $('custom-proxy-alias-select')?.value || 'kryptex';
+  if (sel === 'custom') {
+    return ($('custom-proxy-alias-custom')?.value ?? '').trim().toLowerCase();
+  }
+  return sel;
+}
+
+function buildCustomProxyUrl(rawEndpoint, alias) {
+  let trimmed = String(rawEndpoint ?? '').trim();
+  if (!trimmed) return '';
+  const cleanAlias = String(alias || 'kryptex').trim().toLowerCase() || 'kryptex';
+  if (!/^[a-z0-9+.-]+:\/\//i.test(trimmed)) {
+    trimmed = `wss://${trimmed}`;
+  }
+  if (trimmed.includes('<alias>')) {
+    return trimmed.replace(/<alias>/g, cleanAlias);
+  }
+  const schemeIdx = trimmed.indexOf('://');
+  const slashIdx = trimmed.indexOf('/', schemeIdx + 3);
+  if (slashIdx === -1) {
+    return `${trimmed}/zec/proxy/${cleanAlias}`;
+  }
+  const pathPart = trimmed.slice(slashIdx);
+  if (pathPart === '/' || pathPart === '') {
+    return `${trimmed.replace(/\/+$/, '')}/zec/proxy/${cleanAlias}`;
+  }
+  if (/^\/zec\/proxy\/?$/i.test(pathPart)) {
+    return `${trimmed.replace(/\/+$/, '')}/${cleanAlias}`;
+  }
+  return trimmed;
+}
+
+function normalizePoolOriginKey(rawUrl) {
+  const trimmed = String(rawUrl ?? '').trim().toLowerCase();
+  if (!trimmed) return '';
+  const m = /^([a-z0-9+.-]+:\/\/[^/\s]+)/i.exec(trimmed);
+  return m ? m[1] : trimmed;
+}
+
+function lookupPoolLatency(url) {
+  const trimmed = String(url ?? '').trim();
+  if (!trimmed) return null;
+  return poolLatencyByUrl.get(trimmed)
+    || poolLatencyByUrl.get(trimmed.toLowerCase())
+    || poolLatencyByOrigin.get(normalizePoolOriginKey(trimmed))
+    || null;
+}
+
+function classifyLatencyEntry(entry) {
+  if (!entry) return null;
+  const ok = entry.ok !== false && entry.reachable !== false && !entry.error;
+  const rawMs = entry.latency_ms ?? entry.rtt_ms ?? entry.ms;
+  const ms = rawMs != null && Number.isFinite(Number(rawMs)) ? Math.max(0, Math.round(Number(rawMs))) : null;
+  if (!ok || ms === null) {
+    return { cls: 'latency-bad', text: t('poolLatencyUnreachable') };
+  }
+  const cls = ms < 60 ? 'latency-good' : ms <= 150 ? 'latency-warn' : 'latency-bad';
+  return { cls, text: `${displayValue(ms)} ${t('unitMs')}` };
+}
+
+function renderPoolLatencyBadges() {
+  const proxyAlias = $('una-proxy-upstream')?.value || 'kryptex';
+  const regionGroups = [
+    {
+      containerId: 'una-pool-region-badges',
+      selectId: 'una-pool-region',
+      urls: {
+        ru: 'stratum+tcp://ru-pool.unahash.com:3333',
+        eu: 'stratum+tcp://eu-pool.unahash.com:3333',
+        us: 'stratum+tcp://us-pool.unahash.com:3333'
+      },
+      onPick: updateUnaPoolPreview
+    },
+    {
+      containerId: 'una-proxy-region-badges',
+      selectId: 'una-proxy-region',
+      urls: {
+        ru: `wss://ru-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+        eu: `wss://eu-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+        us: `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`
+      },
+      onPick: updateUnaProxyPreview
+    }
+  ];
+
+  for (const group of regionGroups) {
+    const wrap = $(group.containerId);
+    if (!wrap) continue;
+    const selectedRegion = $(group.selectId)?.value || 'ru';
+    wrap.replaceChildren();
+    for (const code of ['ru', 'eu', 'us']) {
+      const entry = lookupPoolLatency(group.urls[code]);
+      const info = classifyLatencyEntry(entry);
+      const pill = element(
+        'button',
+        `pool-region-latency-pill${selectedRegion === code ? ' is-selected' : ''}${info ? ` ${info.cls}` : ''}`
+      );
+      pill.type = 'button';
+      const label = code.toUpperCase();
+      if (poolProbing && !info) {
+        pill.textContent = `${label} · …`;
+      } else if (info) {
+        pill.textContent = `${label} · ${info.text}`;
+      } else {
+        pill.textContent = label;
+      }
+      pill.addEventListener('click', () => {
+        const sel = $(group.selectId);
+        if (sel) sel.value = code;
+        group.onPick();
+        renderPoolLatencyBadges();
+      });
+      wrap.append(pill);
+    }
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const badge = $(`pool-slot-latency-${i}`);
+    if (!badge) continue;
+    const url = ($(`pool-url-${i}`)?.value ?? '').trim() || poolConfigSnapshot?.pools?.[i]?.url || '';
+    if (!url) {
+      badge.hidden = true;
+      badge.textContent = '';
+      continue;
+    }
+    const entry = lookupPoolLatency(url);
+    const info = classifyLatencyEntry(entry);
+    if (poolProbing && !info) {
+      badge.hidden = false;
+      badge.className = 'pool-slot-latency latency-pending tabular-nums';
+      badge.textContent = '…';
+    } else if (info) {
+      badge.hidden = false;
+      badge.className = `pool-slot-latency ${info.cls} tabular-nums`;
+      badge.textContent = info.text;
+    } else {
+      badge.hidden = true;
+      badge.textContent = '';
+    }
+  }
+}
+
+async function probePoolLatencies() {
+  if (poolProbing || !poolConfigAvailable) return;
+  poolProbing = true;
+  poolProbeAutoTriggered = true;
+  const btn = $('pools-probe-btn');
+  if (btn) btn.disabled = true;
+  const statusEl = $('pools-probe-status');
+  if (statusEl) text('pools-probe-status', t('poolProbeRunning'));
+  renderPoolLatencyBadges();
+
+  const proxyAlias = $('una-proxy-upstream')?.value || 'kryptex';
+  const candidates = [
+    'stratum+tcp://ru-pool.unahash.com:3333',
+    'stratum+tcp://eu-pool.unahash.com:3333',
+    'stratum+tcp://us-pool.unahash.com:3333',
+    `wss://ru-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+    `wss://eu-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+    `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`
+  ];
+  for (let i = 0; i < 3; i++) {
+    const slotUrl = ($(`pool-url-${i}`)?.value ?? '').trim() || poolConfigSnapshot?.pools?.[i]?.url || '';
+    if (slotUrl) candidates.push(slotUrl);
+  }
+  const customEndpoint = buildCustomProxyUrl($('custom-proxy-endpoint')?.value, getCustomProxyAlias());
+  if (customEndpoint) candidates.push(customEndpoint);
+
+  const uniqueUrls = [...new Set(candidates.map(u => u.trim()).filter(Boolean))].slice(0, 16);
+  try {
+    const response = await fetch(poolsProbeApiPath, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(16000) : undefined,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: uniqueUrls })
+    });
+    if (response.status === 401 || response.status === 403) {
+      if (statusEl) text('pools-probe-status', t('updateSignInFailed'));
+      return;
+    }
+    if (!response.ok) {
+      if (statusEl) text('pools-probe-status', t('errorUnavailable'));
+      return;
+    }
+    const data = await response.json().catch(() => null);
+    const items = Array.isArray(data?.results) ? data.results
+      : Array.isArray(data?.probes) ? data.probes
+        : Array.isArray(data) ? data : [];
+    let okCount = 0;
+    for (const item of items) {
+      const url = String(item?.url || item?.target || '').trim();
+      if (!url) continue;
+      poolLatencyByUrl.set(url, item);
+      poolLatencyByUrl.set(url.toLowerCase(), item);
+      const originKey = normalizePoolOriginKey(url);
+      if (originKey) poolLatencyByOrigin.set(originKey, item);
+      if (item.ok !== false && item.reachable !== false && !item.error) okCount++;
+    }
+    if (statusEl) {
+      text('pools-probe-status', items.length
+        ? t('poolProbeSummary', { ok: String(okCount), total: String(items.length) })
+        : t('errorUnavailable'));
+    }
+  } catch {
+    if (statusEl) text('pools-probe-status', t('errorUnavailable'));
+  } finally {
+    poolProbing = false;
+    if (btn) btn.disabled = !poolConfigAvailable;
+    renderPoolLatencyBadges();
+  }
+}
+
+function maybeAutoProbePools() {
+  if (!poolProbeAutoTriggered && poolConfigAvailable && main?.dataset?.view === 'pools') {
+    void probePoolLatencies();
+  }
+}
+window.maybeAutoProbePools = maybeAutoProbePools;
 
 function parseWorkerLogin(rawWorker) {
   const value = String(rawWorker ?? '').trim();
@@ -1859,7 +2098,8 @@ function parseWorkerLogin(rawWorker) {
     const dot = rest.lastIndexOf('.');
     return {
       mode: 'una-proxy',
-      alias: UNA_PROXY_ALIASES.has(alias) ? alias : 'viabtc',
+      alias: UNA_PROXY_ALIASES.has(alias) ? alias : 'kryptex',
+      rawAlias: alias,
       account: dot > 0 ? rest.slice(0, dot) : rest,
       worker: dot > 0 ? rest.slice(dot + 1) : 'z15e'
     };
@@ -1885,10 +2125,12 @@ function parseWorkerLogin(rawWorker) {
 }
 
 function prefillPoolBuildersFromSlot0() {
+  const slot0Url = ($('pool-url-0')?.value ?? '').trim();
   const slot0Worker = ($('pool-worker-0')?.value ?? '').trim();
   if (!slot0Worker) {
     updateUnaPoolPreview();
     updateUnaProxyPreview();
+    updateCustomProxyPreview();
     return;
   }
   const parsed = parseWorkerLogin(slot0Worker);
@@ -1916,13 +2158,36 @@ function prefillPoolBuildersFromSlot0() {
   }
   if (proxyUpstream && parsed.alias) proxyUpstream.value = parsed.alias;
 
+  const customEndpoint = $('custom-proxy-endpoint');
+  const customAccount = $('custom-proxy-account');
+  const customWorker = $('custom-proxy-worker');
+  const customAliasSel = $('custom-proxy-alias-select');
+  const customAliasInput = $('custom-proxy-alias-custom');
+  if (customEndpoint && !customEndpoint.value.trim() && /^wss?:\/\//i.test(slot0Url) && !/\.unahash\.com\b/i.test(slot0Url)) {
+    customEndpoint.value = slot0Url;
+  }
+  if (customAccount && !customAccount.value.trim() && parsed.account) customAccount.value = parsed.account;
+  if (customWorker && (!customWorker.value.trim() || customWorker.value.trim() === 'z15e') && parsed.worker) {
+    customWorker.value = parsed.worker;
+  }
+  if (customAliasSel && parsed.rawAlias) {
+    const known = ['kryptex', 'viabtc', 'f2pool', '2miners', '2miners-solo', 'luxor'];
+    if (known.includes(parsed.rawAlias)) {
+      customAliasSel.value = parsed.rawAlias;
+    } else {
+      customAliasSel.value = 'custom';
+      if (customAliasInput && !customAliasInput.value.trim()) customAliasInput.value = parsed.rawAlias;
+    }
+  }
+
   updateUnaPoolPreview();
   updateUnaProxyPreview();
+  updateCustomProxyPreview();
 }
 
 function setPoolBuilderMode(mode) {
-  poolBuilderMode = ['direct', 'una-pool', 'una-proxy'].includes(mode) ? mode : 'direct';
-  for (const name of ['direct', 'una-pool', 'una-proxy']) {
+  poolBuilderMode = POOL_BUILDER_MODES.includes(mode) ? mode : 'direct';
+  for (const name of POOL_BUILDER_MODES) {
     const panel = $(`pool-mode-${name}`);
     if (panel) panel.hidden = name !== poolBuilderMode;
     const tab = $(`pool-mode-tab-${name}`);
@@ -1932,6 +2197,7 @@ function setPoolBuilderMode(mode) {
     }
   }
   prefillPoolBuildersFromSlot0();
+  renderPoolLatencyBadges();
 }
 
 function updateUnaPoolPreview() {
@@ -1949,11 +2215,25 @@ function updateUnaProxyPreview() {
   const preview = $('una-proxy-preview');
   if (!preview) return;
   const region = $('una-proxy-region')?.value || 'ru';
-  const upstream = $('una-proxy-upstream')?.value || 'viabtc';
+  const upstream = $('una-proxy-upstream')?.value || 'kryptex';
   const account = ($('una-proxy-account')?.value ?? '').trim() || 'account';
   const worker = ($('una-proxy-worker')?.value ?? '').trim() || 'z15e';
-  const endpoint = (UNA_REGION_ENDPOINTS[region] || UNA_REGION_ENDPOINTS.ru)[0];
+  const endpoint = unaProxyRegionEndpoints(region, upstream)[0];
   preview.textContent = `${endpoint} · proxy.${upstream}.${account}.${worker}`;
+}
+
+function updateCustomProxyPreview() {
+  const sel = $('custom-proxy-alias-select')?.value || 'kryptex';
+  const customWrap = $('custom-proxy-alias-custom-wrap');
+  if (customWrap) customWrap.hidden = sel !== 'custom';
+  const preview = $('custom-proxy-preview');
+  if (!preview) return;
+  const alias = getCustomProxyAlias() || 'kryptex';
+  const rawEndpoint = ($('custom-proxy-endpoint')?.value ?? '').trim() || `wss://my-proxy.example.com:443/zec/proxy/${alias}`;
+  const url = buildCustomProxyUrl(rawEndpoint, alias);
+  const account = ($('custom-proxy-account')?.value ?? '').trim() || 'account';
+  const worker = ($('custom-proxy-worker')?.value ?? '').trim() || 'z15e';
+  preview.textContent = `${url} · proxy.${alias}.${account}.${worker}`;
 }
 
 function fillPoolSlots(urls, worker) {
@@ -1962,12 +2242,13 @@ function fillPoolSlots(urls, worker) {
     const workerInput = $(`pool-worker-${i}`);
     const passwordInput = $(`pool-password-${i}`);
     if (urlInput) urlInput.value = urls[i] ?? '';
-    if (workerInput && worker) workerInput.value = worker;
+    if (workerInput) workerInput.value = urls[i] ? (worker || workerInput.value) : '';
     if (passwordInput && !passwordInput.value && !passwordInput.placeholder) {
       passwordInput.placeholder = 'x';
     }
   }
   poolConfigDirty = true;
+  renderPoolLatencyBadges();
 }
 
 function applyPoolTemplate() {
@@ -2002,7 +2283,7 @@ function applyUnaPoolBuilder() {
 
 function applyUnaProxyBuilder() {
   const region = $('una-proxy-region')?.value || 'ru';
-  const upstream = $('una-proxy-upstream')?.value || 'viabtc';
+  const upstream = $('una-proxy-upstream')?.value || 'kryptex';
   const account = ($('una-proxy-account')?.value ?? '').trim();
   const worker = ($('una-proxy-worker')?.value ?? '').trim() || 'z15e';
   if (!account) {
@@ -2010,10 +2291,36 @@ function applyUnaProxyBuilder() {
     $('una-proxy-account')?.focus?.();
     return;
   }
-  const urls = UNA_REGION_ENDPOINTS[region] || UNA_REGION_ENDPOINTS.ru;
+  const urls = unaProxyRegionEndpoints(region, upstream);
   const login = `proxy.${upstream}.${account}.${worker}`;
   fillPoolSlots(urls, login);
   text('una-proxy-message', t('poolBuilderApplied'));
+}
+
+function applyCustomProxyBuilder() {
+  const alias = getCustomProxyAlias();
+  if (!alias || !/^[a-z0-9-]+$/.test(alias)) {
+    text('custom-proxy-message', t('poolCustomProxyAliasRequired'));
+    $('custom-proxy-alias-custom')?.focus?.();
+    return;
+  }
+  const rawEndpoint = ($('custom-proxy-endpoint')?.value ?? '').trim();
+  if (!rawEndpoint) {
+    text('custom-proxy-message', t('poolCustomProxyEndpointRequired'));
+    $('custom-proxy-endpoint')?.focus?.();
+    return;
+  }
+  const account = ($('custom-proxy-account')?.value ?? '').trim();
+  if (!account) {
+    text('custom-proxy-message', t('poolProxyAccountRequired'));
+    $('custom-proxy-account')?.focus?.();
+    return;
+  }
+  const worker = ($('custom-proxy-worker')?.value ?? '').trim() || 'z15e';
+  const builtUrl = buildCustomProxyUrl(rawEndpoint, alias);
+  const login = `proxy.${alias}.${account}.${worker}`;
+  fillPoolSlots([builtUrl, '', ''], login);
+  text('custom-proxy-message', t('poolBuilderApplied'));
 }
 
 function renderPoolPresets() {
@@ -2186,10 +2493,15 @@ function renderPoolConfig() {
   if (button) button.disabled = poolConfigSaving || !poolConfigAvailable;
   const presetBtn = $('pools-save-preset-button');
   if (presetBtn) presetBtn.disabled = poolConfigSaving || !poolConfigAvailable;
+  const probeBtn = $('pools-probe-btn');
+  if (probeBtn) probeBtn.disabled = poolProbing || !poolConfigAvailable;
   renderPoolPresets();
   renderOverviewQuickControls();
   if (typeof renderScheduleView === 'function') renderScheduleView();
-  if (!poolConfigAvailable || !poolConfigSnapshot || poolConfigDirty) return;
+  if (!poolConfigAvailable || !poolConfigSnapshot || poolConfigDirty) {
+    renderPoolLatencyBadges();
+    return;
+  }
   const pools = Array.isArray(poolConfigSnapshot.pools) ? poolConfigSnapshot.pools : [];
   for (let i = 0; i < 3; i++) {
     const entry = pools[i];
@@ -2204,6 +2516,7 @@ function renderPoolConfig() {
     }
   }
   prefillPoolBuildersFromSlot0();
+  renderPoolLatencyBadges();
 }
 
 async function loadPoolConfig(authenticate = false) {
@@ -2233,6 +2546,7 @@ async function loadPoolConfig(authenticate = false) {
     poolConfigSnapshot = data;
     text('pools-auth-message', '');
     renderPoolConfig();
+    maybeAutoProbePools();
     if (typeof renderOperatingNavigation === 'function') renderOperatingNavigation();
     if (authenticate && typeof refreshAfterSignIn === 'function') {
       refreshAfterSignIn();
@@ -2506,15 +2820,17 @@ function bindPoolConfig() {
   if (templateApply) {
     templateApply.addEventListener('click', applyPoolTemplate);
   }
-  for (const modeName of ['direct', 'una-pool', 'una-proxy']) {
+  for (const modeName of POOL_BUILDER_MODES) {
     const tabBtn = $(`pool-mode-tab-${modeName}`);
     if (tabBtn) tabBtn.addEventListener('click', () => setPoolBuilderMode(modeName));
   }
+  const probeBtn = $('pools-probe-btn');
+  if (probeBtn) probeBtn.addEventListener('click', () => void probePoolLatencies());
   for (const id of ['una-pool-region', 'una-pool-payout', 'una-pool-address', 'una-pool-worker']) {
     const el = $(id);
     if (el) {
-      el.addEventListener('input', updateUnaPoolPreview);
-      el.addEventListener('change', updateUnaPoolPreview);
+      el.addEventListener('input', () => { updateUnaPoolPreview(); renderPoolLatencyBadges(); });
+      el.addEventListener('change', () => { updateUnaPoolPreview(); renderPoolLatencyBadges(); });
     }
   }
   const unaPoolApply = $('una-pool-apply');
@@ -2522,12 +2838,21 @@ function bindPoolConfig() {
   for (const id of ['una-proxy-region', 'una-proxy-upstream', 'una-proxy-account', 'una-proxy-worker']) {
     const el = $(id);
     if (el) {
-      el.addEventListener('input', updateUnaProxyPreview);
-      el.addEventListener('change', updateUnaProxyPreview);
+      el.addEventListener('input', () => { updateUnaProxyPreview(); renderPoolLatencyBadges(); });
+      el.addEventListener('change', () => { updateUnaProxyPreview(); renderPoolLatencyBadges(); });
     }
   }
   const unaProxyApply = $('una-proxy-apply');
   if (unaProxyApply) unaProxyApply.addEventListener('click', applyUnaProxyBuilder);
+  for (const id of ['custom-proxy-endpoint', 'custom-proxy-alias-select', 'custom-proxy-alias-custom', 'custom-proxy-account', 'custom-proxy-worker']) {
+    const el = $(id);
+    if (el) {
+      el.addEventListener('input', updateCustomProxyPreview);
+      el.addEventListener('change', updateCustomProxyPreview);
+    }
+  }
+  const customProxyApply = $('custom-proxy-apply');
+  if (customProxyApply) customProxyApply.addEventListener('click', applyCustomProxyBuilder);
   const reconnectBtn = $('pools-reconnect-btn');
   if (reconnectBtn) {
     reconnectBtn.addEventListener('click', () => void reconnectPool());
@@ -2554,12 +2879,15 @@ function bindPoolConfig() {
   }
   updateUnaPoolPreview();
   updateUnaProxyPreview();
+  updateCustomProxyPreview();
+  renderPoolLatencyBadges();
   for (let i = 0; i < 3; i++) {
     for (const prefix of ['pool-url', 'pool-worker', 'pool-password']) {
       const input = $(`${prefix}-${i}`);
       if (input) {
         input.addEventListener('input', () => {
           poolConfigDirty = true;
+          if (prefix === 'pool-url') renderPoolLatencyBadges();
         });
       }
     }

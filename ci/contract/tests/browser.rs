@@ -548,8 +548,22 @@ fn localized_warnings_drop_hw_errors_and_pool_builders_and_profiles_editor_work(
         get('una-proxy-account').value = 'myacct';
         get('una-proxy-worker').value = 'z15e';
         applyUnaProxyBuilder();
-        eq(get('pool-url-0').value, 'stratum+tcp://ru-pool.unahash.com:3333', 'una proxy primary RU');
+        eq(get('pool-url-0').value, 'wss://ru-pool.unahash.com:443/zec/proxy/viabtc', 'una proxy primary RU');
+        eq(get('pool-url-1').value, 'wss://eu-pool.unahash.com:443/zec/proxy/viabtc', 'una proxy failover 1 EU');
+        eq(get('pool-url-2').value, 'wss://us-pool.unahash.com:443/zec/proxy/viabtc', 'una proxy failover 2 US');
         eq(get('pool-worker-0').value, 'proxy.viabtc.myacct.z15e', 'una proxy login');
+
+        get('custom-proxy-endpoint').value = 'my-proxy.example.com:443';
+        get('custom-proxy-alias-select').value = 'kryptex';
+        get('custom-proxy-account').value = 'user42';
+        get('custom-proxy-worker').value = 'rig1';
+        applyCustomProxyBuilder();
+        eq(get('pool-url-0').value, 'wss://my-proxy.example.com:443/zec/proxy/kryptex', 'custom proxy WSS URL');
+        eq(get('pool-worker-0').value, 'proxy.kryptex.user42.rig1', 'custom proxy login');
+
+        const bootSummary = formatLastTriggerSummary({ unix: 4, kind: 'boot_autostart', action: 'start', outcome: 'ok' }, 180);
+        eq(bootSummary.includes('1970'), false, 'boot trigger avoids 1970 timestamp');
+        eq(bootSummary.includes('При загрузке'), true, 'boot trigger shows localized on-boot label');
 
         // 5. Profiles full settings editor loads, toggles boot_autostart, and saves new profile
         let postedSettings = null;

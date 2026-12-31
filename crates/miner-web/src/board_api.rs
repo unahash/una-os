@@ -27,6 +27,7 @@ pub const ENERGY_DISCOVER: &str = "/api/v1/energy/discover";
 pub const ENERGY_TEST: &str = "/api/v1/energy/test";
 pub const SMARTLIFE_SETTINGS: &str = "/api/v1/smartlife/settings";
 pub const SMARTLIFE_STATUS: &str = "/api/v1/smartlife/status";
+pub const SMARTLIFE_DISCOVER: &str = "/api/v1/smartlife/discover";
 pub const SMARTLIFE_TEST: &str = "/api/v1/smartlife/test";
 pub const MCP: &str = "/mcp";
 pub const TELEMETRY_HISTORY: &str = "/api/v1/telemetry/history";
@@ -59,6 +60,7 @@ enum Route {
     EnergyTest,
     SmartlifeSettings,
     SmartlifeStatus,
+    SmartlifeDiscover,
     SmartlifeTest,
     Mcp,
     TelemetryHistory,
@@ -76,6 +78,29 @@ fn is_valid_username(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
+fn parse_telemetry_history_query(query: &str) -> Result<(Option<&'static str>, bool), ()> {
+    if query.is_empty() {
+        return Ok((None, false));
+    }
+    let mut window: Option<&'static str> = None;
+    let mut authenticate = false;
+    for part in query.split('&') {
+        let Some((key, value)) = part.split_once('=') else {
+            return Err(());
+        };
+        match (key, value) {
+            ("window", "") if window.is_none() => {}
+            ("window", "1h") if window.is_none() => window = Some("1h"),
+            ("window", "4h") if window.is_none() => window = Some("4h"),
+            ("window", "24h") if window.is_none() => window = Some("24h"),
+            ("window", "all") if window.is_none() => window = Some("all"),
+            ("authenticate", "1") if !authenticate => authenticate = true,
+            _ => return Err(()),
+        }
+    }
+    Ok((window, authenticate))
+}
+
 fn match_route(path: &str) -> Option<Route> {
     match path {
         USERS => Some(Route::Users),
@@ -90,6 +115,7 @@ fn match_route(path: &str) -> Option<Route> {
         ENERGY_TEST => Some(Route::EnergyTest),
         SMARTLIFE_SETTINGS => Some(Route::SmartlifeSettings),
         SMARTLIFE_STATUS => Some(Route::SmartlifeStatus),
+        SMARTLIFE_DISCOVER => Some(Route::SmartlifeDiscover),
         SMARTLIFE_TEST => Some(Route::SmartlifeTest),
         MCP => Some(Route::Mcp),
         TELEMETRY_HISTORY => Some(Route::TelemetryHistory),
@@ -284,6 +310,7 @@ impl BoardApiProxy {
                 false,
                 false,
             ),
+            Route::SmartlifeDiscover => ("/api/smartlife/discover".to_owned(), "POST", true, false),
             Route::SmartlifeTest => ("/api/smartlife/test".to_owned(), "POST", true, false),
             Route::Mcp => ("/mcp".to_owned(), "GET, HEAD, POST", false, false),
             Route::TelemetryHistory => (
@@ -308,6 +335,7 @@ impl BoardApiProxy {
             Route::CoolingPwm
             | Route::EnergyDiscover
             | Route::EnergyTest
+            | Route::SmartlifeDiscover
             | Route::SmartlifeTest => request.method == "POST",
             Route::Cooling
             | Route::CatalogSolutions
@@ -340,14 +368,33 @@ impl BoardApiProxy {
         }
 
         let is_mcp = matches!(route, Route::Mcp);
-        let challenge_on_auth =
-            !is_mcp && (is_mutation || is_metrics || request.query == "authenticate=1");
-        if !is_mcp
-            && !request.query.is_empty()
-            && (is_mutation || request.query != "authenticate=1")
-        {
-            return error_response(stream, 404, "not_found", "Page not found.", head, None);
-        }
+        let (upstream_path, challenge_on_auth) = if matches!(route, Route::TelemetryHistory) {
+            let Ok((window, auth_flag)) = parse_telemetry_history_query(&request.query) else {
+                return error_response(
+                    stream,
+                    400,
+                    "invalid_request",
+                    "Invalid query parameter.",
+                    head,
+                    None,
+                );
+            };
+            let path = match window {
+                Some(w) => format!("{upstream_path}?window={w}"),
+                None => upstream_path,
+            };
+            (path, auth_flag)
+        } else {
+            if !is_mcp
+                && !request.query.is_empty()
+                && (is_mutation || request.query != "authenticate=1")
+            {
+                return error_response(stream, 404, "not_found", "Page not found.", head, None);
+            }
+            let challenge =
+                !is_mcp && (is_mutation || is_metrics || request.query == "authenticate=1");
+            (upstream_path, challenge)
+        };
 
         let Some(upstream) = &self.upstream else {
             return write_error(AgentError::Unavailable, stream, head, false);
@@ -695,12 +742,17 @@ mod tests {
                     ("GET", "/api/smartlife/status") => {
                         (200, json!({"connected": true, "power_w": 1390.0}))
                     }
+                    ("POST", "/api/smartlife/discover") => (
+                        200,
+                        json!({"devices": [{"device_id": "bf123456", "ip": "198.51.100.61", "version": "3.4"}]}),
+                    ),
                     ("POST", "/api/smartlife/test") => {
                         (200, json!({"ok": true, "power_w": 1390.0}))
                     }
-                    ("GET", "/api/telemetry/history") => {
-                        (200, json!({"local_history": [], "count": 0}))
-                    }
+                    ("GET", "/api/telemetry/history") => (
+                        200,
+                        json!({"local_history": [], "count": 0, "query": req.query}),
+                    ),
                     ("GET", "/api/debug/snapshot") => (
                         503,
                         json!({"error": "module_unavailable", "module": "debug_diagnostics"}),
@@ -862,6 +914,7 @@ mod tests {
             "/api/v1/energy/discover",
             "/api/v1/energy/test",
             "/api/v1/smartlife/settings",
+            "/api/v1/smartlife/discover",
             "/api/v1/smartlife/test",
             "/api/v1/services/mcp",
         ] {
@@ -873,6 +926,26 @@ mod tests {
             );
             assert_eq!(st, 200, "POST {path}");
         }
+
+        // Telemetry history forwards validated window queries and rejects invalid ones
+        for win in ["1h", "4h", "24h", "all"] {
+            let (st, _, body) = send_http(
+                &proxy,
+                &format!(
+                    "GET /api/v1/telemetry/history?window={win} HTTP/1.1\r\nHost: localhost\r\nAuthorization: {AUTH}\r\n\r\n"
+                ),
+            );
+            assert_eq!(st, 200, "window={win}");
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["query"], format!("window={win}"));
+        }
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/telemetry/history?window=999d HTTP/1.1\r\nHost: localhost\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 400);
 
         // POST /mcp forwards Bearer token + Mcp-Session-Id WITHOUT Origin or CSRF
         let mcp_req_body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;

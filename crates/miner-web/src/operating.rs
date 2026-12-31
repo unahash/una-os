@@ -316,7 +316,7 @@ fn enrich_settings_response(mut raw_operating: Value, status: &Value) -> Result<
                 .and_then(Value::as_bool)
         })
         .unwrap_or(false);
-    let can_edit = status["settings_writes"]["blocked"] == false;
+    let can_edit = obj.get("can_edit").and_then(Value::as_bool).unwrap_or(true);
     let scheduler_available = obj
         .get("scheduler_available")
         .and_then(Value::as_bool)
@@ -605,9 +605,6 @@ impl Upstream {
             .try_lock()
             .map_err(|_| AgentError::Conflict)?;
         let status = self.agent.get_json("/api/status", &auth)?;
-        if status["settings_writes"]["blocked"] == true {
-            return Err(AgentError::Conflict);
-        }
         let saved = self.post_with_token("/api/operating", &auth, &status, &payload)?;
         enrich_settings_response(saved, &status).map(|body| (200, body))
     }
@@ -1369,6 +1366,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let mut initial = settings_json("Eco", 5);
+        initial["can_edit"] = json!(true);
         initial["scheduler_available"] = json!(true);
         initial["clock_synced"] = json!(false);
         initial["device_time_unix"] = json!(1_798_725_600_u64);
@@ -1395,7 +1393,11 @@ mod tests {
                 }
                 let (code, body) = match (req.method.as_str(), req.path.as_str()) {
                     ("GET", "/api/operating") => (200, store_srv.lock().unwrap().clone()),
-                    ("GET", "/api/status") => (200, status_json("mining", false)),
+                    ("GET", "/api/status") => {
+                        let mut st = status_json("mining", false);
+                        st["settings_writes"]["blocked"] = json!(true);
+                        (200, st)
+                    }
                     ("POST", "/api/operating") => {
                         let payload: Value = serde_json::from_slice(&req.body).unwrap();
                         let mut cur = store_srv.lock().unwrap();
@@ -1432,6 +1434,7 @@ mod tests {
         assert_eq!(st, 200);
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["state"], "mining");
+        assert_eq!(v["can_edit"], true);
         assert_eq!(v["scheduler_available"], true);
         assert_eq!(v["clock_synced"], false);
         assert_eq!(v["device_time_unix"], 1_798_725_600_u64);

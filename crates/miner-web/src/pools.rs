@@ -4,8 +4,8 @@
 
 use crate::{
     agent_client::{
-        demo_guest_host_from_env, is_json_content_type, load_auth_file, parse_basic_auth,
-        parse_loopback_origin, AgentError, AllowedOrigin, BoardAgentClient,
+        demo_guest_host_from_env, is_json_content_type, load_auth_file, new_agent,
+        parse_basic_auth, parse_loopback_origin, AgentError, AllowedOrigin, BoardAgentClient,
     },
     error_response, error_response_with,
     http::{Request, ResponseOptions},
@@ -14,12 +14,13 @@ use crate::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{env, io, net::TcpStream, sync::Mutex, time::Duration};
-use ureq::http::HeaderValue;
+use ureq::{http::HeaderValue, Agent};
 
 pub const PATH: &str = "/api/v1/pools";
 pub const PRESETS_PATH: &str = "/api/v1/pools/presets";
 pub const PRESETS_ACTIVATE_PATH: &str = "/api/v1/pools/presets/activate";
 pub const RECONNECT_PATH: &str = "/api/v1/pools/reconnect";
+pub const PROBE_PATH: &str = "/api/v1/pools/probe";
 const MAX_REVISION: u64 = (1 << 53) - 1;
 const ALLOWED_METHODS: &str = "GET, HEAD, POST";
 
@@ -29,6 +30,7 @@ pub struct PoolsProxy {
 
 struct Upstream {
     agent: BoardAgentClient,
+    probe_client: Agent,
     browser_origin: AllowedOrigin,
     default_auth: Option<HeaderValue>,
     write_lock: Mutex<()>,
@@ -78,13 +80,35 @@ fn is_valid_preset_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
+fn is_valid_pool_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || raw.len() > 256
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return false;
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if rest.is_empty() {
+            return false;
+        }
+        matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "stratum+tcp" | "stratum+ssl" | "stratum+tls" | "stratum2+tcp" | "wss" | "ws"
+        )
+    } else {
+        true
+    }
+}
+
 fn validate_pool_entries(pools: &[PoolEntryInput]) -> Result<(), AgentError> {
     if pools.is_empty() || pools.len() > 3 {
         return Err(AgentError::Invalid);
     }
     for entry in pools {
-        if entry.url.trim().is_empty()
-            || entry.url.len() > 256
+        if !is_valid_pool_url(&entry.url)
             || entry.worker.trim().is_empty()
             || entry.worker.len() > 256
         {
@@ -141,7 +165,7 @@ fn write_error(
 pub fn owns(path: &str) -> bool {
     matches!(
         path,
-        PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH
+        PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH | PROBE_PATH
     )
 }
 
@@ -190,6 +214,7 @@ impl PoolsProxy {
         Self {
             upstream: Some(Upstream {
                 agent: BoardAgentClient::new(agent_origin, guest_host, Duration::from_secs(5)),
+                probe_client: new_agent(Duration::from_secs(15)),
                 browser_origin,
                 default_auth,
                 write_lock: Mutex::new(()),
@@ -210,13 +235,14 @@ impl PoolsProxy {
             ("POST", PRESETS_PATH, "") => (Route::PostPresets, true),
             ("POST", PRESETS_ACTIVATE_PATH, "") => (Route::PostActivatePreset, true),
             ("POST", RECONNECT_PATH, "") => (Route::PostReconnect, true),
+            ("POST", PROBE_PATH, "") => (Route::PostProbe, true),
             ("GET" | "HEAD" | "POST", _, _) if !request.query.is_empty() => {
                 return error_response(stream, 404, "not_found", "Page not found.", head, None);
             }
             (_, path, "")
                 if matches!(
                     path,
-                    PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH
+                    PATH | PRESETS_PATH | PRESETS_ACTIVATE_PATH | RECONNECT_PATH | PROBE_PATH
                 ) =>
             {
                 let allow = if path == PATH {
@@ -251,6 +277,7 @@ impl PoolsProxy {
                 .post_activate_preset(request)
                 .map(|body| (200, body)),
             Route::PostReconnect => upstream.post_reconnect(request).map(|body| (200, body)),
+            Route::PostProbe => upstream.post_probe(request).map(|body| (200, body)),
         };
         match result {
             Ok((status, body)) => json_response(stream, status, &body, head, None),
@@ -265,6 +292,7 @@ enum Route {
     PostPresets,
     PostActivatePreset,
     PostReconnect,
+    PostProbe,
 }
 
 impl Upstream {
@@ -405,6 +433,50 @@ impl Upstream {
         let csrf = self.agent.fetch_csrf_token(&auth)?;
         self.agent
             .post_json("/api/pools/reconnect", &auth, &csrf, &serde_json::json!({}))
+    }
+
+    fn post_probe(&self, request: &Request) -> Result<Value, AgentError> {
+        if !self.browser_origin.permits(request) {
+            return Err(AgentError::Forbidden);
+        }
+        let payload = if request.body.is_empty() {
+            serde_json::json!({})
+        } else {
+            if !is_json_content_type(request) {
+                return Err(AgentError::Invalid);
+            }
+            let parsed: Value =
+                serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+            let Some(map) = parsed.as_object() else {
+                return Err(AgentError::Invalid);
+            };
+            if let Some(urls) = map.get("urls") {
+                let Some(arr) = urls.as_array() else {
+                    return Err(AgentError::Invalid);
+                };
+                if arr.len() > 16 {
+                    return Err(AgentError::Invalid);
+                }
+                for item in arr {
+                    let Some(url) = item.as_str() else {
+                        return Err(AgentError::Invalid);
+                    };
+                    if !is_valid_pool_url(url) {
+                        return Err(AgentError::Invalid);
+                    }
+                }
+            }
+            parsed
+        };
+        let auth = self.resolve_auth(request)?;
+        let csrf = self.agent.fetch_csrf_token(&auth)?;
+        self.agent.post_json_with(
+            &self.probe_client,
+            "/api/pools/probe",
+            &auth,
+            &csrf,
+            &payload,
+        )
     }
 }
 
@@ -988,6 +1060,137 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
             json!({"ok": true, "reconnecting": true})
+        );
+
+        mock_agent.join().unwrap();
+    }
+
+    #[test]
+    fn proxies_pool_probe_and_accepts_wss_ws_pool_urls() {
+        let auth = "Basic YWRtaW46c2VjcmV0";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let mock_agent = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                assert_eq!(req.header("authorization"), Some(auth));
+                match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => {
+                        let _ = json_response(
+                            &mut stream,
+                            200,
+                            &json!({"request_token": "csrf-probe-7"}),
+                            false,
+                            None,
+                        );
+                    }
+                    ("POST", "/api/pools/probe") => {
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-probe-7"));
+                        let body: Value = serde_json::from_slice(&req.body).unwrap();
+                        let _ = json_response(
+                            &mut stream,
+                            200,
+                            &json!({
+                                "results": [
+                                    {"url": body["urls"][0], "ok": true, "latency_ms": 14},
+                                    {"url": body["urls"][1], "ok": true, "latency_ms": 48}
+                                ]
+                            }),
+                            false,
+                            None,
+                        );
+                    }
+                    ("POST", "/api/pools") => {
+                        assert_eq!(req.header("x-una-request-token"), Some("csrf-probe-7"));
+                        let body: Value = serde_json::from_slice(&req.body).unwrap();
+                        let _ = json_response(
+                            &mut stream,
+                            200,
+                            &json!({
+                                "revision": 2,
+                                "pools": body["pools"]
+                            }),
+                            false,
+                            None,
+                        );
+                    }
+                    other => panic!("unexpected board agent request: {other:?}"),
+                }
+            }
+        });
+
+        let proxy = PoolsProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::Exact("http://localhost:8080".to_owned()),
+            None,
+        );
+
+        // GET /api/v1/pools/probe returns 405
+        let (st, hdrs, _) = send_http_raw(
+            &proxy,
+            "GET /api/v1/pools/probe HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert_eq!(st, 405);
+        assert!(hdrs.contains("Allow: POST"));
+
+        // Cross-origin POST rejected with 403
+        let probe_body = json!({
+            "urls": [
+                "wss://ru-pool.unahash.com:443/zec/proxy/kryptex",
+                "stratum+tcp://eu-pool.unahash.com:3333"
+            ]
+        })
+        .to_string();
+        let (st, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/probe HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{probe_body}",
+                probe_body.len()
+            ),
+        );
+        assert_eq!(st, 403);
+
+        // Valid POST /api/v1/pools/probe forwards wss:// and stratum+tcp:// targets
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools/probe HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{probe_body}",
+                probe_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let res: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(res["results"][0]["latency_ms"], 14);
+        assert_eq!(res["results"][1]["latency_ms"], 48);
+
+        // POST /api/v1/pools accepts wss:// and ws:// URLs cleanly
+        let save_body = json!({
+            "expected_revision": 1,
+            "pools": [
+                {"url": "wss://ru-pool.unahash.com:443/zec/proxy/kryptex", "worker": "proxy.kryptex.acc.z15e", "password": "x"},
+                {"url": "ws://proxy.example.com:8080/zec/proxy/viabtc", "worker": "proxy.viabtc.acc.z15e", "password": "x"}
+            ]
+        })
+        .to_string();
+        let (st, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/pools HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:8080\r\nContent-Type: application/json\r\nAuthorization: {auth}\r\nContent-Length: {}\r\n\r\n{save_body}",
+                save_body.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            saved["pools"][0]["url"],
+            "wss://ru-pool.unahash.com:443/zec/proxy/kryptex"
+        );
+        assert_eq!(
+            saved["pools"][1]["url"],
+            "ws://proxy.example.com:8080/zec/proxy/viabtc"
         );
 
         mock_agent.join().unwrap();

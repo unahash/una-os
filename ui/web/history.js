@@ -12,11 +12,53 @@ const overviewHistory = (() => {
   const axisFormat = new Intl.NumberFormat(uiLocale, { maximumSignificantDigits: 3 });
   const observationStamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
   const minute = 60_000;
-  const maximumSamples = 1024;
+  const hour = 60 * minute;
+  const windowDurations = { '1h': hour, '4h': 4 * hour, '24h': 24 * hour, all: null };
+  const maximumSamples = 4096;
+  let activeWindow = '1h';
+  let loadedWindow = null;
   let mode = 'temperature';
   let failed = false;
   let received = false;
   let telemetryModuleDisabled = false;
+
+  function formatStamp(ms, includeDate) {
+    if (!includeDate) return timeFormat.format(ms);
+    const dt = new Date(ms);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(dt.getDate())}.${pad(dt.getMonth() + 1)} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+
+  function currentRetentionMs() {
+    return windowDurations[activeWindow] ?? Infinity;
+  }
+
+  function syncWindowButtons() {
+    if (!historyWindow) return;
+    if (historyWindow.tagName === 'SELECT') {
+      historyWindow.value = activeWindow;
+      return;
+    }
+    for (const btn of historyWindow.querySelectorAll('[data-history-window]')) {
+      const active = btn.dataset.historyWindow === activeWindow;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  function setWindow(win, triggerFetch = true) {
+    const next = Object.hasOwn(windowDurations, win) ? win : '1h';
+    if (next === activeWindow && loadedWindow === next) {
+      syncWindowButtons();
+      return;
+    }
+    activeWindow = next;
+    syncWindowButtons();
+    render();
+    if (triggerFetch && typeof window.loadTelemetryHistory === 'function') {
+      void window.loadTelemetryHistory(true);
+    }
+  }
 
   function svgNode(name, attributes, value) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
@@ -56,7 +98,23 @@ const overviewHistory = (() => {
       ? Math.max(0, ...boardTemps.map(arr => arr.at(-1)?.at ?? 0))
       : 0;
     const last = Math.max(Date.now(), latestMain?.at ?? 0, latestBoardAt);
-    const first = last - (Number(historyWindow.value) || 15) * minute;
+    const durationMs = windowDurations[activeWindow];
+    let first;
+    if (durationMs != null) {
+      first = last - durationMs;
+    } else {
+      const candidateStarts = [];
+      if (mode === 'temperature') {
+        for (const arr of boardTemps) {
+          if (arr.length) candidateStarts.push(arr[0].at);
+        }
+      }
+      if (points.length) candidateStarts.push(points[0].at);
+      const earliestAll = candidateStarts.length ? Math.min(...candidateStarts) : NaN;
+      first = Number.isFinite(earliestAll) ? Math.min(earliestAll, last - 5 * minute) : last - hour;
+    }
+    const spanMs = Math.max(minute, last - first);
+    const includeDate = activeWindow === 'all' && spanMs > 24 * hour;
 
     const visibleBoards = mode === 'temperature'
       ? boardTemps.map(arr => arr.filter(point => point.at >= first))
@@ -118,7 +176,7 @@ const overviewHistory = (() => {
       const value = first + (last - first) / divisions * index;
       const anchor = index === divisions ? 'end' : index === 0 ? 'start' : 'middle';
       svg.append(svgNode('text', { x: x(value), y: height - 14, 'text-anchor': anchor,
-        class: 'chart-label' }, timeFormat.format(value)));
+        class: 'chart-label' }, formatStamp(value, includeDate)));
     }
 
     if (useMultiBoard && min <= 85 && max >= 85) {
@@ -151,13 +209,16 @@ const overviewHistory = (() => {
       plotLine(visible, unit, x, y);
     }
 
-    const range = t('historyTimeRange', { start: timeFormat.format(first), end: timeFormat.format(last) });
+    const range = t('historyTimeRange', {
+      start: formatStamp(first, includeDate),
+      end: formatStamp(last, includeDate)
+    });
     const coverage = earliest && earliest.at - first > minute
-      ? ` · ${t('historyCoverage', { time: timeFormat.format(earliest.at) })}` : '';
+      ? ` · ${t('historyCoverage', { time: formatStamp(earliest.at, includeDate) })}` : '';
     const status = failed ? ` · ${t(earliest ? 'historyLastKnown' : 'historyUnavailable')}` : '';
     text('history-range', range + coverage + status);
     text('history-summary', earliest && latest ? t('historyLatestValue', {
-      value: displayValue(latest.value), unit, time: timeFormat.format(latest.at)
+      value: displayValue(latest.value), unit, time: formatStamp(latest.at, includeDate)
     }) : t('historyEmpty'));
   }
 
@@ -173,8 +234,9 @@ const overviewHistory = (() => {
         : metadata.length === 1 && !metadata[0].unit?.trim() ? metadata[0].value : null;
       const at = typeof stamp === 'string' && observationStamp.test(stamp) ? Date.parse(stamp) : NaN;
       const unit = typeof metric?.unit === 'string' ? metric.unit.trim() : '';
+      const retention = currentRetentionMs();
       if (!widget || !unit || !Number.isFinite(metric.value) || !Number.isFinite(at)
-          || at > now + minute || at < now - 60 * minute) {
+          || at > now + minute || (Number.isFinite(retention) && at < now - retention)) {
         interrupted[name] = true;
         continue;
       }
@@ -187,17 +249,21 @@ const overviewHistory = (() => {
         connected: Boolean(previous && !interrupted[name] && previous.unit === unit
           && previous.origin === origin && at - previous.at <= minute) });
       interrupted[name] = false;
-      while (points.length > maximumSamples || points[0].at < now - 60 * minute) points.shift();
+      while (points.length > maximumSamples
+          || (Number.isFinite(retention) && points.length && points[0].at < now - retention)) {
+        points.shift();
+      }
     }
     render();
   }
 
-  function mergeTargetSeries(existing, incoming, unit) {
-    if (!incoming.length) return existing;
+  function mergeTargetSeries(existing, incoming, unit, windowKey, replaceHistory = false) {
     const now = Date.now();
-    const cutoff = now - 60 * minute;
+    const durationMs = windowDurations[windowKey] ?? null;
+    const cutoff = durationMs != null ? now - durationMs : 0;
     const byTime = new Map();
     for (const pt of existing) {
+      if (replaceHistory && pt.origin === 'telemetry-history') continue;
       if (pt.at >= cutoff && pt.at <= now + minute) byTime.set(pt.at, pt);
     }
     for (const pt of incoming) {
@@ -207,19 +273,37 @@ const overviewHistory = (() => {
     }
     const sorted = [...byTime.values()].sort((a, b) => a.at - b.at);
     const trimmed = sorted.length > maximumSamples ? sorted.slice(sorted.length - maximumSamples) : sorted;
+    const span = trimmed.length >= 2 ? trimmed.at(-1).at - trimmed[0].at : 0;
+    const gapLimitMs = windowKey === '1h' ? 3 * minute
+      : windowKey === '4h' ? 12 * minute
+        : windowKey === '24h' ? 45 * minute
+          : Math.min(12 * hour, Math.max(30 * minute, Math.round(span / 24)));
     let prev;
     for (const pt of trimmed) {
       pt.previous = prev?.at;
-      pt.connected = Boolean(prev && prev.unit === pt.unit && pt.at - prev.at <= 3 * minute);
+      pt.connected = Boolean(prev && prev.unit === pt.unit && pt.at - prev.at <= gapLimitMs);
       prev = pt;
     }
     return trimmed;
   }
 
-  function ingestTelemetryHistory(payload) {
+  function ingestTelemetryHistory(payload, windowKey = activeWindow) {
+    const resolvedWin = Object.hasOwn(windowDurations, windowKey) ? windowKey : activeWindow;
+    const replaceHistory = loadedWindow !== resolvedWin;
+    loadedWindow = resolvedWin;
     const samples = Array.isArray(payload) ? payload
       : Array.isArray(payload?.local_history) ? payload.local_history : [];
-    if (!samples.length) return;
+    if (!samples.length) {
+      if (replaceHistory) {
+        series.temperature = mergeTargetSeries(series.temperature, [], '°C', resolvedWin, true);
+        series.rate = mergeTargetSeries(series.rate, [], series.rate.at(-1)?.unit || 'kSol/s', resolvedWin, true);
+        for (let b = 0; b < 3; b++) {
+          boardTemps[b] = mergeTargetSeries(boardTemps[b], [], '°C', resolvedWin, true);
+        }
+        render();
+      }
+      return;
+    }
     const temps = [];
     const perBoard = [[], [], []];
     const rawRates = [];
@@ -252,10 +336,10 @@ const overviewHistory = (() => {
     const rateUnit = useKSol ? 'kSol/s' : 'Sol/s';
     if (temps.length || rates.length || perBoard.some(arr => arr.length)) {
       received = true;
-      series.temperature = mergeTargetSeries(series.temperature, temps, '°C');
-      series.rate = mergeTargetSeries(series.rate, rates, rateUnit);
+      series.temperature = mergeTargetSeries(series.temperature, temps, '°C', resolvedWin, replaceHistory);
+      series.rate = mergeTargetSeries(series.rate, rates, rateUnit, resolvedWin, replaceHistory);
       for (let b = 0; b < 3; b++) {
-        boardTemps[b] = mergeTargetSeries(boardTemps[b], perBoard[b], '°C');
+        boardTemps[b] = mergeTargetSeries(boardTemps[b], perBoard[b], '°C', resolvedWin, replaceHistory);
       }
       interrupted.temperature = false;
       interrupted.rate = false;
@@ -280,10 +364,26 @@ const overviewHistory = (() => {
       render();
     });
   }
-  historyWindow.addEventListener('change', render);
+  if (historyWindow) {
+    if (historyWindow.tagName === 'SELECT') {
+      historyWindow.addEventListener('change', () => setWindow(historyWindow.value, true));
+    } else {
+      for (const btn of historyWindow.querySelectorAll('[data-history-window]')) {
+        btn.addEventListener('click', () => setWindow(btn.dataset.historyWindow, true));
+      }
+      syncWindowButtons();
+    }
+  }
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => { if (svg.getBoundingClientRect().width) render(); }).observe(svg.parentElement);
   }
 
-  return { update, render, ingestTelemetryHistory, setTelemetryModuleUnavailable };
+  return {
+    update,
+    render,
+    ingestTelemetryHistory,
+    setTelemetryModuleUnavailable,
+    getWindow: () => activeWindow,
+    setWindow
+  };
 })();

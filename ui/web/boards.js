@@ -450,9 +450,12 @@ function renderBoardTable(chipMap) {
   boardPage = Math.min(boardPage, last);
   const start = boardPage * boardPageSize;
   const end = Math.min(start + boardPageSize, chips.length);
-  chipTable.replaceChildren(...chips.slice(start, end).map(({ board, chip, idx }) => {
+  let prevBoardId = null;
+  chipTable.replaceChildren(...chips.slice(start, end).map(({ board, chip, idx }, sliceIdx) => {
     const info = resolvedMap.get(`${board.id}:${chip.id}`);
-    const row = element('tr');
+    const isGroupStart = sliceIdx > 0 && board.id !== prevBoardId;
+    prevBoardId = board.id;
+    const row = element('tr', isGroupStart ? 'board-group-start' : '');
     row.dataset.chip = chip.id;
     const chipLabel = info?.displayTitle || `${board.label} · ${t('chipNumberLabel', { index: String(idx + 1) })}`;
     const name = element('th', '', chipLabel);
