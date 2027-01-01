@@ -2497,9 +2497,10 @@ function renderPools(widgets, used, unavailable) {
 const poolsApiPath = '/api/v1/pools';
 const poolsProbeApiPath = '/api/v1/pools/probe';
 const UNA_REGION_ORDER = {
-  ru: ['ru', 'eu', 'us'],
-  eu: ['eu', 'ru', 'us'],
-  us: ['us', 'eu', 'ru']
+  ru: ['ru', 'eu', 'us', 'asia'],
+  eu: ['eu', 'ru', 'us', 'asia'],
+  us: ['us', 'eu', 'ru', 'asia'],
+  asia: ['asia', 'eu', 'ru', 'us']
 };
 const POOL_TEMPLATES = {
   kryptex: [
@@ -2547,17 +2548,26 @@ const UNA_REGION_ENDPOINTS = {
   ru: [
     'stratum+tcp://ru-pool.unahash.com:3333',
     'stratum+tcp://eu-pool.unahash.com:3333',
-    'stratum+tcp://us-pool.unahash.com:3333'
+    'stratum+tcp://us-pool.unahash.com:3333',
+    'stratum+tcp://asia-pool.unahash.com:3333'
   ],
   eu: [
     'stratum+tcp://eu-pool.unahash.com:3333',
     'stratum+tcp://ru-pool.unahash.com:3333',
-    'stratum+tcp://us-pool.unahash.com:3333'
+    'stratum+tcp://us-pool.unahash.com:3333',
+    'stratum+tcp://asia-pool.unahash.com:3333'
   ],
   us: [
     'stratum+tcp://us-pool.unahash.com:3333',
     'stratum+tcp://eu-pool.unahash.com:3333',
-    'stratum+tcp://ru-pool.unahash.com:3333'
+    'stratum+tcp://ru-pool.unahash.com:3333',
+    'stratum+tcp://asia-pool.unahash.com:3333'
+  ],
+  asia: [
+    'stratum+tcp://asia-pool.unahash.com:3333',
+    'stratum+tcp://eu-pool.unahash.com:3333',
+    'stratum+tcp://ru-pool.unahash.com:3333',
+    'stratum+tcp://us-pool.unahash.com:3333'
   ]
 };
 const UNA_PROXY_ALIASES = new Set([
@@ -2655,7 +2665,8 @@ function renderPoolLatencyBadges() {
       urls: {
         ru: 'stratum+tcp://ru-pool.unahash.com:3333',
         eu: 'stratum+tcp://eu-pool.unahash.com:3333',
-        us: 'stratum+tcp://us-pool.unahash.com:3333'
+        us: 'stratum+tcp://us-pool.unahash.com:3333',
+        asia: 'stratum+tcp://asia-pool.unahash.com:3333'
       },
       onPick: updateUnaPoolPreview
     },
@@ -2665,7 +2676,8 @@ function renderPoolLatencyBadges() {
       urls: {
         ru: `wss://ru-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
         eu: `wss://eu-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
-        us: `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`
+        us: `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+        asia: `wss://asia-pool.unahash.com:443/zec/proxy/${proxyAlias}`
       },
       onPick: updateUnaProxyPreview
     }
@@ -2676,7 +2688,7 @@ function renderPoolLatencyBadges() {
     if (!wrap) continue;
     const selectedRegion = $(group.selectId)?.value || 'ru';
     wrap.replaceChildren();
-    for (const code of ['ru', 'eu', 'us']) {
+    for (const code of ['ru', 'eu', 'us', 'asia']) {
       const entry = lookupPoolLatency(group.urls[code]);
       const info = classifyLatencyEntry(entry);
       const pill = element(
@@ -2743,9 +2755,11 @@ async function probePoolLatencies() {
     'stratum+tcp://ru-pool.unahash.com:3333',
     'stratum+tcp://eu-pool.unahash.com:3333',
     'stratum+tcp://us-pool.unahash.com:3333',
+    'stratum+tcp://asia-pool.unahash.com:3333',
     `wss://ru-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
     `wss://eu-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
-    `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`
+    `wss://us-pool.unahash.com:443/zec/proxy/${proxyAlias}`,
+    `wss://asia-pool.unahash.com:443/zec/proxy/${proxyAlias}`
   ];
   for (let i = 0; i < 3; i++) {
     const slotUrl = ($(`pool-url-${i}`)?.value ?? '').trim() || poolConfigSnapshot?.pools?.[i]?.url || '';

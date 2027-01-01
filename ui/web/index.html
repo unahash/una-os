@@ -914,6 +914,7 @@
                     <option value="ru">RU (ru-pool.unahash.com:3333)</option>
                     <option value="eu">EU (eu-pool.unahash.com:3333)</option>
                     <option value="us">US (us-pool.unahash.com:3333)</option>
+                    <option value="asia">ASIA (asia-pool.unahash.com:3333)</option>
                   </select>
                 </label>
                 <label>{{ catalog.get("poolUnaPayoutLabel") }}
@@ -947,6 +948,7 @@
                     <option value="ru" selected>RU (wss://ru-pool.unahash.com:443)</option>
                     <option value="eu">EU (wss://eu-pool.unahash.com:443)</option>
                     <option value="us">US (wss://us-pool.unahash.com:443)</option>
+                    <option value="asia">ASIA (wss://asia-pool.unahash.com:443)</option>
                   </select>
                 </label>
                 <label>{{ catalog.get("poolProxyUpstreamLabel") }}
@@ -2303,6 +2305,74 @@
                 <button type="button" class="secondary-button btn-sm" id="una-ov-mcp-config-btn">{{ catalog.get("unaActionConfigure") }}</button>
               </li>
             </ul>
+          </article>
+          <article class="panel settings-card devfee-card" id="una-devfee-card" hidden>
+            <div class="panel-heading devfee-header">
+              <div>
+                <div class="devfee-title-row">
+                  <h2>{{ catalog.get("devfeeCardTitle") }}</h2>
+                  <span class="tag tabular-nums" id="devfee-rate-badge">1.0%</span>
+                </div>
+                <p class="muted">{{ catalog.get("devfeeCardDesc") }}</p>
+              </div>
+            </div>
+            <div class="devfee-throttle-banner" id="devfee-throttle-banner" role="alert" hidden>
+              <svg aria-hidden="true"><use href="#bell"/></svg>
+              <span>{{ catalog.get("devfeeThrottleWarning") }}</span>
+            </div>
+            <div class="settings-body workspace-actions" id="devfee-auth-box" hidden>
+              <p class="muted">{{ catalog.get("devfeeAuthHint") }}</p>
+              <button type="button" class="secondary-button" id="devfee-sign-in-btn">{{ catalog.get("headerSignIn") }}</button>
+            </div>
+            <div class="devfee-grid" id="devfee-body">
+              <div class="devfee-col">
+                <div class="devfee-block">
+                  <div class="devfee-block-head">
+                    <span class="devfee-label">{{ catalog.get("devfeeDeviceIdLabel") }}</span>
+                    <button type="button" class="secondary-button btn-sm" id="devfee-copy-device-id">{{ catalog.get("devfeeCopyBtn") }}</button>
+                  </div>
+                  <code class="devfee-device-id tabular-nums" id="devfee-device-id">—</code>
+                  <p class="field-hint">{{ catalog.get("devfeeDeviceIdHint") }}</p>
+                </div>
+                <div class="devfee-block">
+                  <div class="devfee-block-head">
+                    <span class="devfee-label">{{ catalog.get("devfeeRoutesTitle") }}</span>
+                    <button type="button" class="secondary-button btn-sm" id="devfee-probe-btn">{{ catalog.get("devfeeProbeBtn") }}</button>
+                  </div>
+                  <div class="devfee-regions-strip" id="devfee-regions-strip"></div>
+                  <p class="field-hint">{{ catalog.get("devfeePoolDiscountHint") }}</p>
+                  <p class="muted devfee-shares tabular-nums" id="devfee-shares-stats"></p>
+                </div>
+              </div>
+              <div class="devfee-col">
+                <div class="devfee-block">
+                  <span class="devfee-label">{{ catalog.get("devfeeSupportTitle") }}</span>
+                  <p class="field-hint">{{ catalog.get("devfeeSupportDesc") }}</p>
+                  <div class="segmented devfee-support-group" id="devfee-support-group" role="group" aria-label="{{ catalog.get("devfeeSupportTitle") }}">
+                    <button type="button" class="active" data-unaos-bps="0" aria-pressed="true">0%</button>
+                    <button type="button" data-unaos-bps="50" aria-pressed="false">0.5%</button>
+                    <button type="button" data-unaos-bps="100" aria-pressed="false">1.0%</button>
+                    <button type="button" data-unaos-bps="200" aria-pressed="false">2.0%</button>
+                  </div>
+                  <p class="muted devfee-message" id="devfee-support-message" role="status" aria-live="polite"></p>
+                </div>
+                <div class="devfee-block">
+                  <span class="devfee-label">{{ catalog.get("devfeeWaiverTitle") }}</span>
+                  <div id="devfee-waiver-form-wrap">
+                    <form class="devfee-waiver-form" id="devfee-waiver-form" autocomplete="off">
+                      <input type="text" id="devfee-waiver-input" placeholder="{{ catalog.get("devfeeWaiverPlaceholder") }}" autocomplete="off" spellcheck="false">
+                      <button type="submit" class="secondary-button btn-sm" id="devfee-waiver-submit">{{ catalog.get("devfeeWaiverActivateBtn") }}</button>
+                    </form>
+                  </div>
+                  <div class="devfee-waiver-active" id="devfee-waiver-active-box" hidden>
+                    <div class="devfee-waiver-summary" id="devfee-waiver-summary"></div>
+                    <button type="button" class="secondary-button btn-sm" id="devfee-waiver-remove-btn">{{ catalog.get("devfeeWaiverRemoveBtn") }}</button>
+                  </div>
+                  <p class="muted devfee-message" id="devfee-waiver-message" role="status" aria-live="polite"></p>
+                  <p class="field-hint" id="devfee-admin-hint" hidden>{{ catalog.get("devfeeAdminOnlyHint") }}</p>
+                </div>
+              </div>
+            </div>
           </article>
           <section class="catalog-section" aria-labelledby="component-list-title">
             <div class="section-title"><h2 id="component-list-title">{{ catalog.get("installedSummarySources") }}</h2></div>

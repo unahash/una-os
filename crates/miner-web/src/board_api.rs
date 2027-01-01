@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Thin authenticated pass-through proxy for board-agent management, cooling,
-//! catalog solutions, managed SSH service, telemetry/metrics, and diagnostics
-//! endpoints.
+//! catalog solutions, managed SSH service, devfee/support, telemetry/metrics,
+//! and diagnostics endpoints.
 
 use crate::{
     agent_client::{
@@ -21,6 +21,7 @@ pub const COOLING_PWM: &str = "/api/v1/cooling/pwm";
 pub const CATALOG_SOLUTIONS: &str = "/api/v1/catalog/solutions";
 pub const SERVICES_SSH: &str = "/api/v1/services/ssh";
 pub const SERVICES_MCP: &str = "/api/v1/services/mcp";
+pub const DEVFEE: &str = "/api/v1/devfee";
 pub const ENERGY_SETTINGS: &str = "/api/v1/energy/settings";
 pub const ENERGY_STATUS: &str = "/api/v1/energy/status";
 pub const ENERGY_DISCOVER: &str = "/api/v1/energy/discover";
@@ -54,6 +55,7 @@ enum Route {
     CatalogSolutions,
     ServicesSsh,
     ServicesMcp,
+    Devfee,
     EnergySettings,
     EnergyStatus,
     EnergyDiscover,
@@ -101,6 +103,22 @@ fn parse_telemetry_history_query(query: &str) -> Result<(Option<&'static str>, b
     Ok((window, authenticate))
 }
 
+fn parse_devfee_query(query: &str) -> Result<(bool, bool), ()> {
+    if query.is_empty() {
+        return Ok((false, false));
+    }
+    let mut probe = false;
+    let mut authenticate = false;
+    for part in query.split('&') {
+        match part {
+            "probe=1" if !probe => probe = true,
+            "authenticate=1" if !authenticate => authenticate = true,
+            _ => return Err(()),
+        }
+    }
+    Ok((probe, authenticate))
+}
+
 fn match_route(path: &str) -> Option<Route> {
     match path {
         USERS => Some(Route::Users),
@@ -109,6 +127,7 @@ fn match_route(path: &str) -> Option<Route> {
         CATALOG_SOLUTIONS => Some(Route::CatalogSolutions),
         SERVICES_SSH => Some(Route::ServicesSsh),
         SERVICES_MCP => Some(Route::ServicesMcp),
+        DEVFEE => Some(Route::Devfee),
         ENERGY_SETTINGS => Some(Route::EnergySettings),
         ENERGY_STATUS => Some(Route::EnergyStatus),
         ENERGY_DISCOVER => Some(Route::EnergyDiscover),
@@ -289,6 +308,12 @@ impl BoardApiProxy {
                 request.method == "POST",
                 false,
             ),
+            Route::Devfee => (
+                "/api/devfee".to_owned(),
+                "GET, HEAD, POST",
+                request.method == "POST",
+                false,
+            ),
             Route::EnergySettings => (
                 "/api/energy/settings".to_owned(),
                 "GET, HEAD, POST",
@@ -341,6 +366,7 @@ impl BoardApiProxy {
             | Route::CatalogSolutions
             | Route::ServicesSsh
             | Route::ServicesMcp
+            | Route::Devfee
             | Route::EnergySettings
             | Route::SmartlifeSettings
             | Route::Mcp => {
@@ -368,6 +394,7 @@ impl BoardApiProxy {
         }
 
         let is_mcp = matches!(route, Route::Mcp);
+        let require_admin = matches!(route, Route::Devfee) && is_mutation;
         let (upstream_path, challenge_on_auth) = if matches!(route, Route::TelemetryHistory) {
             let Ok((window, auth_flag)) = parse_telemetry_history_query(&request.query) else {
                 return error_response(
@@ -382,6 +409,23 @@ impl BoardApiProxy {
             let path = match window {
                 Some(w) => format!("{upstream_path}?window={w}"),
                 None => upstream_path,
+            };
+            (path, auth_flag)
+        } else if matches!(route, Route::Devfee) && !is_mutation {
+            let Ok((probe, auth_flag)) = parse_devfee_query(&request.query) else {
+                return error_response(
+                    stream,
+                    400,
+                    "invalid_request",
+                    "Invalid query parameter.",
+                    head,
+                    None,
+                );
+            };
+            let path = if probe {
+                format!("{upstream_path}?probe=1")
+            } else {
+                upstream_path
             };
             (path, auth_flag)
         } else {
@@ -405,7 +449,7 @@ impl BoardApiProxy {
         } else if is_metrics {
             upstream.forward_metrics(request, &upstream_path)
         } else if is_mutation {
-            upstream.forward_mutation(request, &upstream_path)
+            upstream.forward_mutation(request, &upstream_path, require_admin)
         } else {
             upstream.forward_get(request, &upstream_path)
         };
@@ -518,6 +562,7 @@ impl Upstream {
         &self,
         request: &Request,
         upstream_path: &str,
+        require_admin: bool,
     ) -> Result<RawAgentResponse, AgentError> {
         if !self.browser_origin.permits(request) {
             return Err(AgentError::Forbidden);
@@ -535,7 +580,27 @@ impl Upstream {
             .write_lock
             .try_lock()
             .map_err(|_| AgentError::Conflict)?;
-        let csrf = self.resolve_csrf(request, &auth)?;
+        let csrf = if require_admin {
+            let status = self.agent.get_json("/api/status", &auth)?;
+            if status["identity"]["role"].as_str() != Some("admin") {
+                return Err(AgentError::Forbidden);
+            }
+            if let Some(token) = request
+                .header("x-una-request-token")
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && t.len() <= 256 && t.is_ascii())
+            {
+                token.to_owned()
+            } else {
+                status["request_token"]
+                    .as_str()
+                    .filter(|t| !t.is_empty() && t.len() <= 256 && t.is_ascii())
+                    .map(str::to_owned)
+                    .ok_or(AgentError::Unavailable)?
+            }
+        } else {
+            self.resolve_csrf(request, &auth)?
+        };
         let body = if request.body.is_empty() {
             None
         } else {
@@ -600,7 +665,10 @@ mod tests {
 
     type RequestLog = Arc<Mutex<Vec<(String, String, Option<String>)>>>;
 
-    fn spawn_mock_agent(metrics_enabled: Arc<AtomicBool>) -> (String, RequestLog) {
+    fn spawn_mock_agent_with_role(
+        metrics_enabled: Arc<AtomicBool>,
+        role: &'static str,
+    ) -> (String, RequestLog) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -686,7 +754,7 @@ mod tests {
                     ("GET", "/api/status") => (
                         200,
                         json!({
-                            "identity": {"username": "admin", "role": "admin"},
+                            "identity": {"username": "admin", "role": role},
                             "initial_password": false,
                             "request_token": "csrf-board-789"
                         }),
@@ -758,12 +826,50 @@ mod tests {
                         json!({"error": "module_unavailable", "module": "debug_diagnostics"}),
                     ),
                     ("GET", "/api/debug/inventory") => (200, json!({"model": "Z15e"})),
+                    ("GET", "/api/devfee") => (
+                        200,
+                        json!({
+                            "device_id": "a3f9c210e4b719d2",
+                            "effective_fee_bps": 100,
+                            "base_fee_bps": 100,
+                            "una_pool_discount": false,
+                            "unaos_support_bps": 0,
+                            "probed": req.query == "probe=1",
+                            "query": req.query
+                        }),
+                    ),
+                    ("POST", "/api/devfee") => {
+                        let parsed: Value =
+                            serde_json::from_slice(&req.body).unwrap_or_else(|_| json!({}));
+                        if parsed.get("waiver_token").and_then(Value::as_str) == Some("BAD-CODE") {
+                            (
+                                400,
+                                json!({
+                                    "error": "invalid_waiver",
+                                    "detail": "Waiver signature invalid for this device."
+                                }),
+                            )
+                        } else {
+                            (
+                                200,
+                                json!({
+                                    "ok": true,
+                                    "csrf_seen": req.header("x-una-request-token"),
+                                    "body": parsed
+                                }),
+                            )
+                        }
+                    }
                     _ => (404, json!({"error": "not_found"})),
                 };
                 let _ = json_response(&mut stream, code, &body, false, None);
             }
         });
         (format!("http://{addr}"), log)
+    }
+
+    fn spawn_mock_agent(metrics_enabled: Arc<AtomicBool>) -> (String, RequestLog) {
+        spawn_mock_agent_with_role(metrics_enabled, "admin")
     }
 
     #[test]
@@ -977,5 +1083,148 @@ mod tests {
             "GET /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer mcp-secret-123\r\n\r\n",
         );
         assert_eq!(st, 405);
+    }
+
+    #[test]
+    fn proxies_devfee_get_probe_post_csrf_bad_request_and_admin_only() {
+        let metrics_enabled = Arc::new(AtomicBool::new(true));
+        let (origin, _log) = spawn_mock_agent_with_role(Arc::clone(&metrics_enabled), "admin");
+        let proxy = BoardApiProxy::with_upstream(
+            origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+
+        // Unauthenticated GET /api/v1/devfee returns 401 without challenge; ?authenticate=1 challenges
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(!hdrs.to_ascii_lowercase().contains("www-authenticate:"));
+
+        let (st, hdrs, _) = send_http(
+            &proxy,
+            "GET /api/v1/devfee?authenticate=1 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert_eq!(st, 401);
+        assert!(hdrs.contains(&format!(
+            "WWW-Authenticate: Basic realm=\"{BASIC_AUTH_REALM}\""
+        )));
+
+        // Authenticated GET /api/v1/devfee
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["device_id"], "a3f9c210e4b719d2");
+        assert_eq!(v["probed"], false);
+
+        // Authenticated GET /api/v1/devfee?probe=1 preserves query param
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/devfee?probe=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["probed"], true);
+        assert_eq!(v["query"], "probe=1");
+
+        // Invalid query rejected with 400
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "GET /api/v1/devfee?bogus=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: {AUTH}\r\n\r\n"
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // POST rejects cross-origin with 403 and non-JSON with 400
+        let body_ok = r#"{"unaos_support_bps":100}"#;
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body_ok}",
+                body_ok.len()
+            ),
+        );
+        assert_eq!(st, 403);
+
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: text/plain\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body_ok}",
+                body_ok.len()
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // Admin POST fetches CSRF from /api/status and forwards body
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body_ok}",
+                body_ok.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["csrf_seen"], "csrf-board-789");
+        assert_eq!(v["body"]["unaos_support_bps"], 100);
+
+        // Admin POST with explicit X-UNA-Request-Token forwards it
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nX-UNA-Request-Token: devfee-tok-42\r\nContent-Length: {}\r\n\r\n{body_ok}",
+                body_ok.len()
+            ),
+        );
+        assert_eq!(st, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["csrf_seen"], "devfee-tok-42");
+
+        // Admin POST passes through upstream 400 JSON detail untouched
+        let bad_waiver = r#"{"waiver_token":"BAD-CODE"}"#;
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{bad_waiver}",
+                bad_waiver.len()
+            ),
+        );
+        assert_eq!(st, 400);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"], "invalid_waiver");
+        assert_eq!(v["detail"], "Waiver signature invalid for this device.");
+
+        // Non-admin user is rejected with 403 on POST /api/v1/devfee
+        let (viewer_origin, _) =
+            spawn_mock_agent_with_role(Arc::clone(&metrics_enabled), "operator");
+        let viewer_proxy = BoardApiProxy::with_upstream(
+            viewer_origin,
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::SameHost {
+                trusted_proxies: Vec::new(),
+            },
+            None,
+        );
+        let (st, _, _) = send_http(
+            &viewer_proxy,
+            &format!(
+                "POST /api/v1/devfee HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{body_ok}",
+                body_ok.len()
+            ),
+        );
+        assert_eq!(st, 403);
     }
 }

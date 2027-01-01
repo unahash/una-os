@@ -12,6 +12,7 @@
   const smartlifeStatusApiPath = '/api/v1/smartlife/status';
   const smartlifeDiscoverApiPath = '/api/v1/smartlife/discover';
   const smartlifeTestApiPath = '/api/v1/smartlife/test';
+  const devfeeApiPath = '/api/v1/devfee';
   const coolingApiPath = '/api/v1/cooling';
   const coolingPwmApiPath = '/api/v1/cooling/pwm';
 
@@ -50,6 +51,13 @@
   let mcpSnapshot = null;
   let mcpRevealedToken = '';
   let mcpBusy = false;
+
+  let devfeeSnapshot = null;
+  let devfeeAuthRequired = false;
+  let devfeeLoading = false;
+  let devfeeBusy = false;
+  let devfeeProbing = false;
+  let devfeeCopyTimer = null;
 
   let coolingSnapshot = null;
   let coolingAuthRequired = false;
@@ -1811,6 +1819,244 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 4b. DevFee & Voluntary UNA OS Support Card (in UNA -> Overview)
+  // ---------------------------------------------------------------------------
+  function formatBpsPercent(bps) {
+    const val = Number(bps);
+    if (!Number.isFinite(val)) return '0';
+    const pct = Math.max(0, val) / 100;
+    return Number.isInteger(pct) ? String(pct) : String(Number(pct.toFixed(2)));
+  }
+
+  function formatWaiverExpiry(unixSeconds) {
+    if (unixSeconds == null || unixSeconds === '' || Number(unixSeconds) <= 0) {
+      return t('devfeeWaiverPermanent');
+    }
+    const ts = Number(unixSeconds) * 1000;
+    if (!Number.isFinite(ts)) return t('devfeeWaiverPermanent');
+    try {
+      return new Date(ts).toISOString().slice(0, 10);
+    } catch {
+      return String(unixSeconds);
+    }
+  }
+
+  function renderDevfeeCard() {
+    const card = $('una-devfee-card');
+    if (!card) return;
+    const isAdmin = typeof authState === 'undefined' || authState !== 'authenticated' || authStatus?.role === 'admin';
+    if (devfeeSnapshot === null && !devfeeAuthRequired) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    const authBox = $('devfee-auth-box');
+    const body = $('devfee-body');
+    if (authBox) authBox.hidden = !devfeeAuthRequired;
+    if (body) body.hidden = devfeeAuthRequired || devfeeSnapshot === null;
+    if (!devfeeSnapshot) return;
+
+    const snap = devfeeSnapshot;
+    const effBps = Number(snap.effective_fee_bps ?? snap.base_fee_bps ?? 100);
+    const waiver = snap.waiver || {};
+    const route = snap.route || {};
+    const stats = snap.stats || {};
+
+    const badge = $('devfee-rate-badge');
+    if (badge) {
+      const rateStr = formatBpsPercent(effBps);
+      if (waiver.active && effBps === 0) {
+        badge.className = 'tag tag-good tag-dot tabular-nums';
+        const suffix = waiver.tier ? String(waiver.tier) : '';
+        badge.textContent = suffix
+          ? `${rateStr}% · ${suffix}`
+          : t('devfeeBadgeTesterWaiver', { rate: rateStr });
+      } else if (waiver.active && effBps < Number(snap.base_fee_bps ?? 100)) {
+        badge.className = 'tag tag-good tag-dot tabular-nums';
+        badge.textContent = waiver.tier
+          ? `${rateStr}% · ${String(waiver.tier)}`
+          : t('devfeeBadgeTesterWaiver', { rate: rateStr });
+      } else if (snap.una_pool_discount) {
+        badge.className = 'tag tag-good tag-dot tabular-nums';
+        badge.textContent = t('devfeeBadgeUnaPoolDiscount', { rate: rateStr });
+      } else {
+        badge.className = 'tag tabular-nums';
+        badge.textContent = `${rateStr}%`;
+      }
+    }
+
+    const throttleBanner = $('devfee-throttle-banner');
+    if (throttleBanner) throttleBanner.hidden = route.throttled !== true;
+
+    const deviceIdEl = $('devfee-device-id');
+    if (deviceIdEl) deviceIdEl.textContent = snap.device_id ? String(snap.device_id) : '—';
+    const copyBtn = $('devfee-copy-device-id');
+    if (copyBtn) copyBtn.disabled = !snap.device_id;
+
+    const probeBtn = $('devfee-probe-btn');
+    if (probeBtn) {
+      probeBtn.disabled = devfeeProbing || devfeeLoading;
+      probeBtn.textContent = devfeeProbing ? t('devfeeProbeRunning') : t('devfeeProbeBtn');
+    }
+
+    const strip = $('devfee-regions-strip');
+    if (strip) {
+      strip.replaceChildren();
+      const regionOrder = ['ru', 'eu', 'us', 'asia'];
+      const rawRegions = Array.isArray(route.regions) ? route.regions : [];
+      const byCode = new Map();
+      for (const r of rawRegions) {
+        if (r && r.region) byCode.set(String(r.region).toLowerCase(), r);
+      }
+      const activeRegion = route.active_region ? String(route.active_region).toLowerCase() : '';
+      for (const code of regionOrder) {
+        const entry = byCode.get(code) || { region: code, reachable: false, latency_ms: null };
+        const reachable = entry.reachable === true;
+        const rawMs = entry.latency_ms;
+        const ms = rawMs != null && Number.isFinite(Number(rawMs)) ? Math.max(0, Math.round(Number(rawMs))) : null;
+        const isActive = activeRegion === code;
+        let latCls = 'latency-offline';
+        let latText = t('devfeeRouteOffline');
+        if (reachable && ms !== null) {
+          latCls = ms < 60 ? 'latency-good' : ms <= 150 ? 'latency-warn' : 'latency-bad';
+          latText = `${ms} ${t('unitMs')}`;
+        } else if (reachable) {
+          latCls = 'latency-good';
+          latText = t('devfeeRouteActive');
+        }
+        const pill = element(
+          'span',
+          `devfee-region-pill ${latCls}${isActive ? ' is-active' : ''}`
+        );
+        pill.dataset.region = code;
+        const codeEl = element('strong', '', code.toUpperCase());
+        const metaEl = element('span', 'devfee-region-rtt tabular-nums', latText);
+        pill.append(codeEl, metaEl);
+        if (isActive) {
+          pill.setAttribute('aria-current', 'true');
+          if (entry.host) pill.title = String(entry.host);
+        } else if (entry.host) {
+          pill.title = String(entry.host);
+        }
+        strip.append(pill);
+      }
+    }
+
+    const sharesEl = $('devfee-shares-stats');
+    if (sharesEl) {
+      sharesEl.textContent = t('devfeeSharesAccepted', {
+        devfee: String(stats.devfee_shares_accepted ?? 0),
+        unaos: String(stats.unaos_shares_accepted ?? 0)
+      });
+    }
+
+    const selectedSupportBps = Number(snap.unaos_support_bps ?? 0);
+    const supportGroup = $('devfee-support-group');
+    if (supportGroup && supportGroup.children) {
+      for (const btn of supportGroup.children) {
+        const bps = Number(btn.dataset?.unaosBps);
+        const active = bps === selectedSupportBps;
+        btn.classList?.toggle?.('active', active);
+        btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
+        btn.disabled = devfeeBusy || !isAdmin;
+      }
+    }
+
+    const waiverFormWrap = $('devfee-waiver-form-wrap');
+    const waiverActiveBox = $('devfee-waiver-active-box');
+    const waiverInput = $('devfee-waiver-input');
+    const waiverSubmit = $('devfee-waiver-submit');
+    const waiverRemove = $('devfee-waiver-remove-btn');
+    const adminHint = $('devfee-admin-hint');
+    if (adminHint) adminHint.hidden = isAdmin;
+
+    if (waiver.active) {
+      if (waiverFormWrap) waiverFormWrap.hidden = true;
+      if (waiverActiveBox) waiverActiveBox.hidden = false;
+      const summary = $('devfee-waiver-summary');
+      if (summary) {
+        summary.replaceChildren();
+        const addMeta = (labelText, valueText) => {
+          const row = element('div', 'devfee-waiver-meta-row');
+          row.append(
+            element('span', 'muted', labelText),
+            element('strong', 'tabular-nums', valueText)
+          );
+          summary.append(row);
+        };
+        if (waiver.tier) addMeta(t('devfeeWaiverTierLabel'), String(waiver.tier));
+        addMeta(t('devfeeWaiverRateLabel'), `${formatBpsPercent(waiver.fee_bps ?? effBps)}%`);
+        addMeta(t('devfeeWaiverExpiryLabel'), formatWaiverExpiry(waiver.expires_unix));
+        if (waiver.note) addMeta(t('devfeeWaiverNoteLabel'), String(waiver.note));
+      }
+      if (waiverRemove) waiverRemove.disabled = devfeeBusy || !isAdmin;
+    } else {
+      if (waiverFormWrap) waiverFormWrap.hidden = false;
+      if (waiverActiveBox) waiverActiveBox.hidden = true;
+      if (waiverInput) waiverInput.disabled = devfeeBusy || !isAdmin;
+      if (waiverSubmit) waiverSubmit.disabled = devfeeBusy || !isAdmin;
+      const msgEl = $('devfee-waiver-message');
+      if (msgEl && !msgEl.textContent) {
+        if (waiver.expired) {
+          msgEl.textContent = t('devfeeWaiverExpired');
+        } else if (waiver.error) {
+          msgEl.textContent = String(waiver.error);
+        }
+      }
+    }
+  }
+
+  async function loadDevfee(probe = false) {
+    if (devfeeLoading && !probe) return;
+    if (probe && devfeeProbing) return;
+    devfeeLoading = true;
+    if (probe) devfeeProbing = true;
+    renderDevfeeCard();
+    try {
+      const path = probe ? `${devfeeApiPath}?probe=1` : devfeeApiPath;
+      const data = await apiJson(path);
+      devfeeAuthRequired = false;
+      devfeeSnapshot = data;
+    } catch (error) {
+      if (error.status === 401) {
+        devfeeAuthRequired = true;
+        devfeeSnapshot = null;
+      } else if (error.status === 404 || error.status === 503) {
+        devfeeAuthRequired = false;
+        devfeeSnapshot = null;
+      }
+    } finally {
+      devfeeLoading = false;
+      devfeeProbing = false;
+      renderDevfeeCard();
+    }
+  }
+
+  async function mutateDevfee(payload, messageTargetId, onSuccess) {
+    if (devfeeBusy) return;
+    devfeeBusy = true;
+    if (messageTargetId) text(messageTargetId, '');
+    renderDevfeeCard();
+    try {
+      const data = await apiJson(devfeeApiPath, { method: 'POST', body: payload });
+      if (data && typeof data === 'object' && ('effective_fee_bps' in data || 'device_id' in data)) {
+        devfeeSnapshot = data;
+      } else {
+        await loadDevfee(false);
+      }
+      if (typeof onSuccess === 'function') onSuccess(data);
+    } catch (error) {
+      if (messageTargetId) {
+        const msg = error.detail || error.message || t('devfeeSupportError');
+        text(messageTargetId, msg);
+      }
+    } finally {
+      devfeeBusy = false;
+      renderDevfeeCard();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 4. Managed SSH Service Panel (in UNA -> SSH)
   // ---------------------------------------------------------------------------
   async function copyToClipboard(value) {
@@ -3055,6 +3301,7 @@
     if (catalogRefreshBtn) {
       catalogRefreshBtn.addEventListener('click', () => {
         void loadCatalogSolutions(false);
+        void loadDevfee(false);
         void loadSshService(false);
         if (typeof loadBoardSupport === 'function') void loadBoardSupport(false, false);
       });
@@ -3075,6 +3322,58 @@
         if (typeof loadBoardSupport === 'function') void loadBoardSupport(false, true);
       });
     }
+
+    // DevFee & Support card
+    $('devfee-sign-in-btn')?.addEventListener('click', () => void triggerSignIn('devfee-support-message'));
+    $('devfee-copy-device-id')?.addEventListener('click', async () => {
+      const deviceId = devfeeSnapshot?.device_id ? String(devfeeSnapshot.device_id) : '';
+      if (!deviceId) return;
+      const btn = $('devfee-copy-device-id');
+      try {
+        await copyToClipboard(deviceId);
+        if (btn) btn.textContent = t('devfeeCopied');
+        if (devfeeCopyTimer) clearTimeout(devfeeCopyTimer);
+        devfeeCopyTimer = setTimeout(() => {
+          if (btn) btn.textContent = t('devfeeCopyBtn');
+          devfeeCopyTimer = null;
+        }, 1800);
+      } catch {
+        text('devfee-support-message', t('errorUnavailable'));
+      }
+    });
+    $('devfee-probe-btn')?.addEventListener('click', () => void loadDevfee(true));
+    const supportGroup = $('devfee-support-group');
+    if (supportGroup && supportGroup.children) {
+      for (const btn of supportGroup.children) {
+        const rawBps = btn.dataset?.unaosBps;
+        if (rawBps === undefined) continue;
+        const bps = Number(rawBps);
+        btn.addEventListener('click', () => {
+          if (!Number.isFinite(bps)) return;
+          void mutateDevfee({ unaos_support_bps: bps }, 'devfee-support-message', () => {
+            text('devfee-support-message', t('devfeeSupportSaved', { rate: formatBpsPercent(bps) }));
+          });
+        });
+      }
+    }
+    $('devfee-waiver-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      const input = $('devfee-waiver-input');
+      const token = (input?.value ?? '').trim();
+      if (!token) {
+        text('devfee-waiver-message', t('devfeeWaiverInvalid'));
+        return;
+      }
+      void mutateDevfee({ waiver_token: token }, 'devfee-waiver-message', () => {
+        if (input) input.value = '';
+        text('devfee-waiver-message', t('devfeeWaiverActivated'));
+      });
+    });
+    $('devfee-waiver-remove-btn')?.addEventListener('click', () => {
+      void mutateDevfee({ waiver_token: '' }, 'devfee-waiver-message', () => {
+        text('devfee-waiver-message', t('devfeeWaiverRemoved'));
+      });
+    });
 
     // SSH service panel
     const sshSignIn = $('ssh-sign-in-btn');
@@ -3288,6 +3587,8 @@
   window.loadCatalogSolutions = loadCatalogSolutions;
   window.renderCatalogSolutions = renderCatalogSolutions;
   window.toggleCatalogSolution = toggleCatalogSolution;
+  window.loadDevfee = loadDevfee;
+  window.renderDevfeeCard = renderDevfeeCard;
   window.loadSshService = loadSshService;
   window.loadCooling = loadCooling;
   window.renderCoolingCard = renderCoolingCard;

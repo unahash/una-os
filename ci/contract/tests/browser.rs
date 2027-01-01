@@ -2079,3 +2079,205 @@ fn scanner_steps_multi_column_filters_and_sorting_work() {
     "#;
     run_browser_checks(checks);
 }
+
+#[test]
+fn devfee_card_support_waiver_and_asia_pool_region_work() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let html = std::fs::read_to_string(root.join("ui/web/index.html")).unwrap();
+    assert!(html.contains(r#"id="una-devfee-card""#));
+    assert!(html.contains(r#"data-unaos-bps="0""#));
+    assert!(html.contains(r#"data-unaos-bps="50""#));
+    assert!(html.contains(r#"data-unaos-bps="100""#));
+    assert!(html.contains(r#"data-unaos-bps="200""#));
+    assert!(html.contains(r#"<option value="asia">ASIA (asia-pool.unahash.com:3333)</option>"#));
+    assert!(
+        html.contains(r#"<option value="asia">ASIA (wss://asia-pool.unahash.com:443)</option>"#)
+    );
+    assert!(!html.contains(r##"href="#alert""##));
+
+    let checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      function ok(cond, where) { if (!cond) throw new Error(where); }
+      async function contract() {
+        // Seed static HTML controls inside the Boa fake DOM before binding services
+        const seededSupport = ['0', '50', '100', '200'].map(bps => {
+          const btn = new Element();
+          btn.dataset.unaosBps = bps;
+          btn.textContent = (Number(bps) / 100) + '%';
+          return btn;
+        });
+        get('devfee-support-group').replaceChildren(...seededSupport);
+        for (const id of ['una-pool-region', 'una-proxy-region']) {
+          get(id).replaceChildren(...['ru', 'eu', 'us', 'asia'].map(v => {
+            const o = new Element();
+            o.value = v;
+            return o;
+          }));
+        }
+        bindServices();
+
+        const requests = [];
+        let state = {
+          device_id: 'a3f9c210e4b719d2',
+          effective_fee_bps: 50,
+          base_fee_bps: 100,
+          una_pool_discount: true,
+          unaos_support_bps: 0,
+          waiver: {
+            active: false,
+            valid: false,
+            expired: false,
+            tier: null,
+            fee_bps: null,
+            expires_unix: null,
+            note: null,
+            error: null
+          },
+          route: {
+            active_region: 'ru',
+            active_host: 'ru-pool.unahash.com',
+            latency_ms: 28.4,
+            connected: true,
+            throttled: true,
+            regions: [
+              { region: 'ru', host: 'ru-pool.unahash.com', reachable: true, latency_ms: 28.4 },
+              { region: 'eu', host: 'eu-pool.unahash.com', reachable: true, latency_ms: 54.1 },
+              { region: 'us', host: 'us-pool.unahash.com', reachable: true, latency_ms: 142.0 },
+              { region: 'asia', host: 'asia-pool.unahash.com', reachable: false, latency_ms: null }
+            ]
+          },
+          stats: {
+            devfee_shares_accepted: 12,
+            unaos_shares_accepted: 0
+          }
+        };
+
+        authState = 'authenticated';
+        authStatus = { username: 'admin', role: 'admin' };
+
+        globalThis.fetch = async (url, init) => {
+          const href = url && typeof url === 'object' && url.href ? String(url.href) : String(url);
+          const method = (init && init.method) || 'GET';
+          const body = init && init.body ? JSON.parse(String(init.body)) : null;
+          requests.push({ href, method, body });
+
+          if (href === '/api/v1/devfee' && method === 'GET') {
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) };
+          }
+          if (href === '/api/v1/devfee?probe=1' && method === 'GET') {
+            state.route.regions[0].latency_ms = 21.0;
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) };
+          }
+          if (href === '/api/v1/devfee' && method === 'POST') {
+            if (body && body.unaos_support_bps !== undefined) {
+              state.unaos_support_bps = body.unaos_support_bps;
+              return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) };
+            }
+            if (body && body.waiver_token === 'BAD-TOKEN') {
+              return {
+                ok: false,
+                status: 400,
+                json: async () => ({ error: 'invalid_waiver', detail: 'Waiver signature invalid for this device.' })
+              };
+            }
+            if (body && body.waiver_token === 'UNA-FREE-TESTER') {
+              state.effective_fee_bps = 0;
+              state.waiver = {
+                active: true,
+                valid: true,
+                expired: false,
+                tier: 'Tester Waiver',
+                fee_bps: 0,
+                expires_unix: null,
+                note: 'Early hardware tester',
+                error: null
+              };
+              return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) };
+            }
+            if (body && body.waiver_token === '') {
+              state.effective_fee_bps = 100;
+              state.una_pool_discount = false;
+              state.waiver = { active: false, valid: false, expired: false, tier: null, fee_bps: null, expires_unix: null, note: null, error: null };
+              return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) };
+            }
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        await loadDevfee(false);
+
+        eq(get('una-devfee-card').hidden, false, 'devfee card visible');
+        eq(get('devfee-device-id').textContent, 'a3f9c210e4b719d2', 'device id rendered');
+        eq(get('devfee-throttle-banner').hidden, false, 'throttle banner shown when route.throttled=true');
+
+        // 0.5% discount badge names UNA Pool (Solo), NOT UNA Proxy
+        ok(get('devfee-rate-badge').textContent.includes('0.5%'), 'discount badge shows 0.5%');
+        ok(get('devfee-rate-badge').textContent.includes('UNA Pool (Solo)'), 'discount badge names UNA Pool (Solo)');
+        ok(!get('devfee-rate-badge').textContent.includes('Proxy'), 'discount badge does not mention Proxy');
+
+        // 4 regional pills rendered (ru, eu, us, asia)
+        const regionPills = get('devfee-regions-strip').children;
+        eq(regionPills.length, 4, '4 regional pills rendered');
+        eq(regionPills.map(p => p.dataset.region).join(','), 'ru,eu,us,asia', 'region order');
+        ok(regionPills[0].className.includes('is-active'), 'ru marked active');
+        ok(regionPills[3].className.includes('latency-offline'), 'asia marked offline');
+
+        // Default 0% UNA OS support selected
+        const supportButtons = get('devfee-support-group').children;
+        eq(supportButtons.length, 4, '4 support buttons');
+        eq(supportButtons[0].getAttribute('aria-pressed'), 'true', '0% selected by default');
+        eq(supportButtons[2].getAttribute('aria-pressed'), 'false', '1% unselected initially');
+
+        const flush = async () => {
+          for (let i = 0; i < 12; i++) await Promise.resolve();
+        };
+
+        // Probe button calls GET /api/v1/devfee?probe=1
+        get('devfee-probe-btn').click();
+        await flush();
+        ok(requests.some(r => r.href === '/api/v1/devfee?probe=1' && r.method === 'GET'), 'probe query preserved');
+
+        // Switching UNA OS support pill 0% -> 1% sends POST /api/v1/devfee
+        supportButtons[2].click();
+        await flush();
+        const supportPost = requests.find(r => r.href === '/api/v1/devfee' && r.method === 'POST' && r.body && r.body.unaos_support_bps === 100);
+        ok(Boolean(supportPost), 'POST unaos_support_bps=100 sent');
+        eq(supportButtons[2].getAttribute('aria-pressed'), 'true', '1% selected after POST');
+        eq(supportButtons[0].getAttribute('aria-pressed'), 'false', '0% unselected after POST');
+
+        // Invalid waiver shows 400 detail error and preserves input DOM node
+        const inputRef = get('devfee-waiver-input');
+        inputRef.value = 'BAD-TOKEN';
+        get('devfee-waiver-form').dispatch('submit', { preventDefault() {} });
+        await flush();
+        eq(get('devfee-waiver-input') === inputRef, true, 'waiver input DOM node preserved');
+        eq(get('devfee-waiver-message').textContent, 'Waiver signature invalid for this device.', '400 detail shown');
+
+        // Valid waiver sends POST and renders active 0% tester waiver badge + Remove button
+        inputRef.value = 'UNA-FREE-TESTER';
+        get('devfee-waiver-form').dispatch('submit', { preventDefault() {} });
+        await flush();
+        ok(requests.some(r => r.href === '/api/v1/devfee' && r.method === 'POST' && r.body && r.body.waiver_token === 'UNA-FREE-TESTER'), 'POST waiver_token sent');
+        ok(get('devfee-rate-badge').textContent.includes('0%') && get('devfee-rate-badge').textContent.includes('Tester Waiver'), '0% tester waiver badge active');
+        eq(get('devfee-waiver-form-wrap').hidden, true, 'waiver input form hidden while active');
+        eq(get('devfee-waiver-active-box').hidden, false, 'waiver active summary visible');
+
+        // Remove waiver button sends empty waiver_token
+        get('devfee-waiver-remove-btn').click();
+        await flush();
+        ok(requests.some(r => r.href === '/api/v1/devfee' && r.method === 'POST' && r.body && r.body.waiver_token === ''), 'POST waiver_token="" sent');
+        eq(get('devfee-waiver-active-box').hidden, true, 'waiver summary hidden after removal');
+        eq(get('devfee-waiver-form-wrap').hidden, false, 'waiver form visible after removal');
+
+        // ASIA region available in UNA Pool & UNA Proxy helpers
+        eq(UNA_REGION_ENDPOINTS.asia[0], 'stratum+tcp://asia-pool.unahash.com:3333', 'UNA Pool asia primary endpoint');
+        eq(unaProxyRegionEndpoints('asia', 'kryptex')[0], 'wss://asia-pool.unahash.com:443/zec/proxy/kryptex', 'UNA Proxy asia primary endpoint');
+        ok(UNA_REGION_ORDER.ru.includes('asia'), 'asia included in fallback order');
+        eq(get('una-pool-region').children.some(o => o.value === 'asia'), true, 'una-pool-region includes asia');
+        eq(get('una-proxy-region').children.some(o => o.value === 'asia'), true, 'una-proxy-region includes asia');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks(checks);
+}

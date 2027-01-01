@@ -1567,6 +1567,9 @@ function refresh() {
   if (main.dataset.view === 'components' && typeof loadCatalogSolutions === 'function') {
     void loadCatalogSolutions();
   }
+  if (main.dataset.view === 'components' && typeof loadDevfee === 'function') {
+    void loadDevfee();
+  }
   if ((main.dataset.view === 'system' || main.dataset.view === 'components') && typeof loadSshService === 'function') {
     void loadSshService();
   }
@@ -1962,6 +1965,7 @@ function refreshAfterSignIn() {
   }
   if (typeof loadUsers === 'function' && main.dataset.view === 'users') void loadUsers(false);
   if (typeof loadCatalogSolutions === 'function') void loadCatalogSolutions(false);
+  if (typeof loadDevfee === 'function') void loadDevfee(false);
   if (typeof loadSshService === 'function') void loadSshService(false);
   if (typeof loadCooling === 'function') void loadCooling(false);
   if (typeof loadStabilization === 'function' && main.dataset.view === 'stabilization') void loadStabilization(false);
