@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "Expires",
   "devfeeWaiverPermanent": "Permanent",
   "devfeeWaiverNoteLabel": "Note",
-  "devfeeAdminOnlyHint": "Administrator role is required to change support or waiver settings."
+  "devfeeAdminOnlyHint": "Administrator role is required to change support or waiver settings.",
+  "otaLastChecked": "Last checked: {time}",
+  "updatePopupTitle": "UNA OS {version} available",
+  "updatePopupGoToUpdates": "Go to Updates",
+  "updatePopupDontShowAgain": "Don't show until next version",
+  "updatePopupCloseLabel": "Dismiss update notification"
 }

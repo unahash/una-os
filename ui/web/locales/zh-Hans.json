@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "到期时间",
   "devfeeWaiverPermanent": "永久",
   "devfeeWaiverNoteLabel": "备注",
-  "devfeeAdminOnlyHint": "需要管理员权限才能更改支持设置或豁免码。"
+  "devfeeAdminOnlyHint": "需要管理员权限才能更改支持设置或豁免码。",
+  "otaLastChecked": "上次检查：{time}",
+  "updatePopupTitle": "UNA OS {version} 可用",
+  "updatePopupGoToUpdates": "前往更新",
+  "updatePopupDontShowAgain": "下一版本前不再提示",
+  "updatePopupCloseLabel": "关闭更新提示"
 }

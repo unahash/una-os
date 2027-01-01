@@ -2468,6 +2468,7 @@
                     </div>
                   </div>
                   <div class="os-toolbar-actions">
+                    <span class="muted tabular-nums os-last-checked" id="os-last-checked" hidden></span>
                     <button class="secondary-button" id="board-support-check" type="button">
                       <svg aria-hidden="true"><use href="#refresh"/></svg>
                       <span>{{ catalog.get("catalogCheckUpdates") }}</span>
@@ -2962,5 +2963,23 @@
     <footer class="page-footer"><span><i class="small-dot mint"></i> UNAos</span></footer>
   </div>
 </main>
+<aside class="update-popup" id="update-available-popup" role="status" aria-live="polite" aria-labelledby="update-popup-title" hidden>
+  <button type="button" class="icon-button update-popup-close" id="update-popup-close" aria-label="{{ catalog.get("updatePopupCloseLabel") }}" title="{{ catalog.get("updatePopupCloseLabel") }}">&times;</button>
+  <div class="update-popup-head">
+    <span class="una-row-icon tone-accent update-popup-icon"><svg aria-hidden="true"><use href="#download"/></svg></span>
+    <div class="update-popup-copy">
+      <strong id="update-popup-title"></strong>
+      <div class="update-popup-meta">
+        <bdi class="muted tabular-nums" id="update-popup-versions"></bdi>
+        <span class="update-popup-sep" aria-hidden="true">&middot;</span>
+        <span class="tag tag-accent update-popup-channel" id="update-popup-channel"></span>
+      </div>
+    </div>
+  </div>
+  <div class="update-popup-actions">
+    <button type="button" class="primary-button btn-sm" id="update-popup-goto">{{ catalog.get("updatePopupGoToUpdates") }}</button>
+    <button type="button" class="secondary-button btn-sm" id="update-popup-dismiss">{{ catalog.get("updatePopupDontShowAgain") }}</button>
+  </div>
+</aside>
 </body>
 </html>

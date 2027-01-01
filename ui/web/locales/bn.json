@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "মেয়াদ শেষ",
   "devfeeWaiverPermanent": "স্থায়ী",
   "devfeeWaiverNoteLabel": "নোট",
-  "devfeeAdminOnlyHint": "সহায়তা বা ছাড় কোড পরিবর্তন করতে অ্যাডমিনিস্ট্রেটর ভূমিকা প্রয়োজন।"
+  "devfeeAdminOnlyHint": "সহায়তা বা ছাড় কোড পরিবর্তন করতে অ্যাডমিনিস্ট্রেটর ভূমিকা প্রয়োজন।",
+  "otaLastChecked": "সর্বশেষ যাচাই: {time}",
+  "updatePopupTitle": "UNA OS {version} উপলব্ধ",
+  "updatePopupGoToUpdates": "আপডেটে যান",
+  "updatePopupDontShowAgain": "পরবর্তী সংস্করণ পর্যন্ত দেখাবেন না",
+  "updatePopupCloseLabel": "আপডেট বিজ্ঞপ্তি বন্ধ করুন"
 }

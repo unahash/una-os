@@ -68,7 +68,7 @@ struct Installed {
     target: Compatibility,
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 struct Release {
     channel: Channel,
     release: String,
@@ -113,6 +113,9 @@ struct NativeState {
     channel_empty: bool,
     nand: Value,
     running_release: u64,
+    update_available: Option<bool>,
+    last_checked_unix: Option<u64>,
+    auto_check_interval_secs: Option<u64>,
 }
 
 impl NativeState {
@@ -261,6 +264,9 @@ impl BoardSupport {
             ("GET" | "HEAD", STATUS, "" | "authenticate=1") => self
                 .snapshot(&installed, request)
                 .map(|snapshot| (200, snapshot)),
+            ("GET" | "HEAD", STATUS, "check=1") => self
+                .snapshot_with_check(&installed, request, true)
+                .map(|snapshot| (200, snapshot)),
             ("POST", APPLY | REBOOT, "") => match &self.updater {
                 Some(updater) => updater.mutate(&installed, request).map(|body| (202, body)),
                 None => Err(AgentError::Unavailable),
@@ -268,7 +274,7 @@ impl BoardSupport {
             ("POST", CHANNEL, "") => match &self.updater {
                 Some(updater) => updater
                     .switch_channel(request)
-                    .and_then(|()| self.snapshot(&installed, request))
+                    .and_then(|()| self.snapshot_with_check(&installed, request, true))
                     .map(|snapshot| (200, snapshot)),
                 None => Err(AgentError::Unavailable),
             },
@@ -287,6 +293,15 @@ impl BoardSupport {
     }
 
     fn snapshot(&self, installed: &Installed, request: &Request) -> Result<Value, AgentError> {
+        self.snapshot_with_check(installed, request, false)
+    }
+
+    fn snapshot_with_check(
+        &self,
+        installed: &Installed,
+        request: &Request,
+        check_updates: bool,
+    ) -> Result<Value, AgentError> {
         let mut view = json!({
             "installed": installed.template,
             "bootId": installed.boot_id,
@@ -312,7 +327,7 @@ impl BoardSupport {
                 installed,
                 &auth,
                 can_update(&user),
-                active_release.is_none(),
+                check_updates && active_release.is_none(),
             )?;
             Ok((state, active_release))
         });
@@ -342,22 +357,38 @@ impl BoardSupport {
             view["progress"] = progress;
         }
         view["nand"] = state.nand.clone();
+        if let Some(last_checked_unix) = state.last_checked_unix {
+            view["lastCheckedUnix"] = json!(last_checked_unix);
+        }
+        if let Some(interval) = state.auto_check_interval_secs {
+            view["autoCheckIntervalSecs"] = json!(interval);
+        }
 
-        let offer_result = updater.verified_offer(installed, &state, active_release.as_deref());
+        let offer_result = updater.verified_snapshot_offer(
+            installed,
+            &state,
+            active_release.as_deref(),
+            check_updates && active_release.is_none(),
+        );
         match offer_result {
             Ok(Some(offer)) => {
-                let native = offer.candidate.native_release();
+                let native = offer.native;
                 let release = native.release.clone();
-                let template = offer.candidate.template();
-                let is_newer = offer.candidate.newer_than(installed) && state.is_newer(&native);
+                let template = offer.template;
+                let is_newer = offer.newer_than_installed && state.is_newer(&native);
                 let is_current = !is_newer && revision(&release) == Some(state.running_release);
                 let pending = state.pending.as_deref() == Some(release.as_str());
+                let staged = pending && state.verified;
+                let update_available = state.update_available.unwrap_or_else(|| {
+                    !staged
+                        && revision(&release).is_some_and(|number| number > state.running_release)
+                });
                 let own_phase = updater.transfer_phase(&release);
                 let native_phase = state.phase(&release);
                 let agent_matches_newer = state.selects(&native);
                 let agent_matches_reapply = state.selects_reapply(&native);
 
-                let phase = if pending && state.verified {
+                let phase = if staged {
                     if state.mining {
                         "stop_mining"
                     } else {
@@ -382,16 +413,17 @@ impl BoardSupport {
                 let version = state
                     .offer_version_for(&release)
                     .or_else(|| is_current.then(|| state.os_version.clone()).flatten());
-                let size_bytes = offer.candidate.image_bytes();
-                let can_reboot = state.can_write && pending && state.verified && !state.mining;
+                let size_bytes = offer.image_bytes;
+                let can_reboot = state.can_write && staged && !state.mining;
                 let latest_can_apply = state.can_write
                     && !busy
                     && !state.mining
-                    && !(pending && state.verified)
+                    && !staged
                     && ((is_newer && agent_matches_newer) || (is_current && agent_matches_reapply));
 
                 view["phase"] = json!(phase);
                 view["channelEmpty"] = json!(false);
+                view["updateAvailable"] = json!(update_available);
 
                 let mut latest_obj = json!({
                     "revision": template.revision,
@@ -409,20 +441,13 @@ impl BoardSupport {
                 }
                 view["latest"] = latest_obj;
 
-                if is_newer
-                    && (agent_matches_newer
-                        || (pending && state.verified)
-                        || active_release.is_some())
-                {
+                if is_newer && (agent_matches_newer || staged || active_release.is_some()) {
                     let mut update_obj = json!({
                         "revision": template.revision,
                         "digest": template.digest,
                         "release": release,
                         "sizeBytes": size_bytes,
-                        "canApply": state.can_write
-                            && !busy
-                            && !state.mining
-                            && !(pending && state.verified),
+                        "canApply": state.can_write && !busy && !state.mining && !staged,
                         "canReboot": can_reboot,
                     });
                     if let Some(ref v) = version {
@@ -435,14 +460,25 @@ impl BoardSupport {
                 view["phase"] = json!("current");
                 view["channelEmpty"] = json!(true);
                 view["latest"] = Value::Null;
+                view["updateAvailable"] = json!(state.update_available.unwrap_or(false));
             }
             Err(_) => {
                 if state.channel_empty {
                     view["phase"] = json!("current");
                     view["channelEmpty"] = json!(true);
                     view["latest"] = Value::Null;
+                    view["updateAvailable"] = json!(state.update_available.unwrap_or(false));
                 } else {
+                    let staged = state.pending.is_some() && state.verified;
+                    let fallback_available = !staged
+                        && state
+                            .offer_release
+                            .as_deref()
+                            .and_then(revision)
+                            .is_some_and(|number| number > state.running_release);
                     view["phase"] = json!("unavailable");
+                    view["updateAvailable"] =
+                        json!(state.update_available.unwrap_or(fallback_available));
                 }
             }
         }
@@ -578,6 +614,9 @@ impl Updater {
         let offer_release = channels["os_offer"]["release"].as_str().map(str::to_owned);
         let channel_empty = channels["channel_empty"] == true;
         let nand = channels.get("nand").cloned().unwrap_or(Value::Null);
+        let update_available = channels["update_available"].as_bool();
+        let last_checked_unix = channels["last_checked_unix"].as_u64();
+        let auto_check_interval_secs = channels["auto_check_interval_secs"].as_u64();
         Ok(NativeState {
             can_write: admin && channels["selection_writable"] == true,
             pending,
@@ -593,6 +632,9 @@ impl Updater {
             channel_empty,
             nand,
             running_release,
+            update_available,
+            last_checked_unix,
+            auto_check_interval_secs,
         })
     }
 
@@ -602,6 +644,49 @@ impl Updater {
             .as_ref()
             .filter(|job| job.active)
             .map(|job| job.release.clone())
+    }
+
+    fn verified_snapshot_offer(
+        &self,
+        installed: &Installed,
+        state: &NativeState,
+        active_release: Option<&str>,
+        force_refresh: bool,
+    ) -> Result<Option<feed::SnapshotOffer>, AgentError> {
+        if let Some(release) = active_release {
+            let staged = self
+                .feed
+                .staged_any(installed, release)
+                .map_err(|_| AgentError::Unavailable)?;
+            return Ok(staged.map(|offer| feed::SnapshotOffer {
+                native: offer.candidate.native_release(),
+                template: offer.candidate.template().clone(),
+                image_bytes: offer.candidate.image_bytes(),
+                newer_than_installed: offer.candidate.newer_than(installed),
+            }));
+        }
+        if let Some(pending) = state.pending.as_deref().filter(|_| state.verified) {
+            let staged = self
+                .feed
+                .staged_any(installed, pending)
+                .map_err(|_| AgentError::Unavailable)?;
+            if let Some(offer) = staged {
+                return Ok(Some(feed::SnapshotOffer {
+                    native: offer.candidate.native_release(),
+                    template: offer.candidate.template().clone(),
+                    image_bytes: offer.candidate.image_bytes(),
+                    newer_than_installed: offer.candidate.newer_than(installed),
+                }));
+            }
+        }
+        self.feed
+            .latest_verified_snapshot(
+                installed,
+                state.offer.as_ref(),
+                state.channel_empty,
+                force_refresh,
+            )
+            .map_err(|_| AgentError::Unavailable)
     }
 
     fn verified_offer(
@@ -990,6 +1075,9 @@ mod tests {
             channel_empty: false,
             nand: Value::Null,
             running_release: 0,
+            update_available: None,
+            last_checked_unix: None,
+            auto_check_interval_secs: None,
         };
         assert_eq!(state.phase("r1"), Some("unpacking"));
         assert_eq!(state.phase("r2"), None);
@@ -1208,6 +1296,9 @@ mod tests {
             channel_empty: false,
             nand: Value::Null,
             running_release: 10,
+            update_available: None,
+            last_checked_unix: None,
+            auto_check_interval_secs: None,
         };
         assert!(state.selects(&candidate));
         state.running_release = 11;
@@ -2445,6 +2536,305 @@ mod tests {
         let res = updater.cleanup_stock_config(&ok_req).unwrap();
         assert_eq!(res["removed_files"], json!(["bmminer.conf"]));
         assert_eq!(res["freed_bytes"], 2_202_009);
+
+        stop_feed.store(true, Ordering::Relaxed);
+        stop_agent.store(true, Ordering::Relaxed);
+        feed_server.join().unwrap();
+        agent_server.join().unwrap();
+    }
+
+    #[test]
+    fn snapshot_forwards_update_available_and_timestamps_without_upstream_check() {
+        use ed25519_dalek::SigningKey;
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let key = SigningKey::from_bytes(&[88; 32]);
+        let installed_manifest = manifest("26");
+        let installed_rec = installed_record("26", &installed_manifest);
+        let installed_info = verify_installation_with(
+            installed_rec.clone(),
+            &installed_manifest,
+            BootProof {
+                boot_id: INITIAL_BOOT.into(),
+                template: installed_rec.template.clone(),
+            },
+            INITIAL_BOOT.as_bytes(),
+            None,
+        )
+        .unwrap();
+
+        let next_manifest = manifest("27");
+        let next_digest = manifest_digest(&next_manifest);
+        let next_sha = "e".repeat(64);
+        let next_img_sha = "f".repeat(64);
+        let candidate = json!({
+            "schemaVersion": 1,
+            "channel": "stable",
+            "sequence": 27,
+            "publishedUnix": now - 60,
+            "expiresUnix": now + 3600,
+            "target": {
+                "deviceId": "bitmain-z15e",
+                "boardId": "test-zynq",
+                "boardRevision": "test",
+                "linuxAbi": "test-armv7"
+            },
+            "release": "27",
+            "sha256": next_sha,
+            "template": {
+                "id": TEST_COMPONENT,
+                "revision": "27",
+                "digest": next_digest,
+            },
+            "imageBytes": 21_000_000_u64,
+            "imageSha256": next_img_sha,
+        });
+        let feed_payload = serde_json::to_vec(&signed_envelope(&key, &candidate)).unwrap();
+
+        let feed_hits = Arc::new(AtomicUsize::new(0));
+        let feed_hits_srv = Arc::clone(&feed_hits);
+        let feed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let feed_addr = feed_listener.local_addr().unwrap();
+        let stop_feed = Arc::new(AtomicBool::new(false));
+        let stop_feed_srv = Arc::clone(&stop_feed);
+        feed_listener.set_nonblocking(true).unwrap();
+        let feed_server = thread::spawn(move || {
+            while !stop_feed_srv.load(Ordering::Relaxed) {
+                match feed_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let mut hdr = String::new();
+                        while reader.read_line(&mut hdr).unwrap_or(0) > 0 && hdr != "\r\n" {
+                            hdr.clear();
+                        }
+                        let (status, body): (&str, &[u8]) =
+                            if req_line.contains("/v1/board-support/z15e-zynq7000/stable.json") {
+                                feed_hits_srv.fetch_add(1, Ordering::Relaxed);
+                                ("200 OK", &feed_payload)
+                            } else {
+                                ("404 Not Found", b"")
+                            };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(body);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        #[derive(Clone)]
+        struct MockState {
+            explicit_update_available: Option<bool>,
+            last_checked_unix: Option<u64>,
+            auto_check_interval_secs: Option<u64>,
+            pending: Option<String>,
+            verified: bool,
+            channel_paths: Vec<String>,
+        }
+        let state = Arc::new(Mutex::new(MockState {
+            explicit_update_available: Some(true),
+            last_checked_unix: Some(1_735_700_123),
+            auto_check_interval_secs: Some(21_600),
+            pending: None,
+            verified: false,
+            channel_paths: Vec::new(),
+        }));
+        let state_srv = Arc::clone(&state);
+        let next_sha_srv = next_sha.clone();
+
+        let agent_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let agent_addr = agent_listener.local_addr().unwrap();
+        let stop_agent = Arc::new(AtomicBool::new(false));
+        let stop_agent_srv = Arc::clone(&stop_agent);
+        agent_listener.set_nonblocking(true).unwrap();
+        let agent_server = thread::spawn(move || {
+            while !stop_agent_srv.load(Ordering::Relaxed) {
+                match agent_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let mut hdr = String::new();
+                        while reader.read_line(&mut hdr).unwrap_or(0) > 0 && hdr != "\r\n" {
+                            hdr.clear();
+                        }
+                        let path = req_line.split_whitespace().nth(1).unwrap_or("");
+                        let payload = match path {
+                            "/api/status" => json!({
+                                "identity": {"username": "viewer", "role": "viewer"},
+                                "initial_password": false,
+                                "settings_writes": {"blocked": false},
+                                "device": {"ui_runtime_mode": "installed"},
+                                "request_token": "csrf-notif"
+                            }),
+                            "/api/system/boot" => json!({
+                                "boot_id": INITIAL_BOOT,
+                                "running_release": "26"
+                            }),
+                            "/api/updates/channels" | "/api/updates/channels/check" => {
+                                let mut st = state_srv.lock().unwrap();
+                                st.channel_paths.push(path.to_owned());
+                                let mut body = json!({
+                                    "channel": "stable",
+                                    "available_channels": ["stable", "rc"],
+                                    "selection_writable": false,
+                                    "os_update": {
+                                        "running": 26,
+                                        "os_version": "2.2.0",
+                                        "channel": "stable",
+                                        "pending": st.pending,
+                                        "verified": st.verified,
+                                        "mining": false,
+                                        "error": null
+                                    },
+                                    "os_offer": {
+                                        "channel": "stable",
+                                        "release": "27",
+                                        "sha256": next_sha_srv,
+                                        "version": "2.2.1"
+                                    }
+                                });
+                                if let Some(v) = st.explicit_update_available {
+                                    body["update_available"] = json!(v);
+                                }
+                                if let Some(ts) = st.last_checked_unix {
+                                    body["last_checked_unix"] = json!(ts);
+                                }
+                                if let Some(interval) = st.auto_check_interval_secs {
+                                    body["auto_check_interval_secs"] = json!(interval);
+                                }
+                                body
+                            }
+                            "/api/updates/os/progress" => json!({"phase": "idle"}),
+                            _ => json!({"error": "not_found"}),
+                        };
+                        let body = serde_json::to_vec(&payload).unwrap();
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(&body);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let feed = Feed::new(
+            &format!("http://{feed_addr}"),
+            Channel::Stable,
+            key.verifying_key(),
+            temp_dir.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let updater = Arc::new(Updater {
+            browser_origin: AllowedOrigin::parse(
+                "http://localhost:8080",
+                "UNA_BOARD_SUPPORT_ORIGIN",
+            )
+            .unwrap(),
+            agent: BoardAgentClient::new(
+                format!("http://{agent_addr}"),
+                DEFAULT_GUEST_HOST.into(),
+                Duration::from_secs(5),
+            ),
+            reboot: new_agent(Duration::from_secs(5)),
+            install: new_agent(Duration::from_secs(5)),
+            feed,
+            transfer: Mutex::new(None),
+        });
+        let bs = BoardSupport {
+            updater: Some(updater),
+            operator: None,
+        };
+        let get_req = parse_test_request(
+            "GET /api/v1/catalog/board-support HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Basic dmlld2VyOnNlY3JldA==\r\n\r\n",
+        );
+
+        // 1. Explicit fields forwarded and cached RAM endpoint used (not /check)
+        let snap1 = bs.snapshot(&installed_info, &get_req).unwrap();
+        assert_eq!(snap1["updateAvailable"], true);
+        assert_eq!(snap1["lastCheckedUnix"], 1_735_700_123);
+        assert_eq!(snap1["autoCheckIntervalSecs"], 21_600);
+        assert_eq!(snap1["latest"]["version"], "2.2.1");
+        assert_eq!(snap1["latest"]["release"], "27");
+        assert_eq!(feed_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            state.lock().unwrap().channel_paths,
+            vec!["/api/updates/channels"]
+        );
+
+        // 2. Fallback comparison when update_available omitted, and feed cache avoids re-fetch
+        {
+            let mut st = state.lock().unwrap();
+            st.explicit_update_available = None;
+        }
+        let snap2 = bs.snapshot(&installed_info, &get_req).unwrap();
+        assert_eq!(snap2["updateAvailable"], true);
+        assert_eq!(feed_hits.load(Ordering::Relaxed), 1);
+
+        // 3. When staged (pending + verified), fallback updateAvailable becomes false
+        {
+            let mut st = state.lock().unwrap();
+            st.pending = Some("27".into());
+            st.verified = true;
+        }
+        let snap3 = bs.snapshot(&installed_info, &get_req).unwrap();
+        assert_eq!(snap3["updateAvailable"], false);
+        assert_eq!(feed_hits.load(Ordering::Relaxed), 1);
+
+        // 4. Explicit check=1 hits /api/updates/channels/check and refreshes feed
+        {
+            let mut st = state.lock().unwrap();
+            st.pending = None;
+            st.verified = false;
+            st.explicit_update_available = Some(false);
+        }
+        let check_req = parse_test_request(
+            "GET /api/v1/catalog/board-support?check=1 HTTP/1.1\r\nHost: localhost:8080\r\nAuthorization: Basic dmlld2VyOnNlY3JldA==\r\n\r\n",
+        );
+        let snap4 = bs
+            .snapshot_with_check(&installed_info, &check_req, true)
+            .unwrap();
+        assert_eq!(snap4["updateAvailable"], false);
+        assert_eq!(feed_hits.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .channel_paths
+                .last()
+                .map(String::as_str),
+            Some("/api/updates/channels/check")
+        );
 
         stop_feed.store(true, Ordering::Relaxed);
         stop_agent.store(true, Ordering::Relaxed);

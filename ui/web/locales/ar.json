@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "ينتهي في",
   "devfeeWaiverPermanent": "دائم",
   "devfeeWaiverNoteLabel": "ملاحظة",
-  "devfeeAdminOnlyHint": "صلاحية المسؤول مطلوبة لتغيير إعدادات الدعم أو الرمز."
+  "devfeeAdminOnlyHint": "صلاحية المسؤول مطلوبة لتغيير إعدادات الدعم أو الرمز.",
+  "otaLastChecked": "آخر فحص: {time}",
+  "updatePopupTitle": "تتوفر نسخة UNA OS {version}",
+  "updatePopupGoToUpdates": "الانتقال إلى التحديثات",
+  "updatePopupDontShowAgain": "عدم الإظهار حتى الإصدار التالي",
+  "updatePopupCloseLabel": "إخفاء إشعار التحديث"
 }

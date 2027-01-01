@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "Истекает",
   "devfeeWaiverPermanent": "Бессрочно",
   "devfeeWaiverNoteLabel": "Примечание",
-  "devfeeAdminOnlyHint": "Для изменения настроек поддержки или кода требуется роль администратора."
+  "devfeeAdminOnlyHint": "Для изменения настроек поддержки или кода требуется роль администратора.",
+  "otaLastChecked": "Проверено: {time}",
+  "updatePopupTitle": "Доступна новая версия UNA OS {version}",
+  "updatePopupGoToUpdates": "Перейти к обновлению",
+  "updatePopupDontShowAgain": "Не показывать до новой версии",
+  "updatePopupCloseLabel": "Скрыть уведомление об обновлении"
 }

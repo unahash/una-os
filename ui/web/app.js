@@ -377,6 +377,7 @@ function renderUnaTabs() {
     if (isCurrent) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  if (typeof renderUpdatePopup === 'function') renderUpdatePopup();
 }
 
 function renderSummarySources(widgets, unavailable) {
@@ -467,6 +468,16 @@ let boardSupportOffline = false;
 let boardSupportResult = '';
 let boardSupportResultVars = {};
 let boardSupportPollTimer = null;
+let boardSupportInitialTimer = null;
+let boardSupportBackgroundTimer = null;
+const updateDismissedStorageKey = 'una_dismissed_update_key';
+const updatePopupSuppressedPhases = new Set([
+  'downloading', 'unpacking', 'verifying', 'installing', 'readback',
+  'writing', 'staged', 'stop_mining', 'reboot_required', 'rebooting'
+]);
+const boardSupportBackgroundPollMs = 10 * 60 * 1000;
+const boardSupportInitialPollDelayMs = 2000;
+let updatePopupSessionDismissedKey = '';
 let boardSupportReboot;
 try { boardSupportReboot = JSON.parse(sessionStorage.getItem(boardSupportRebootKey)); } catch (_) {}
 
@@ -484,6 +495,135 @@ function shortDigest(digest) {
   if (!raw) return '';
   if (raw.length <= 18) return raw;
   return `${raw.slice(0, 15)}…`;
+}
+
+function formatLastChecked(unixSeconds) {
+  const sec = Number(unixSeconds);
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  try {
+    return new Intl.DateTimeFormat(uiLocale, {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date(sec * 1000));
+  } catch {
+    return new Date(sec * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+function buildUpdateNotificationKey(snapshot) {
+  const latest = snapshot?.latest;
+  const channel = String(snapshot?.channel || latest?.channel || '').trim().toLowerCase();
+  const release = String(latest?.release ?? latest?.revision ?? '').trim();
+  const version = String(latest?.version ?? latest?.release ?? latest?.revision ?? '').trim();
+  if (!release && !version) return '';
+  return `${channel}:${release}:${version}`;
+}
+
+function readDismissedUpdateKey() {
+  try {
+    return typeof localStorage !== 'undefined' ? (localStorage.getItem(updateDismissedStorageKey) || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeDismissedUpdateKey(key) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(updateDismissedStorageKey, key);
+  } catch {}
+}
+
+function shouldShowUpdatePopup() {
+  if (typeof authState === 'undefined' || authState !== 'authenticated') return false;
+  if (!boardSupport || boardSupport.updateAvailable !== true) return false;
+  const latest = boardSupport.latest;
+  const version = String(latest?.version ?? latest?.release ?? '').trim();
+  if (!version) return false;
+  if (boardSupportReboot) return false;
+  const phase = String(boardSupport.phase || '').toLowerCase();
+  if (updatePopupSuppressedPhases.has(phase)) return false;
+  if (main.dataset.view === 'components' && activeUnaTab() === 'updates') return false;
+  const key = buildUpdateNotificationKey(boardSupport);
+  if (!key) return false;
+  if (readDismissedUpdateKey() === key) return false;
+  if (updatePopupSessionDismissedKey === key) return false;
+  return true;
+}
+
+function renderUpdatePopup() {
+  const popup = $('update-available-popup');
+  if (!popup) return;
+  if (!shouldShowUpdatePopup()) {
+    popup.hidden = true;
+    return;
+  }
+  const latest = boardSupport.latest;
+  const newVersion = String(latest.version || latest.release).trim();
+  const currentVersion = String(
+    boardSupport.osVersion || canonicalOsVersion || boardSupport.installed?.revision || ''
+  ).trim();
+  const channel = String(boardSupport.channel || latest.channel || 'stable').toLowerCase();
+  const key = buildUpdateNotificationKey(boardSupport);
+  popup.dataset.updateKey = key;
+  const titleEl = $('update-popup-title');
+  if (titleEl) {
+    const titleText = t('updatePopupTitle', { version: newVersion });
+    if (titleEl.textContent !== titleText) titleEl.textContent = titleText;
+  }
+  const versionsEl = $('update-popup-versions');
+  if (versionsEl) {
+    const versionText = currentVersion ? `${currentVersion} → ${newVersion}` : newVersion;
+    if (versionsEl.textContent !== versionText) versionsEl.textContent = versionText;
+  }
+  const channelEl = $('update-popup-channel');
+  if (channelEl) {
+    const chClass = `tag ${channel === 'stable' ? 'tag-good' : 'tag-accent'} update-popup-channel`;
+    if (channelEl.className !== chClass) channelEl.className = chClass;
+    if (channelEl.textContent !== channel) channelEl.textContent = channel;
+  }
+  popup.hidden = false;
+}
+
+function dismissUpdatePopupForVersion() {
+  const key = buildUpdateNotificationKey(boardSupport);
+  if (key) writeDismissedUpdateKey(key);
+  renderUpdatePopup();
+}
+
+function bindUpdatePopup() {
+  const gotoBtn = $('update-popup-goto');
+  if (gotoBtn) {
+    gotoBtn.addEventListener('click', () => {
+      updatePopupSessionDismissedKey = buildUpdateNotificationKey(boardSupport);
+      const popup = $('update-available-popup');
+      if (popup) popup.hidden = true;
+      switchUnaTab('updates');
+    });
+  }
+  const dismissBtn = $('update-popup-dismiss');
+  if (dismissBtn) dismissBtn.addEventListener('click', dismissUpdatePopupForVersion);
+  const closeBtn = $('update-popup-close');
+  if (closeBtn) closeBtn.addEventListener('click', dismissUpdatePopupForVersion);
+}
+
+function startBoardSupportBackgroundPolling() {
+  if (typeof window.setTimeout === 'function' && !boardSupportInitialTimer) {
+    boardSupportInitialTimer = window.setTimeout(() => {
+      boardSupportInitialTimer = null;
+      if (!document.hidden && authState === 'authenticated' && main.dataset.view !== 'components') {
+        void loadBoardSupport(false);
+      }
+    }, boardSupportInitialPollDelayMs);
+  }
+  if (typeof window.setInterval === 'function' && !boardSupportBackgroundTimer) {
+    boardSupportBackgroundTimer = window.setInterval(() => {
+      if (!document.hidden && authState === 'authenticated') {
+        void loadBoardSupport(false);
+      }
+    }, boardSupportBackgroundPollMs);
+  }
 }
 
 function syncBoardSupportPolling() {
@@ -803,6 +943,16 @@ function renderBoardSupport() {
   const subtitleEl = $('os-update-subtitle');
   if (subtitleEl) subtitleEl.textContent = t('otaHeroSubtitle', { host: feedHost });
 
+  const lastCheckedEl = $('os-last-checked');
+  if (lastCheckedEl) {
+    const formatted = formatLastChecked(boardSupport?.lastCheckedUnix);
+    lastCheckedEl.hidden = !formatted;
+    if (formatted) {
+      const label = t('otaLastChecked', { time: formatted });
+      if (lastCheckedEl.textContent !== label) lastCheckedEl.textContent = label;
+    }
+  }
+
   const pillEl = $('os-phase-pill');
   if (pillEl) {
     const pillSpec = boardSupportPhasePills.get(effectivePhase) || { key: 'otaPhaseCurrent', tone: 'tag-good' };
@@ -989,6 +1139,7 @@ function renderBoardSupport() {
 
   syncBoardSupportPolling();
   renderComponentPresence();
+  renderUpdatePopup();
   if (typeof renderCatalogSolutions === 'function') renderCatalogSolutions();
 }
 
@@ -1018,7 +1169,8 @@ async function loadBoardSupport(authenticate = false, notifyChecked = false) {
   if (boardSupportLoading || boardSupportBusy) return;
   boardSupportLoading = true;
   try {
-    const snapshot = await boardSupportRequest(authenticate ? '?authenticate=1' : '');
+    const query = authenticate ? '?authenticate=1' : (notifyChecked ? '?check=1' : '');
+    const snapshot = await boardSupportRequest(query);
     if (boardSupportBusy) return;
     boardSupportOffline = false;
     if (snapshot || !boardSupportReboot) boardSupport = snapshot;
@@ -1642,6 +1794,7 @@ function restoreView() {
   text('page-description', activeView.description);
   if (name === 'summary') overviewHistory.render();
   if (name === 'pools' && typeof window.maybeAutoProbePools === 'function') window.maybeAutoProbePools();
+  renderUpdatePopup();
   renderConnection();
   refresh();
 }
@@ -1844,6 +1997,7 @@ function renderAuth() {
   if (typeof renderOverviewQuickControls === 'function') renderOverviewQuickControls();
   if (typeof renderHeaderAlerts === 'function') renderHeaderAlerts();
   if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
+  renderUpdatePopup();
   renderDeviceViews();
 }
 
@@ -2238,6 +2392,8 @@ function bindAuth() {
   if (cleanupConfirmBtn) {
     cleanupConfirmBtn.addEventListener('click', () => void cleanupStockNandConfig());
   }
+  bindUpdatePopup();
+  startBoardSupportBackgroundPolling();
 }
 
 $('refresh').addEventListener('click', refresh);

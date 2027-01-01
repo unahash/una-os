@@ -45,9 +45,10 @@ pub(crate) fn run_browser_checks_for_locale(checks: &str, locale: &str) {
       globalThis.Intl={NumberFormat:class { format(n){return String(n)} },DateTimeFormat:class { format(n){return String(n)} }};
       globalThis.matchMedia=()=>({matches:false}); globalThis.history={pushState(_state,_title,url){location.href=String(url);let path=location.href.split('?');location.pathname=path[0].replace(location.origin,'');location.search=path.length>1?'?'+path.slice(1).join('?'):''}};
       globalThis.location={origin:'http://local',pathname:'/overview/summary',search:'',hash:'',href:'http://local/overview/summary'};
-      globalThis.URLSearchParams=class { constructor(value=''){this.values=new Map();for(const part of String(value).replace(/^\?/, '').split('&'))if(part){const [k,v='']=part.split('=');this.values.set(k,v)}} get(k){return this.values.get(k)??null} set(k,v){this.values.set(k,String(v))} toString(){return [...this.values].map(([k,v])=>k+'='+v).join('&')} };
+      globalThis.URLSearchParams=class { constructor(value=''){this.values=new Map();for(const part of String(value).replace(/^\?/, '').split('&'))if(part){const [k,v='']=part.split('=');this.values.set(k,v)}} get(k){return this.values.get(k)??null} set(k,v){this.values.set(k,String(v))} delete(k){this.values.delete(k)} toString(){return [...this.values].map(([k,v])=>k+'='+v).join('&')} };
       globalThis.URL=class {constructor(path,base='http://local'){const full=String(path).startsWith('http')?String(path):base+String(path);const [p,q='']=full.split('?');this.pathname=p.replace(/^https?:\/\/[^/]+/,'');this.searchParams=new URLSearchParams(q);this.origin=base}get href(){const q=this.searchParams.toString();return this.origin+this.pathname+(q?'?'+q:'')}};
       globalThis.AbortController=class { constructor(){this.signal={}} abort(){} };
+      const storageBacking=new Map(); globalThis.localStorage={getItem(k){return storageBacking.has(String(k))?storageBacking.get(String(k)):null},setItem(k,v){storageBacking.set(String(k),String(v))},removeItem(k){storageBacking.delete(String(k))},clear(){storageBacking.clear()}};
       globalThis.window=globalThis;
       Object.assign(globalThis,{setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){},addEventListener(){},scrollTo(){}});
       globalThis.Option=class extends Element {};

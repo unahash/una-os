@@ -13,7 +13,7 @@ use std::{
     io,
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::RwLock,
+    sync::{Mutex, RwLock},
     time::{Duration, SystemTime},
 };
 use una_libs::contract::{
@@ -69,12 +69,29 @@ fn oci_family(component: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct SnapshotOffer {
+    pub native: Release,
+    pub template: TemplateRef,
+    pub image_bytes: u64,
+    pub newer_than_installed: bool,
+}
+
+struct CachedSnapshotOffer {
+    channel: Channel,
+    component: String,
+    installed_digest: String,
+    expected_offer: Option<Release>,
+    offer: Option<SnapshotOffer>,
+}
+
 pub(super) struct Feed {
     client: Agent,
     origin: String,
     key: VerifyingKey,
     channel: RwLock<Channel>,
     directory: PathBuf,
+    snapshot_cache: Mutex<Option<CachedSnapshotOffer>>,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +207,7 @@ impl Feed {
             key,
             channel: RwLock::new(channel),
             directory,
+            snapshot_cache: Mutex::new(None),
         })
     }
 
@@ -322,6 +340,48 @@ impl Feed {
             candidate,
             envelope,
         }))
+    }
+
+    pub(super) fn latest_verified_snapshot(
+        &self,
+        installed: &Installed,
+        expected_offer: Option<&Release>,
+        channel_empty: bool,
+        force_refresh: bool,
+    ) -> io::Result<Option<SnapshotOffer>> {
+        let channel = self.channel();
+        if !force_refresh && (expected_offer.is_some() || channel_empty) {
+            if let Ok(guard) = self.snapshot_cache.lock() {
+                if let Some(cached) = guard.as_ref() {
+                    if cached.channel == channel
+                        && cached.component == installed.template.id
+                        && cached.installed_digest == installed.template.digest
+                        && cached.expected_offer.as_ref() == expected_offer
+                    {
+                        return Ok(cached.offer.clone());
+                    }
+                }
+            }
+        }
+        let offer = self.latest_verified(installed)?;
+        let snapshot = offer.map(|offer| SnapshotOffer {
+            native: offer.candidate.native_release(),
+            template: offer.candidate.template().clone(),
+            image_bytes: offer.candidate.image_bytes(),
+            newer_than_installed: offer.candidate.newer_than(installed),
+        });
+        if expected_offer.is_some() || (channel_empty && snapshot.is_none()) {
+            if let Ok(mut guard) = self.snapshot_cache.lock() {
+                *guard = Some(CachedSnapshotOffer {
+                    channel,
+                    component: installed.template.id.clone(),
+                    installed_digest: installed.template.digest.clone(),
+                    expected_offer: expected_offer.cloned(),
+                    offer: snapshot.clone(),
+                });
+            }
+        }
+        Ok(snapshot)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]

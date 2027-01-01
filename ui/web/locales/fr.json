@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "Expire le",
   "devfeeWaiverPermanent": "Permanent",
   "devfeeWaiverNoteLabel": "Note",
-  "devfeeAdminOnlyHint": "Le rôle administrateur est requis pour modifier les paramètres de soutien ou de code."
+  "devfeeAdminOnlyHint": "Le rôle administrateur est requis pour modifier les paramètres de soutien ou de code.",
+  "otaLastChecked": "Dernière vérification : {time}",
+  "updatePopupTitle": "UNA OS {version} disponible",
+  "updatePopupGoToUpdates": "Aller aux mises à jour",
+  "updatePopupDontShowAgain": "Ne plus afficher jusqu’à la prochaine version",
+  "updatePopupCloseLabel": "Masquer la notification de mise à jour"
 }

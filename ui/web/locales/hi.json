@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "समाप्ति",
   "devfeeWaiverPermanent": "स्थायी",
   "devfeeWaiverNoteLabel": "नोट",
-  "devfeeAdminOnlyHint": "समर्थन या छूट सेटिंग्स बदलने के लिए व्यवस्थापक भूमिका आवश्यक है।"
+  "devfeeAdminOnlyHint": "समर्थन या छूट सेटिंग्स बदलने के लिए व्यवस्थापक भूमिका आवश्यक है।",
+  "otaLastChecked": "अंतिम जांच: {time}",
+  "updatePopupTitle": "UNA OS {version} उपलब्ध है",
+  "updatePopupGoToUpdates": "अपडेट पर जाएं",
+  "updatePopupDontShowAgain": "अगले संस्करण तक न दिखाएं",
+  "updatePopupCloseLabel": "अपडेट सूचना बंद करें"
 }

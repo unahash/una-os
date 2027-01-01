@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "Caduca",
   "devfeeWaiverPermanent": "Permanente",
   "devfeeWaiverNoteLabel": "Nota",
-  "devfeeAdminOnlyHint": "Se requiere rol de administrador para cambiar las opciones de soporte o el código."
+  "devfeeAdminOnlyHint": "Se requiere rol de administrador para cambiar las opciones de soporte o el código.",
+  "otaLastChecked": "Última comprobación: {time}",
+  "updatePopupTitle": "UNA OS {version} disponible",
+  "updatePopupGoToUpdates": "Ir a Actualizaciones",
+  "updatePopupDontShowAgain": "No mostrar hasta la próxima versión",
+  "updatePopupCloseLabel": "Ocultar aviso de actualización"
 }

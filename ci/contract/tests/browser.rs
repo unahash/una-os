@@ -2281,3 +2281,115 @@ fn devfee_card_support_waiver_and_asia_pool_region_work() {
     "#;
     run_browser_checks(checks);
 }
+
+#[test]
+fn update_available_popup_dismiss_persists_per_version_and_hides_on_updates_tab() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let html = std::fs::read_to_string(root.join("ui/web/index.html")).unwrap();
+    assert!(html.contains(r#"id="update-available-popup""#));
+    assert!(html.contains(r#"id="update-popup-goto""#));
+    assert!(html.contains(r#"id="update-popup-dismiss""#));
+    assert!(html.contains(r#"id="update-popup-close""#));
+    assert!(html.contains(r#"id="os-last-checked""#));
+
+    let checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      function ok(cond, where) { if (!cond) throw new Error(where); }
+      async function contract() {
+        localStorage.clear();
+        bindUpdatePopup();
+        main.dataset.view = 'summary';
+        location.pathname = '/overview/summary';
+        location.search = '';
+        location.href = 'http://local/overview/summary';
+
+        const makeSnap = (overrides = {}) => Object.assign({
+          installed: { id: 'z15e-zynq7000', revision: '26', digest: 'sha256:aaa' },
+          bootId: 'boot-1',
+          osVersion: '2.2.0',
+          channel: 'stable',
+          phase: 'available',
+          updateAvailable: true,
+          lastCheckedUnix: 1735700123,
+          autoCheckIntervalSecs: 21600,
+          latest: { revision: '27', release: '27', version: '2.2.1', channel: 'stable', isCurrent: false, canApply: false, canReboot: false }
+        }, overrides);
+
+        // 0. Hidden when unauthenticated
+        authState = 'unauthenticated';
+        boardSupport = makeSnap();
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, true, 'hidden when unauthenticated');
+
+        authState = 'authenticated';
+        authStatus = { username: 'viewer', role: 'viewer' };
+
+        // 1. Not shown when updateAvailable is false
+        boardSupport = makeSnap({ updateAvailable: false, phase: 'current' });
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, true, 'hidden when updateAvailable is false');
+        eq(get('os-last-checked').hidden, false, 'last checked timestamp visible');
+        ok(get('os-last-checked').textContent.includes('Last checked:'), 'last checked text rendered');
+
+        // 2. Appears when updateAvailable is true with latest version 2.2.1 / release 27
+        boardSupport = makeSnap();
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, false, 'popup visible for 2.2.1');
+        eq(get('update-popup-title').textContent, 'UNA OS 2.2.1 available', 'popup title shows version');
+        eq(get('update-popup-versions').textContent, '2.2.0 → 2.2.1', 'popup subtitle shows transition');
+        eq(get('update-popup-channel').textContent, 'stable', 'popup channel pill');
+
+        // 3. Hidden when applying / rebooting / staged
+        for (const p of ['downloading', 'verifying', 'writing', 'staged', 'rebooting']) {
+          boardSupport = makeSnap({ phase: p });
+          renderBoardSupport();
+          eq(get('update-available-popup').hidden, true, 'hidden during phase ' + p);
+        }
+
+        // 4. Hidden when already on UNA -> Updates tab
+        boardSupport = makeSnap();
+        main.dataset.view = 'components';
+        location.pathname = '/overview/components';
+        location.search = '?tab=updates';
+        location.href = 'http://local/overview/components?tab=updates';
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, true, 'hidden on UNA -> Updates tab');
+
+        // Return to Overview -> popup shows again
+        main.dataset.view = 'summary';
+        location.pathname = '/overview/summary';
+        location.search = '';
+        location.href = 'http://local/overview/summary';
+        renderUpdatePopup();
+        eq(get('update-available-popup').hidden, false, 'visible again on Overview');
+
+        // 5. Clicking "Don't show until next version" persists una_dismissed_update_key and hides popup
+        get('update-popup-dismiss').click();
+        eq(localStorage.getItem('una_dismissed_update_key'), 'stable:27:2.2.1', 'dismiss key persisted');
+        eq(get('update-available-popup').hidden, true, 'popup hidden after dismiss');
+
+        // Subsequent renders for 2.2.1 remain hidden
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, true, 'popup stays hidden for dismissed 2.2.1');
+
+        // 6. Newer version 2.2.2 (release 28) arrives -> popup reappears automatically
+        boardSupport = makeSnap({
+          latest: { revision: '28', release: '28', version: '2.2.2', channel: 'stable', isCurrent: false, canApply: false, canReboot: false }
+        });
+        renderBoardSupport();
+        eq(get('update-available-popup').hidden, false, 'popup reappears for newer 2.2.2');
+        eq(get('update-popup-title').textContent, 'UNA OS 2.2.2 available', 'title updated to 2.2.2');
+        eq(get('update-popup-versions').textContent, '2.2.0 → 2.2.2', 'transition updated to 2.2.2');
+
+        // 7. Clicking "Go to Updates" navigates to UNA -> Updates and hides popup without overwriting dismissed key
+        get('update-popup-goto').click();
+        eq(location.pathname, '/overview/components', 'navigated to components');
+        eq(location.search, '?tab=updates', 'navigated to updates tab');
+        eq(get('update-available-popup').hidden, true, 'popup hidden after go to updates');
+        eq(localStorage.getItem('una_dismissed_update_key'), 'stable:27:2.2.1', 'go-to does not overwrite dismissed key');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks(checks);
+}

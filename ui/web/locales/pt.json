@@ -1300,5 +1300,10 @@
   "devfeeWaiverExpiryLabel": "Expira em",
   "devfeeWaiverPermanent": "Permanente",
   "devfeeWaiverNoteLabel": "Nota",
-  "devfeeAdminOnlyHint": "É necessária a função de administrador para alterar o suporte ou o código."
+  "devfeeAdminOnlyHint": "É necessária a função de administrador para alterar o suporte ou o código.",
+  "otaLastChecked": "Última verificação: {time}",
+  "updatePopupTitle": "UNA OS {version} disponível",
+  "updatePopupGoToUpdates": "Ir para Atualizações",
+  "updatePopupDontShowAgain": "Não mostrar até a próxima versão",
+  "updatePopupCloseLabel": "Dispensar aviso de atualização"
 }
