@@ -43,18 +43,61 @@ let scannerDetailChartMetric = 'hashrate';
 let scannerPendingDeleteId = null;
 const scannerLiveExpanded = new Set();
 const scannerDetailExpanded = new Set();
+const SCANNER_SORT_COLS = ['freq', 'voltage', 'hashrate', 'power', 'efficiency', 'temp', 'shares', 'solutions', 'hw', 'status'];
+const SCANNER_SORT_DEFAULT_DESC = new Set(['hashrate', 'shares', 'solutions']);
+const SCANNER_STEP_STATUS_ORDER = new Map([
+  ['ok', 0],
+  ['thermal_limit', 1],
+  ['unstable', 2],
+  ['failed', 3]
+]);
+const SCANNER_FILTER_FIELDS = [
+  { key: 'freqMin', idSuffix: 'freq-min', labelKey: 'scannerFilterFreqMin', step: '1', min: '0' },
+  { key: 'freqMax', idSuffix: 'freq-max', labelKey: 'scannerFilterFreqMax', step: '1', min: '0' },
+  { key: 'minHashrate', idSuffix: 'min-hashrate', labelKey: 'scannerFilterMinHashrate', step: 'any', min: '0' },
+  { key: 'maxPower', idSuffix: 'max-power', labelKey: 'scannerFilterMaxPower', step: '1', min: '0', wrapSuffix: 'power-wrap' },
+  { key: 'maxEfficiency', idSuffix: 'max-efficiency', labelKey: 'scannerFilterMaxEfficiency', step: 'any', min: '0', wrapSuffix: 'eff-wrap' },
+  { key: 'maxTemp', idSuffix: 'max-temp', labelKey: 'scannerFilterMaxTemp', step: 'any' },
+  { key: 'minShares', idSuffix: 'min-shares', labelKey: 'scannerFilterMinShares', step: '1', min: '0' },
+  { key: 'minSolutions', idSuffix: 'min-solutions', labelKey: 'scannerFilterMinSolutions', step: '1', min: '0' },
+  { key: 'maxHw', idSuffix: 'max-hw', labelKey: 'scannerFilterMaxHw', step: '1', min: '0' }
+];
+
+function defaultScannerFilters() {
+  return {
+    freqMin: '',
+    freqMax: '',
+    minHashrate: '',
+    maxPower: '',
+    maxEfficiency: '',
+    maxTemp: '',
+    minShares: '',
+    minSolutions: '',
+    maxHw: '',
+    status: 'all'
+  };
+}
+
+function defaultScannerSort() {
+  return { col: null, dir: null };
+}
+
 const scannerScopeState = {
   live: {
     chipSelections: new Map(),
     profileName: '',
     profileNameEdited: false,
-    selectedStepKeys: new Set()
+    selectedStepKeys: new Set(),
+    filters: defaultScannerFilters(),
+    sort: defaultScannerSort()
   },
   detail: {
     chipSelections: new Map(),
     profileName: '',
     profileNameEdited: false,
     selectedStepKeys: new Set(),
+    filters: defaultScannerFilters(),
+    sort: defaultScannerSort(),
     reportId: null
   }
 };
@@ -66,7 +109,11 @@ function resetScannerScopeState(scope, reportId = null) {
   st.profileName = '';
   st.profileNameEdited = false;
   st.selectedStepKeys.clear();
+  st.filters = defaultScannerFilters();
+  st.sort = defaultScannerSort();
   if (scope === 'detail') st.reportId = reportId;
+  syncScannerFilterInputs(scope);
+  syncScannerSortHeaders(scope);
 }
 
 function makeScannerPresetId(prefix, name, existingIds) {
@@ -1354,6 +1401,371 @@ async function saveScannerSelectionAsFreqPreset(scope, summary, messageId) {
   }
 }
 
+function scannerFiniteNum(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseOptionalFilterNumber(raw) {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+function countActiveScannerFilters(filters) {
+  if (!filters) return 0;
+  let count = 0;
+  for (const field of SCANNER_FILTER_FIELDS) {
+    if (parseOptionalFilterNumber(filters[field.key]) !== null) count++;
+  }
+  if (filters.status && filters.status !== 'all') count++;
+  return count;
+}
+
+function scannerStepSortValue(step, col) {
+  switch (col) {
+    case 'freq': return scannerFiniteNum(step?.freq_mhz);
+    case 'voltage': return scannerFiniteNum(step?.voltage_mv);
+    case 'hashrate': return scannerFiniteNum(step?.avg_hashrate_ksol);
+    case 'power': return scannerFiniteNum(step?.power_w ?? step?.avg_power_w);
+    case 'efficiency': {
+      const e = scannerFiniteNum(step?.efficiency_j_per_ksol);
+      return e !== null && e > 0 ? e : null;
+    }
+    case 'temp': return scannerFiniteNum(step?.max_temp_c);
+    case 'shares': return scannerFiniteNum(step?.accepted_shares ?? 0);
+    case 'solutions': return scannerFiniteNum(step?.valid_solutions);
+    case 'hw': return scannerFiniteNum(step?.hw_errors ?? 0);
+    case 'status': {
+      if (step?.status == null) return null;
+      return SCANNER_STEP_STATUS_ORDER.get(step.status) ?? 99;
+    }
+    default: return null;
+  }
+}
+
+function filterAndSortScannerSteps(steps, scope) {
+  if (!Array.isArray(steps) || !steps.length) return [];
+  const st = scannerScopeState[scope];
+  const f = st?.filters ?? defaultScannerFilters();
+  const sort = st?.sort ?? defaultScannerSort();
+  const selectedSet = st?.selectedStepKeys;
+
+  const freqMin = parseOptionalFilterNumber(f.freqMin);
+  const freqMax = parseOptionalFilterNumber(f.freqMax);
+  const minHashrate = parseOptionalFilterNumber(f.minHashrate);
+  const maxPower = parseOptionalFilterNumber(f.maxPower);
+  const maxEfficiency = parseOptionalFilterNumber(f.maxEfficiency);
+  const maxTemp = parseOptionalFilterNumber(f.maxTemp);
+  const minShares = parseOptionalFilterNumber(f.minShares);
+  const minSolutions = parseOptionalFilterNumber(f.minSolutions);
+  const maxHw = parseOptionalFilterNumber(f.maxHw);
+  const statusFilter = f.status || 'all';
+
+  const entries = [];
+  for (let origIdx = 0; origIdx < steps.length; origIdx++) {
+    const step = steps[origIdx];
+    const key = scannerStepKey(step, origIdx);
+    if (freqMin !== null) {
+      const v = scannerFiniteNum(step?.freq_mhz);
+      if (v === null || v < freqMin) continue;
+    }
+    if (freqMax !== null) {
+      const v = scannerFiniteNum(step?.freq_mhz);
+      if (v === null || v > freqMax) continue;
+    }
+    if (minHashrate !== null) {
+      const v = scannerFiniteNum(step?.avg_hashrate_ksol);
+      if (v === null || v < minHashrate) continue;
+    }
+    if (maxPower !== null) {
+      const p = scannerFiniteNum(step?.power_w ?? step?.avg_power_w);
+      if (p === null || p > maxPower) continue;
+    }
+    if (maxEfficiency !== null) {
+      const e = scannerFiniteNum(step?.efficiency_j_per_ksol);
+      if (e === null || e <= 0 || e > maxEfficiency) continue;
+    }
+    if (maxTemp !== null) {
+      const v = scannerFiniteNum(step?.max_temp_c);
+      if (v === null || v > maxTemp) continue;
+    }
+    if (minShares !== null) {
+      const v = scannerFiniteNum(step?.accepted_shares ?? 0);
+      if (v === null || v < minShares) continue;
+    }
+    if (minSolutions !== null) {
+      const v = scannerFiniteNum(step?.valid_solutions);
+      if (v === null || v < minSolutions) continue;
+    }
+    if (maxHw !== null) {
+      const v = scannerFiniteNum(step?.hw_errors ?? 0);
+      if (v === null || v > maxHw) continue;
+    }
+    if (statusFilter === 'ok' && step?.status !== 'ok') continue;
+    if (statusFilter === 'issues' && step?.status === 'ok') continue;
+    if (statusFilter === 'selected' && (!selectedSet || !selectedSet.has(key))) continue;
+
+    entries.push({ step, origIdx, key });
+  }
+
+  if (sort.col && (sort.dir === 'asc' || sort.dir === 'desc')) {
+    const dirMul = sort.dir === 'asc' ? 1 : -1;
+    entries.sort((a, b) => {
+      const av = scannerStepSortValue(a.step, sort.col);
+      const bv = scannerStepSortValue(b.step, sort.col);
+      const aMissing = av === null;
+      const bMissing = bv === null;
+      if (aMissing && bMissing) return a.origIdx - b.origIdx;
+      if (aMissing) return 1;
+      if (bMissing) return -1;
+      if (av !== bv) return (av < bv ? -1 : 1) * dirMul;
+      return a.origIdx - b.origIdx;
+    });
+  }
+
+  return entries;
+}
+
+function getScannerScopeContext(scope) {
+  if (scope === 'live') {
+    return {
+      tbodyId: 'scanner-live-steps',
+      steps: scannerStatus?.steps ?? [],
+      bestPerf: scannerStatus?.best_performance ?? scannerStatus?.best ?? null,
+      bestEff: scannerStatus?.best_efficiency ?? null,
+      expandedSet: scannerLiveExpanded,
+      messageId: 'scanner-apply-message'
+    };
+  }
+  return {
+    tbodyId: 'scanner-report-detail-steps',
+    steps: scannerActiveReport?.steps ?? [],
+    bestPerf: scannerActiveReport?.best_performance ?? scannerActiveReport?.best ?? null,
+    bestEff: scannerActiveReport?.best_efficiency ?? null,
+    expandedSet: scannerDetailExpanded,
+    messageId: 'scanner-detail-message'
+  };
+}
+
+function rerenderScannerScopeTable(scope) {
+  const ctx = getScannerScopeContext(scope);
+  renderScannerStepsTable(ctx.tbodyId, ctx.steps, ctx.bestPerf, ctx.bestEff, ctx.expandedSet, scope, ctx.messageId);
+}
+
+function syncScannerFilterInputs(scope) {
+  const st = scannerScopeState[scope];
+  if (!st) return;
+  const f = st.filters ?? defaultScannerFilters();
+  for (const field of SCANNER_FILTER_FIELDS) {
+    const input = $(`scanner-${scope}-filter-${field.idSuffix}`);
+    if (input && input.value !== String(f[field.key] ?? '')) {
+      input.value = String(f[field.key] ?? '');
+    }
+  }
+  const statusSel = $(`scanner-${scope}-filter-status`);
+  const nextStatus = f.status || 'all';
+  if (statusSel && statusSel.value !== nextStatus) {
+    statusSel.value = nextStatus;
+  }
+}
+
+function syncScannerSortHeaders(scope) {
+  const st = scannerScopeState[scope];
+  const activeCol = st?.sort?.col ?? null;
+  const activeDir = st?.sort?.dir ?? null;
+  for (const col of SCANNER_SORT_COLS) {
+    const th = $(`scanner-${scope}-sort-th-${col}`);
+    const btn = $(`scanner-${scope}-sort-btn-${col}`);
+    const ind = $(`scanner-${scope}-sort-ind-${col}`);
+    const isActive = activeCol === col && (activeDir === 'asc' || activeDir === 'desc');
+    if (th) {
+      th.setAttribute('aria-sort', isActive ? (activeDir === 'asc' ? 'ascending' : 'descending') : 'none');
+    }
+    if (btn) {
+      btn.classList.toggle('is-sorted', isActive);
+    }
+    if (ind) {
+      ind.textContent = isActive ? (activeDir === 'asc' ? '▲' : '▼') : '⇅';
+    }
+  }
+}
+
+function toggleScannerSort(scope, col) {
+  const st = scannerScopeState[scope];
+  if (!st || !SCANNER_SORT_COLS.includes(col)) return;
+  const initialDir = SCANNER_SORT_DEFAULT_DESC.has(col) ? 'desc' : 'asc';
+  const oppositeDir = initialDir === 'desc' ? 'asc' : 'desc';
+  if (st.sort.col !== col) {
+    st.sort = { col, dir: initialDir };
+  } else if (st.sort.dir === initialDir) {
+    st.sort = { col, dir: oppositeDir };
+  } else {
+    st.sort = defaultScannerSort();
+  }
+  syncScannerSortHeaders(scope);
+  rerenderScannerScopeTable(scope);
+}
+
+function ensureScannerFilterBar(scope) {
+  const bar = $(`scanner-${scope}-filter-bar`);
+  if (!bar) return null;
+  if (bar.dataset?.mounted === '1') return bar;
+
+  const st = scannerScopeState[scope];
+  const header = element('div', 'scanner-filter-header');
+  const titleWrap = element('div', 'scanner-filter-title-wrap');
+  titleWrap.append(element('span', 'scanner-filter-title', t('scannerFilterTitle')));
+
+  const countEl = element('span', 'scanner-filter-count tabular-nums', '');
+  countEl.id = `scanner-${scope}-filter-count`;
+  titleWrap.append(countEl);
+
+  const activeBadge = element('span', 'scanner-filter-badge tabular-nums', '');
+  activeBadge.id = `scanner-${scope}-filter-active`;
+  activeBadge.hidden = true;
+  titleWrap.append(activeBadge);
+
+  const actions = element('div', 'scanner-filter-actions');
+  const selectBtn = element('button', 'secondary-button btn-sm', t('scannerFilterSelectMatching'));
+  selectBtn.type = 'button';
+  selectBtn.id = `scanner-${scope}-filter-select-btn`;
+  selectBtn.addEventListener('click', () => {
+    const scopeSt = scannerScopeState[scope];
+    if (!scopeSt || scannerSending) return;
+    const ctx = getScannerScopeContext(scope);
+    const visible = filterAndSortScannerSteps(ctx.steps, scope);
+    for (const entry of visible) {
+      scopeSt.selectedStepKeys.add(entry.key);
+    }
+    rerenderScannerScopeTable(scope);
+  });
+
+  const resetBtn = element('button', 'text-button btn-sm', t('scannerFilterReset'));
+  resetBtn.type = 'button';
+  resetBtn.id = `scanner-${scope}-filter-reset-btn`;
+  resetBtn.addEventListener('click', () => {
+    const scopeSt = scannerScopeState[scope];
+    if (!scopeSt) return;
+    scopeSt.filters = defaultScannerFilters();
+    scopeSt.sort = defaultScannerSort();
+    syncScannerFilterInputs(scope);
+    syncScannerSortHeaders(scope);
+    rerenderScannerScopeTable(scope);
+  });
+  actions.append(selectBtn, resetBtn);
+  header.append(titleWrap, actions);
+
+  const grid = element('div', 'scanner-filter-grid');
+  for (const field of SCANNER_FILTER_FIELDS) {
+    const wrap = element('label', 'scanner-filter-field');
+    if (field.wrapSuffix) wrap.id = `scanner-${scope}-filter-${field.wrapSuffix}`;
+    wrap.append(element('span', 'scanner-filter-label', t(field.labelKey)));
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = `scanner-${scope}-filter-${field.idSuffix}`;
+    input.step = field.step;
+    if (field.min !== undefined) input.min = field.min;
+    input.setAttribute('inputmode', 'decimal');
+    input.placeholder = '—';
+    input.value = String(st?.filters?.[field.key] ?? '');
+    input.addEventListener('input', () => {
+      const scopeSt = scannerScopeState[scope];
+      if (!scopeSt) return;
+      scopeSt.filters[field.key] = input.value;
+      rerenderScannerScopeTable(scope);
+    });
+    wrap.append(input);
+    grid.append(wrap);
+  }
+
+  const statusWrap = element('label', 'scanner-filter-field');
+  statusWrap.append(element('span', 'scanner-filter-label', t('scannerFilterStatus')));
+  const statusSel = document.createElement('select');
+  statusSel.id = `scanner-${scope}-filter-status`;
+  const statusOptions = [
+    ['all', 'scannerFilterStatusAll'],
+    ['ok', 'scannerFilterStatusOk'],
+    ['issues', 'scannerFilterStatusIssues'],
+    ['selected', 'scannerFilterStatusSelected']
+  ];
+  for (const [val, labelKey] of statusOptions) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = t(labelKey);
+    statusSel.append(opt);
+  }
+  statusSel.value = st?.filters?.status || 'all';
+  statusSel.addEventListener('change', () => {
+    const scopeSt = scannerScopeState[scope];
+    if (!scopeSt) return;
+    scopeSt.filters.status = statusSel.value || 'all';
+    rerenderScannerScopeTable(scope);
+  });
+  statusWrap.append(statusSel);
+  grid.append(statusWrap);
+
+  bar.replaceChildren(header, grid);
+  if (!bar.dataset) bar.dataset = {};
+  bar.dataset.mounted = '1';
+  syncScannerSortHeaders(scope);
+  return bar;
+}
+
+function updateScannerFilterBar(scope, steps, visibleEntries) {
+  const bar = ensureScannerFilterBar(scope);
+  if (!bar) return;
+  const total = Array.isArray(steps) ? steps.length : 0;
+  if (!total) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+
+  const hasPower = steps.some(s => scannerFiniteNum(s?.power_w ?? s?.avg_power_w) !== null);
+  const hasEff = steps.some(s => {
+    const e = scannerFiniteNum(s?.efficiency_j_per_ksol);
+    return e !== null && e > 0;
+  });
+  const powerWrap = $(`scanner-${scope}-filter-power-wrap`);
+  if (powerWrap) powerWrap.hidden = !hasPower;
+  const effWrap = $(`scanner-${scope}-filter-eff-wrap`);
+  if (effWrap) effWrap.hidden = !hasEff;
+
+  const shown = Array.isArray(visibleEntries) ? visibleEntries.length : 0;
+  const countEl = $(`scanner-${scope}-filter-count`);
+  if (countEl) {
+    countEl.textContent = t('scannerFilterShowing', {
+      shown: displayValue(shown),
+      total: displayValue(total)
+    });
+  }
+
+  const st = scannerScopeState[scope];
+  const activeCount = countActiveScannerFilters(st?.filters);
+  const activeBadge = $(`scanner-${scope}-filter-active`);
+  if (activeBadge) {
+    activeBadge.hidden = activeCount === 0;
+    if (activeCount > 0) {
+      activeBadge.textContent = t('scannerFilterActiveCount', { n: displayValue(activeCount) });
+    }
+  }
+
+  const selectBtn = $(`scanner-${scope}-filter-select-btn`);
+  if (selectBtn) {
+    selectBtn.disabled = scannerSending || shown === 0;
+  }
+  const hasSort = Boolean(st?.sort?.col && st?.sort?.dir);
+  const resetBtn = $(`scanner-${scope}-filter-reset-btn`);
+  if (resetBtn) {
+    resetBtn.disabled = activeCount === 0 && !hasSort;
+  }
+}
+
 function getCheckedScannerSteps(scope, steps) {
   const st = scannerScopeState[scope];
   if (!st || !Array.isArray(steps) || !steps.length) return [];
@@ -1367,23 +1779,23 @@ function getCheckedScannerSteps(scope, steps) {
   return checked;
 }
 
-function syncScannerSelectAllCheckbox(scope, steps) {
+function syncScannerSelectAllCheckbox(scope, visibleEntries) {
   const selectAll = $(`scanner-${scope}-select-all`);
   if (!selectAll) return;
   const st = scannerScopeState[scope];
-  if (!Array.isArray(steps) || !steps.length || !st) {
+  if (!Array.isArray(visibleEntries) || !visibleEntries.length || !st) {
     selectAll.checked = false;
     selectAll.indeterminate = false;
     selectAll.disabled = true;
     return;
   }
-  selectAll.disabled = false;
+  selectAll.disabled = scannerSending;
   let checkedCount = 0;
-  for (let idx = 0; idx < steps.length; idx++) {
-    if (st.selectedStepKeys.has(scannerStepKey(steps[idx], idx))) checkedCount++;
+  for (const entry of visibleEntries) {
+    if (st.selectedStepKeys.has(entry.key)) checkedCount++;
   }
-  selectAll.checked = checkedCount === steps.length;
-  selectAll.indeterminate = checkedCount > 0 && checkedCount < steps.length;
+  selectAll.checked = checkedCount === visibleEntries.length;
+  selectAll.indeterminate = checkedCount > 0 && checkedCount < visibleEntries.length;
 }
 
 function renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId) {
@@ -1543,14 +1955,25 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
   if (!tbody) return;
   tbody.replaceChildren();
   const st = scannerScopeState[scope];
+  syncScannerSortHeaders(scope);
   if (!Array.isArray(steps) || !steps.length) {
     tableMessage(tbody, 11, t('scannerNoSteps'));
-    syncScannerSelectAllCheckbox(scope, steps);
+    updateScannerFilterBar(scope, steps, []);
+    syncScannerSelectAllCheckbox(scope, []);
     renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
     return;
   }
-  for (let idx = 0; idx < steps.length; idx++) {
-    const step = steps[idx];
+  const visibleEntries = filterAndSortScannerSteps(steps, scope);
+  updateScannerFilterBar(scope, steps, visibleEntries);
+  if (!visibleEntries.length) {
+    tableMessage(tbody, 11, t('scannerFilterNoMatches'));
+    syncScannerSelectAllCheckbox(scope, visibleEntries);
+    renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
+    return;
+  }
+  for (const entry of visibleEntries) {
+    const step = entry.step;
+    const key = entry.key;
     const tr = element('tr');
     const isPerf = isBestStep(step, bestPerf);
     const isEco = isBestStep(step, bestEff);
@@ -1561,7 +1984,6 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
     }
 
     const hasBoards = Array.isArray(step.boards) && step.boards.length > 0;
-    const key = scannerStepKey(step, idx);
     const isExpanded = hasBoards && expandedSet ? expandedSet.has(key) : false;
 
     const checkCell = element('td', 'scanner-select-col');
@@ -1574,7 +1996,12 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
       if (!st) return;
       if (cb.checked) st.selectedStepKeys.add(key);
       else st.selectedStepKeys.delete(key);
-      syncScannerSelectAllCheckbox(scope, steps);
+      if (st.filters?.status === 'selected') {
+        rerenderScannerScopeTable(scope);
+        return;
+      }
+      const currentVisible = filterAndSortScannerSteps(steps, scope);
+      syncScannerSelectAllCheckbox(scope, currentVisible);
       renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
     });
     checkCell.append(cb);
@@ -1644,7 +2071,7 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
       tbody.append(detailTr);
     }
   }
-  syncScannerSelectAllCheckbox(scope, steps);
+  syncScannerSelectAllCheckbox(scope, visibleEntries);
   renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
 }
 
@@ -2273,10 +2700,11 @@ function bindScanner() {
       const steps = scannerStatus?.steps;
       const st = scannerScopeState.live;
       if (!Array.isArray(steps)) return;
+      const visibleEntries = filterAndSortScannerSteps(steps, 'live');
       if (liveSelectAll.checked) {
-        for (let idx = 0; idx < steps.length; idx++) st.selectedStepKeys.add(scannerStepKey(steps[idx], idx));
+        for (const entry of visibleEntries) st.selectedStepKeys.add(entry.key);
       } else {
-        st.selectedStepKeys.clear();
+        for (const entry of visibleEntries) st.selectedStepKeys.delete(entry.key);
       }
       const bestPerf = scannerStatus?.best_performance ?? scannerStatus?.best ?? null;
       const bestEff = scannerStatus?.best_efficiency ?? null;
@@ -2289,15 +2717,26 @@ function bindScanner() {
       const steps = scannerActiveReport?.steps;
       const st = scannerScopeState.detail;
       if (!Array.isArray(steps)) return;
+      const visibleEntries = filterAndSortScannerSteps(steps, 'detail');
       if (detailSelectAll.checked) {
-        for (let idx = 0; idx < steps.length; idx++) st.selectedStepKeys.add(scannerStepKey(steps[idx], idx));
+        for (const entry of visibleEntries) st.selectedStepKeys.add(entry.key);
       } else {
-        st.selectedStepKeys.clear();
+        for (const entry of visibleEntries) st.selectedStepKeys.delete(entry.key);
       }
       const bestPerf = scannerActiveReport?.best_performance ?? scannerActiveReport?.best ?? null;
       const bestEff = scannerActiveReport?.best_efficiency ?? null;
       renderScannerStepsTable('scanner-report-detail-steps', steps, bestPerf, bestEff, scannerDetailExpanded, 'detail', 'scanner-detail-message');
     });
+  }
+  for (const scope of ['live', 'detail']) {
+    ensureScannerFilterBar(scope);
+    for (const col of SCANNER_SORT_COLS) {
+      const btn = $(`scanner-${scope}-sort-btn-${col}`);
+      if (btn) {
+        btn.addEventListener('click', () => toggleScannerSort(scope, col));
+      }
+    }
+    syncScannerSortHeaders(scope);
   }
 
   const liveTabs = $('scanner-live-chart-tabs');

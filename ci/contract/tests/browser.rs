@@ -1883,3 +1883,199 @@ fn header_device_model_title_and_scanner_auto_resume_ui_work() {
     "#;
     run_browser_checks(checks);
 }
+
+#[test]
+fn scanner_steps_multi_column_filters_and_sorting_work() {
+    let checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      function collectText(node) {
+        if (!node) return '';
+        let out = String(node.textContent || '');
+        for (const ch of node.children || []) out += ' ' + collectText(ch);
+        return out;
+      }
+      function rowFreqs(tbodyId) {
+        return get(tbodyId).children
+          .filter(r => r.className !== 'scanner-step-detail-row')
+          .map(r => collectText(r.children[1]).trim());
+      }
+      async function contract() {
+        const stepsWithPower = [
+          {
+            index: 0, freq_mhz: 780, voltage_mv: 820, avg_hashrate_ksol: 230.0,
+            power_w: 1400, efficiency_j_per_ksol: 6.09, max_temp_c: 68.0,
+            accepted_shares: 10, rejected_shares: 0, valid_solutions: 120, hw_errors: 0, status: 'ok',
+            boards: [{ board: 0, avg_hashrate_ksol: 230.0, max_temp_c: 68.0, hw_errors: 0, chips: [{ chip: 0, freq_mhz: 780, temp_c: 68.0, hw_errors: 0 }] }]
+          },
+          {
+            index: 1, freq_mhz: 800, voltage_mv: 830, avg_hashrate_ksol: 245.5,
+            power_w: 1520, efficiency_j_per_ksol: 6.19, max_temp_c: 74.0,
+            accepted_shares: 15, rejected_shares: 0, valid_solutions: 150, hw_errors: 2, status: 'ok'
+          },
+          {
+            index: 2, freq_mhz: 820, voltage_mv: 840, avg_hashrate_ksol: 260.2,
+            power_w: 1680, efficiency_j_per_ksol: 6.46, max_temp_c: 86.0,
+            accepted_shares: 8, rejected_shares: 1, valid_solutions: 95, hw_errors: 18, status: 'thermal_limit'
+          },
+          {
+            index: 3, freq_mhz: 840, voltage_mv: 850, avg_hashrate_ksol: 255.0,
+            power_w: null, efficiency_j_per_ksol: null, max_temp_c: 76.0,
+            accepted_shares: 12, rejected_shares: 0, valid_solutions: null, hw_errors: 1, status: 'ok'
+          }
+        ];
+        const reportNoPower = {
+          id: 'scan-no-power',
+          created_at_unix: 1700000100,
+          state: 'completed',
+          family: 'z15',
+          steps: [
+            { index: 0, freq_mhz: 700, voltage_mv: 800, avg_hashrate_ksol: 210.0, max_temp_c: 65.0, accepted_shares: 5, rejected_shares: 0, valid_solutions: 50, hw_errors: 0, status: 'ok' },
+            { index: 1, freq_mhz: 750, voltage_mv: 810, avg_hashrate_ksol: 225.0, max_temp_c: 79.0, accepted_shares: 9, rejected_shares: 0, valid_solutions: 80, hw_errors: 4, status: 'unstable' }
+          ]
+        };
+        globalThis.fetch = async (url) => {
+          const href = url && typeof url === 'object' && url.href ? String(url.href) : String(url);
+          if (href === '/api/v1/scanner/status') {
+            return {
+              ok: true, status: 200,
+              json: async () => ({
+                state: 'running',
+                power_meter_available: true,
+                capabilities: { family: 'z15', freq_min_mhz: 700, freq_max_mhz: 900, freq_step_mhz: 5, voltage_min_mv: 800, voltage_max_mv: 900, voltage_step_mv: 5 },
+                steps: stepsWithPower
+              })
+            };
+          }
+          if (href === '/api/v1/scanner/reports/scan-no-power') {
+            return { ok: true, status: 200, json: async () => reportNoPower };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        };
+
+        await loadScannerStatus(false);
+
+        // Filter bar mounted and visible with power/efficiency fields shown
+        eq(get('scanner-live-filter-bar').hidden, false, 'live filter bar visible');
+        eq(get('scanner-live-filter-power-wrap').hidden, false, 'power filter visible when data present');
+        eq(get('scanner-live-filter-eff-wrap').hidden, false, 'efficiency filter visible when data present');
+        eq(get('scanner-live-filter-count').textContent, 'Showing 4 of 4', 'initial count pill');
+        eq(get('scanner-live-filter-active').hidden, true, 'active badge hidden initially');
+        eq(get('scanner-live-filter-reset-btn').disabled, true, 'reset disabled initially');
+
+        // Keep reference to input DOM node to confirm no replacement across live poll re-renders
+        const hrInputRef = get('scanner-live-filter-min-hashrate');
+        const tempInputRef = get('scanner-live-filter-max-temp');
+        const hwInputRef = get('scanner-live-filter-max-hw');
+        const statusSelRef = get('scanner-live-filter-status');
+
+        // 1. Multi-column simultaneous AND filtering: minHashrate>=240, maxTemp<=78, maxHw<=2, status=ok
+        hrInputRef.value = '240';
+        hrInputRef.dispatch('input');
+        tempInputRef.value = '78';
+        tempInputRef.dispatch('input');
+        hwInputRef.value = '2';
+        hwInputRef.dispatch('input');
+        statusSelRef.value = 'ok';
+        statusSelRef.dispatch('change');
+
+        eq(get('scanner-live-filter-count').textContent, 'Showing 2 of 4', 'multi-column AND count');
+        eq(get('scanner-live-filter-active').hidden, false, 'active badge visible');
+        eq(get('scanner-live-filter-active').textContent, '4 active', 'active badge count');
+        eq(get('scanner-live-filter-reset-btn').disabled, false, 'reset enabled when filters active');
+        eq(rowFreqs('scanner-live-steps').map(s => s.includes('800') || s.includes('840')).every(Boolean), true, 'only 800 and 840 MHz match');
+        eq(get('scanner-live-steps').children.length, 2, '2 rows match AND filters');
+
+        // Simulate live 3s poll re-render: DOM input nodes MUST be identical instances
+        renderScannerStatus();
+        eq(get('scanner-live-filter-min-hashrate') === hrInputRef, true, 'minHashrate input node preserved across poll');
+        eq(get('scanner-live-filter-max-temp') === tempInputRef, true, 'maxTemp input node preserved across poll');
+        eq(get('scanner-live-filter-status') === statusSelRef, true, 'status select node preserved across poll');
+        eq(get('scanner-live-steps').children.length, 2, 'filtered row count preserved across poll');
+
+        // 2. Select filtered -> adds matching keys to bulk selection and enables bulk bar
+        get('scanner-live-filter-select-btn').click();
+        eq(get('scanner-live-bulk-bar').hidden, false, 'bulk bar visible after Select filtered');
+        eq(get('scanner-live-select-all').checked, true, 'select-all checked for visible filtered rows');
+        eq(scannerScopeState.live.selectedStepKeys.size, 2, '2 filtered keys selected');
+        eq(scannerScopeState.live.selectedStepKeys.has('1'), true, 'step index 1 selected');
+        eq(scannerScopeState.live.selectedStepKeys.has('3'), true, 'step index 3 selected');
+
+        // Unchecking select-all clears only visible rows (first add index 0 while hidden)
+        scannerScopeState.live.selectedStepKeys.add('0');
+        get('scanner-live-select-all').checked = false;
+        get('scanner-live-select-all').dispatch('change');
+        eq(scannerScopeState.live.selectedStepKeys.has('0'), true, 'hidden selected row preserved when unchecking select-all');
+        eq(scannerScopeState.live.selectedStepKeys.has('1'), false, 'visible row 1 unchecked');
+        eq(scannerScopeState.live.selectedStepKeys.has('3'), false, 'visible row 3 unchecked');
+
+        // Empty filter match shows localized message
+        hrInputRef.value = '999';
+        hrInputRef.dispatch('input');
+        eq(get('scanner-live-steps').children.length, 1, 'empty filter row rendered');
+        eq(get('scanner-live-steps').children[0].children[0].textContent, t('scannerFilterNoMatches'), 'empty filter message');
+        eq(get('scanner-live-filter-select-btn').disabled, true, 'select filtered disabled when no matches');
+
+        // 3. Reset filters restores all rows and clears inputs
+        get('scanner-live-filter-reset-btn').click();
+        eq(hrInputRef.value, '', 'minHashrate cleared');
+        eq(tempInputRef.value, '', 'maxTemp cleared');
+        eq(hwInputRef.value, '', 'maxHw cleared');
+        eq(statusSelRef.value, 'all', 'status reset to all');
+        eq(get('scanner-live-steps').children.length, 4, 'all 4 rows restored');
+        eq(get('scanner-live-filter-count').textContent, 'Showing 4 of 4', 'count restored');
+
+        // Status 'selected' shows only previously preserved key '0'
+        statusSelRef.value = 'selected';
+        statusSelRef.dispatch('change');
+        eq(get('scanner-live-steps').children.length, 1, 'selected-only shows 1 row');
+        eq(rowFreqs('scanner-live-steps')[0].includes('780'), true, 'selected-only shows 780 MHz');
+        get('scanner-live-filter-reset-btn').click();
+
+        // 4. Column sorting: hashrate desc -> asc -> clear
+        get('scanner-live-sort-btn-hashrate').click();
+        eq(get('scanner-live-sort-th-hashrate').getAttribute('aria-sort'), 'descending', 'hashrate first click desc');
+        eq(get('scanner-live-sort-ind-hashrate').textContent, '▼', 'desc indicator');
+        eq(rowFreqs('scanner-live-steps')[0].includes('820'), true, 'highest hashrate first (820)');
+        eq(rowFreqs('scanner-live-steps')[3].includes('780'), true, 'lowest hashrate last (780)');
+
+        get('scanner-live-sort-btn-hashrate').click();
+        eq(get('scanner-live-sort-th-hashrate').getAttribute('aria-sort'), 'ascending', 'hashrate second click asc');
+        eq(get('scanner-live-sort-ind-hashrate').textContent, '▲', 'asc indicator');
+        eq(rowFreqs('scanner-live-steps')[0].includes('780'), true, 'lowest hashrate first (780)');
+
+        get('scanner-live-sort-btn-hashrate').click();
+        eq(get('scanner-live-sort-th-hashrate').getAttribute('aria-sort'), 'none', 'hashrate third click clears sort');
+        eq(get('scanner-live-sort-ind-hashrate').textContent, '⇅', 'inactive indicator');
+
+        // hw asc -> desc -> clear
+        get('scanner-live-sort-btn-hw').click();
+        eq(get('scanner-live-sort-th-hw').getAttribute('aria-sort'), 'ascending', 'hw first click asc');
+        eq(rowFreqs('scanner-live-steps')[0].includes('780'), true, 'lowest hw first (780: 0)');
+        eq(rowFreqs('scanner-live-steps')[3].includes('820'), true, 'highest hw last (820: 18)');
+
+        // Missing/null values always sort to bottom regardless of asc/desc (power on step 3 is null)
+        get('scanner-live-sort-btn-power').click();
+        eq(rowFreqs('scanner-live-steps')[3].includes('840'), true, 'null power at bottom in asc');
+        get('scanner-live-sort-btn-power').click();
+        eq(rowFreqs('scanner-live-steps')[3].includes('840'), true, 'null power at bottom in desc');
+
+        // 5. Detail report without power/efficiency hides power/eff filter fields and resets state on open
+        await openScannerReport('scan-no-power');
+        eq(get('scanner-detail-filter-bar').hidden, false, 'detail filter bar visible');
+        eq(get('scanner-detail-filter-power-wrap').hidden, true, 'power filter hidden when no power data');
+        eq(get('scanner-detail-filter-eff-wrap').hidden, true, 'efficiency filter hidden when no efficiency data');
+        get('scanner-detail-filter-status').value = 'issues';
+        get('scanner-detail-filter-status').dispatch('change');
+        eq(get('scanner-report-detail-steps').children.length, 1, 'detail issues filter shows 1 row');
+        eq(rowFreqs('scanner-report-detail-steps')[0].includes('750'), true, 'unstable step shown');
+
+        // Re-opening resets detail filter inputs and sort state
+        await openScannerReport('scan-no-power');
+        eq(get('scanner-detail-filter-status').value, 'all', 'detail status reset on reopen');
+        eq(get('scanner-report-detail-steps').children.length, 2, 'all detail rows restored on reopen');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks(checks);
+}

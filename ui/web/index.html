@@ -1564,22 +1564,23 @@
               </div>
             </div>
             <div class="scanner-chip-best-card" id="scanner-live-chip-best" hidden></div>
+            <div class="scanner-filter-bar" id="scanner-live-filter-bar" hidden></div>
             <div class="scanner-bulk-bar" id="scanner-live-bulk-bar" hidden></div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-live-title">
               <table>
                 <thead>
                   <tr>
                     <th scope="col" class="scanner-select-col"><input type="checkbox" id="scanner-live-select-all" aria-label="{{ catalog.get("scannerSelectAllSteps") }}"></th>
-                    <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColPower") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColShares") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColSolutions") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                    <th scope="col" id="scanner-live-sort-th-freq" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-live-sort-btn-freq" data-sort-scope="live" data-sort-col="freq"><span>{{ catalog.get("scannerColFreq") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-freq" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-live-sort-th-voltage" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-live-sort-btn-voltage" data-sort-scope="live" data-sort-col="voltage"><span>{{ catalog.get("scannerColVoltage") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-voltage" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-hashrate" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-hashrate" data-sort-scope="live" data-sort-col="hashrate"><span>{{ catalog.get("scannerColHashrate") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-hashrate" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-power" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-power" data-sort-scope="live" data-sort-col="power"><span>{{ catalog.get("scannerColPower") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-power" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-efficiency" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-efficiency" data-sort-scope="live" data-sort-col="efficiency"><span>{{ catalog.get("scannerColEfficiency") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-efficiency" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-temp" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-temp" data-sort-scope="live" data-sort-col="temp"><span>{{ catalog.get("scannerColTemp") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-temp" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-live-sort-th-shares" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-live-sort-btn-shares" data-sort-scope="live" data-sort-col="shares"><span>{{ catalog.get("scannerColShares") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-shares" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-solutions" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-solutions" data-sort-scope="live" data-sort-col="solutions"><span>{{ catalog.get("scannerColSolutions") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-solutions" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-live-sort-th-hw" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-live-sort-btn-hw" data-sort-scope="live" data-sort-col="hw"><span>{{ catalog.get("scannerColHwErrors") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-hw" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-live-sort-th-status" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-live-sort-btn-status" data-sort-scope="live" data-sort-col="status"><span>{{ catalog.get("scannerColStatus") }}</span><span class="scanner-sort-ind" id="scanner-live-sort-ind-status" aria-hidden="true">⇅</span></button></th>
                   </tr>
                 </thead>
                 <tbody id="scanner-live-steps"></tbody>
@@ -1644,22 +1645,23 @@
               </div>
             </div>
             <div class="scanner-chip-best-card" id="scanner-detail-chip-best" hidden></div>
+            <div class="scanner-filter-bar" id="scanner-detail-filter-bar" hidden></div>
             <div class="scanner-bulk-bar" id="scanner-detail-bulk-bar" hidden></div>
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="scanner-report-detail-title">
               <table>
                 <thead>
                   <tr>
                     <th scope="col" class="scanner-select-col"><input type="checkbox" id="scanner-detail-select-all" aria-label="{{ catalog.get("scannerSelectAllSteps") }}"></th>
-                    <th scope="col">{{ catalog.get("scannerColFreq") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColVoltage") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHashrate") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColPower") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColEfficiency") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColTemp") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColShares") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColSolutions") }}</th>
-                    <th scope="col" class="num-cell">{{ catalog.get("scannerColHwErrors") }}</th>
-                    <th scope="col">{{ catalog.get("scannerColStatus") }}</th>
+                    <th scope="col" id="scanner-detail-sort-th-freq" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-detail-sort-btn-freq" data-sort-scope="detail" data-sort-col="freq"><span>{{ catalog.get("scannerColFreq") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-freq" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-detail-sort-th-voltage" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-detail-sort-btn-voltage" data-sort-scope="detail" data-sort-col="voltage"><span>{{ catalog.get("scannerColVoltage") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-voltage" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-hashrate" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-hashrate" data-sort-scope="detail" data-sort-col="hashrate"><span>{{ catalog.get("scannerColHashrate") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-hashrate" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-power" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-power" data-sort-scope="detail" data-sort-col="power"><span>{{ catalog.get("scannerColPower") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-power" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-efficiency" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-efficiency" data-sort-scope="detail" data-sort-col="efficiency"><span>{{ catalog.get("scannerColEfficiency") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-efficiency" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-temp" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-temp" data-sort-scope="detail" data-sort-col="temp"><span>{{ catalog.get("scannerColTemp") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-temp" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-detail-sort-th-shares" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-detail-sort-btn-shares" data-sort-scope="detail" data-sort-col="shares"><span>{{ catalog.get("scannerColShares") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-shares" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-solutions" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-solutions" data-sort-scope="detail" data-sort-col="solutions"><span>{{ catalog.get("scannerColSolutions") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-solutions" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" class="num-cell" id="scanner-detail-sort-th-hw" aria-sort="none"><button type="button" class="scanner-sort-btn scanner-sort-btn-num" id="scanner-detail-sort-btn-hw" data-sort-scope="detail" data-sort-col="hw"><span>{{ catalog.get("scannerColHwErrors") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-hw" aria-hidden="true">⇅</span></button></th>
+                    <th scope="col" id="scanner-detail-sort-th-status" aria-sort="none"><button type="button" class="scanner-sort-btn" id="scanner-detail-sort-btn-status" data-sort-scope="detail" data-sort-col="status"><span>{{ catalog.get("scannerColStatus") }}</span><span class="scanner-sort-ind" id="scanner-detail-sort-ind-status" aria-hidden="true">⇅</span></button></th>
                   </tr>
                 </thead>
                 <tbody id="scanner-report-detail-steps"></tbody>
