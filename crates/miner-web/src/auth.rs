@@ -250,9 +250,17 @@ impl Upstream {
             if let Some(model) = status
                 .pointer("/device/model")
                 .and_then(Value::as_str)
-                .filter(|v| !v.trim().is_empty())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    status
+                        .get("device_model")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                })
             {
-                map.insert("device_model".to_owned(), json!(model.trim()));
+                map.insert("device_model".to_owned(), json!(model));
             }
         }
         Ok(payload)
@@ -653,5 +661,56 @@ mod tests {
         );
         assert_eq!(st, 403);
         assert!(viewer_cap.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn status_forwards_device_model_from_nested_or_top_level_field() {
+        for (idx, status_body) in [
+            json!({
+                "identity": {"username": "admin", "role": "admin"},
+                "initial_password": false,
+                "settings_writes": {"blocked": false},
+                "device": {"ui_runtime_mode": "installed", "model": " Antminer Z15e "}
+            }),
+            json!({
+                "identity": {"username": "admin", "role": "admin"},
+                "initial_password": false,
+                "settings_writes": {"blocked": false},
+                "device": {"ui_runtime_mode": "installed", "model": "   "},
+                "device_model": "Antminer Z15j"
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_request(&mut stream).unwrap();
+                let _ = json_response(&mut stream, 200, &status_body, false, None);
+            });
+            let proxy = AuthProxy::with_upstream(
+                format!("http://{addr}"),
+                "antminer-z15e.local".to_owned(),
+                AllowedOrigin::SameHost {
+                    trusted_proxies: Vec::new(),
+                },
+                None,
+            );
+            let (st, _, body) = send_http(
+                &proxy,
+                &format!("GET /api/v1/auth/status HTTP/1.1\r\nHost: miner.local\r\nAuthorization: {AUTH}\r\n\r\n"),
+            );
+            assert_eq!(st, 200);
+            let v: Value = serde_json::from_str(&body).unwrap();
+            let expected = if idx == 0 {
+                "Antminer Z15e"
+            } else {
+                "Antminer Z15j"
+            };
+            assert_eq!(v["device_model"], expected);
+            handle.join().unwrap();
+        }
     }
 }

@@ -530,6 +530,7 @@ function setBoardViewMode(mode) {
 function renderHashboards(data, unavailable = false) {
   boardModel = data;
   hashboardsUnavailable = unavailable;
+  if (typeof syncHeaderDeviceIdentity === 'function') syncHeaderDeviceIdentity();
   const boards = data.boards;
   const hasBoards = boards.length > 0;
   const count = displayValue(boards.length);

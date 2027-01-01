@@ -1721,3 +1721,165 @@ fn scanner_live_debug_panel_sweep_chart_expandable_rows_and_delete() {
     "#;
     run_browser_checks_for_locale(ru_checks, "ru");
 }
+
+#[test]
+fn header_device_model_title_and_scanner_auto_resume_ui_work() {
+    let checks = r#"
+      globalThis.result = 'pending';
+      function eq(a, b, where) { if (a !== b) throw new Error(where + ': ' + a + ' !== ' + b); }
+      async function contract() {
+        document.title = 'UNAos — miner management';
+        const postedScans = [];
+        globalThis.fetch = async (url, opts) => {
+          const href = url && typeof url === 'object' && url.href ? String(url.href) : String(url);
+          if (href.startsWith('/api/v1/auth/status')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                authenticated: true,
+                username: 'admin',
+                role: 'admin',
+                initial_password: false,
+                device_model: 'Antminer Z15e'
+              })
+            };
+          }
+          if (href === '/api/v1/scanner/status') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                state: 'completed',
+                capabilities: {
+                  family: 'z15',
+                  freq_min_mhz: 450,
+                  freq_max_mhz: 900,
+                  default_step_mhz: 25,
+                  voltage_supported: false,
+                  board_count: 3
+                },
+                config: {
+                  freq_min_mhz: 600,
+                  freq_max_mhz: 700,
+                  freq_step_mhz: 25,
+                  step_duration_secs: 30,
+                  max_temp_c: 80,
+                  boards: [true, true, true],
+                  auto_resume: false
+                },
+                progress: { current_step: 5, total_steps: 5, elapsed_secs: 150, remaining_secs: 0 },
+                steps: [],
+                resumed_profile: 'Eco 650',
+                resume_error: null
+              })
+            };
+          }
+          if (href === '/api/v1/scanner/start' && opts?.method === 'POST') {
+            postedScans.push(JSON.parse(opts.body));
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                state: 'running',
+                capabilities: { family: 'z15', freq_min_mhz: 450, freq_max_mhz: 900, default_step_mhz: 25, voltage_supported: false, board_count: 3 },
+                config: JSON.parse(opts.body),
+                progress: { current_step: 0, total_steps: 5, elapsed_secs: 0, remaining_secs: 150 },
+                steps: []
+              })
+            };
+          }
+          if (href === '/api/v1/scanner/reports/scan-auto-1') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                id: 'scan-auto-1',
+                created_at_unix: 1798673400,
+                family: 'z15',
+                state: 'completed',
+                steps: [],
+                resumed_profile: null,
+                resume_error: 'Profile missing'
+              })
+            };
+          }
+          if (href.includes('/api/v1/overview/summary')) {
+            return { ok: true, status: 200, json: async () => fixture };
+          }
+          return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) };
+        };
+
+        // 1. Header identity populates immediately on authStatus before summary loads
+        harnessMain.dataset.view = 'scanner';
+        await loadAuthStatus(false);
+        eq(get('device-placeholder').hidden, true, 'placeholder hidden after authStatus');
+        eq(get('header-device').hidden, false, 'header-device visible after authStatus');
+        eq(get('device-model').textContent, 'Antminer Z15e', 'exact model from authStatus');
+        eq(document.title, 'Antminer Z15e · UNA OS', 'document.title updated from authStatus');
+        eq(get('una-hero-device-model').hidden, false, 'hero device badge visible');
+        eq(get('una-hero-device-model').textContent, 'Antminer Z15e', 'hero device badge text');
+        eq(get('header-os-version').textContent, 'UNA OS', 'header OS version default before version arrives');
+
+        // 2. Generic "family" summary metric must not override exact authStatus device_model
+        fixture = {
+          widgets: [{
+            id: 'system',
+            title: 'System',
+            source: { kind: 'solution', id: 'sys', name: 'System' },
+            metrics: [
+              { id: 'device-model', label: 'Model', value: 'Antminer Z15 family' },
+              { id: 'firmware-version', label: 'Version', value: '2.1.1-rc.1' }
+            ]
+          }]
+        };
+        await load('summary');
+        eq(resolvedDeviceModel(), 'Antminer Z15e', 'authStatus exact model beats family metric');
+        eq(get('device-model').textContent, 'Antminer Z15e', 'header keeps exact model');
+        eq(get('header-os-version').textContent, 'UNA OS 2.1.1-rc.1', 'header dropdown shows OS version');
+        eq(document.title, 'Antminer Z15e · UNA OS', 'title stays exact');
+
+        // 3. Exact summary metric overrides authStatus if authStatus were generic
+        authStatus.device_model = 'Antminer Z15 family';
+        fixture = {
+          widgets: [{
+            id: 'system',
+            title: 'System',
+            source: { kind: 'solution', id: 'sys', name: 'System' },
+            metrics: [
+              { id: 'device-model', label: 'Model', value: 'Antminer Z15j' },
+              { id: 'firmware-version', label: 'Version', value: '2.1.1-rc.1' }
+            ]
+          }]
+        };
+        await load('summary');
+        eq(resolvedDeviceModel(), 'Antminer Z15j', 'exact metric beats generic authStatus');
+        eq(document.title, 'Antminer Z15j · UNA OS', 'title updates to exact metric');
+
+        // 4. Scanner auto_resume seeding, POST payload, and live/report status pills
+        await loadScannerStatus(false);
+        eq(get('scanner-auto-resume').checked, false, 'seedScannerConfig respects auto_resume: false');
+        eq(get('scanner-resume-status').hidden, false, 'live resume status visible');
+        eq(get('scanner-resumed-pill').hidden, false, 'live resumed pill visible');
+        eq(get('scanner-resumed-pill').textContent, t('scannerResumedProfile', { profile: 'Eco 650' }), 'live resumed pill text');
+        eq(get('scanner-resume-error').hidden, true, 'live resume error hidden');
+
+        await startScanner({ preventDefault() {} });
+        eq(postedScans.length, 1, 'first start POST sent');
+        eq(postedScans[0].auto_resume, false, 'POST carries auto_resume: false');
+
+        get('scanner-auto-resume').checked = true;
+        await startScanner({ preventDefault() {} });
+        eq(postedScans.length, 2, 'second start POST sent');
+        eq(postedScans[1].auto_resume, true, 'POST carries auto_resume: true');
+
+        await openScannerReport('scan-auto-1');
+        eq(get('scanner-report-resume-status').hidden, false, 'report resume status visible');
+        eq(get('scanner-report-resumed-pill').hidden, true, 'report resumed pill hidden');
+        eq(get('scanner-report-resume-error').hidden, false, 'report resume error visible');
+        eq(get('scanner-report-resume-error').textContent, t('scannerResumeFailed', { error: 'Profile missing' }), 'report resume error text');
+      }
+      contract().then(() => { globalThis.result = 'ok'; }, e => { globalThis.result = String(e); });
+    "#;
+    run_browser_checks(checks);
+}

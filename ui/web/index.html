@@ -113,6 +113,7 @@
         </summary>
         <div class="header-device-details panel">
           <dl>
+            <div><dt>{{ catalog.get("firmwareVersion") }}</dt><dd id="header-os-version" class="tabular-nums">—</dd></div>
             <div><dt>{{ catalog.get("boardAdapter") }}</dt><dd id="header-board-adapter">—</dd></div>
             <div><dt>{{ catalog.get("hashboards") }}</dt><dd id="header-board-count">—</dd></div>
           </dl>
@@ -1446,6 +1447,13 @@
                 <span class="field-label">{{ catalog.get("scannerBoards") }}</span>
                 <div class="scanner-boards-checks" id="scanner-boards-checks"></div>
               </div>
+              <div class="scanner-auto-resume-row">
+                <label class="checkbox-inline">
+                  <input id="scanner-auto-resume" type="checkbox" checked>
+                  {{ catalog.get("scannerAutoResume") }}
+                </label>
+                <p class="muted scanner-auto-resume-hint">{{ catalog.get("scannerAutoResumeHint") }}</p>
+              </div>
               <div class="scanner-voltage-block" id="scanner-voltage-block" hidden>
                 <h3>{{ catalog.get("scannerVoltageTitle") }}</h3>
                 <div class="settings-fields">
@@ -1535,6 +1543,10 @@
               <div class="scanner-live-boards" id="scanner-live-boards"></div>
             </div>
             <p class="notice" id="scanner-error-banner" hidden></p>
+            <div class="scanner-resume-status" id="scanner-resume-status" hidden>
+              <span class="tag tag-good" id="scanner-resumed-pill" hidden></span>
+              <p class="notice scanner-resume-error" id="scanner-resume-error" hidden></p>
+            </div>
             <p id="scanner-apply-message" role="status" aria-live="polite"></p>
             <div class="scanner-chart-wrap" id="scanner-live-chart-wrap" hidden>
               <div class="scanner-chart-toolbar">
@@ -1612,6 +1624,10 @@
           </div>
           <div class="settings-body">
             <p id="scanner-detail-message" role="status" aria-live="polite"></p>
+            <div class="scanner-resume-status" id="scanner-report-resume-status" hidden>
+              <span class="tag tag-good" id="scanner-report-resumed-pill" hidden></span>
+              <p class="notice scanner-resume-error" id="scanner-report-resume-error" hidden></p>
+            </div>
             <div class="scanner-chart-wrap" id="scanner-detail-chart-wrap" hidden>
               <div class="scanner-chart-toolbar">
                 <div class="scanner-chart-tabs" id="scanner-detail-chart-tabs" role="tablist">
@@ -2140,6 +2156,7 @@
                   <div class="una-hero-badges">
                     <h2>UNA OS</h2>
                     <span class="tag tag-accent tabular-nums" id="una-hero-os-version">—</span>
+                    <span class="tag" id="una-hero-device-model" hidden></span>
                     <span class="tag" id="una-hero-channel" hidden>RC</span>
                     <span class="tag" id="una-hero-nand-badge" hidden></span>
                     <button type="button" class="text-button btn-sm" id="una-hero-flash-nand-btn" data-una-tab-switch="updates" hidden>{{ catalog.get("nandFlashNowLink") }}</button>

@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "चयनित चरणों में कोई मान्य आवृत्ति नहीं है।",
   "scannerStabLadderSaved": "स्थिरीकरण सीढ़ी {name} सहेजी गई ({count} आवृत्तियाँ)।",
   "scannerStabLadderFailed": "स्थिरीकरण सीढ़ी सहेजने में विफल।",
-  "scannerStabLadderUnavailable": "इस माइनर पर स्थिरीकरण उपलब्ध नहीं है।"
+  "scannerStabLadderUnavailable": "इस माइनर पर स्थिरीकरण उपलब्ध नहीं है।",
+  "scannerAutoResume": "स्कैन पूरा होने पर सक्रिय प्रोफ़ाइल अपने-आप फिर से शुरू करें",
+  "scannerAutoResumeHint": "थर्मल कटऑफ़ से रुकने पर ऑटो-रिज़्यूम कभी नहीं होगा।",
+  "scannerResumedProfile": "प्रोफ़ाइल फिर से शुरू हुई: {profile}",
+  "scannerResumeFailed": "ऑटो-रिज़्यूम विफल रहा: {error}"
 }

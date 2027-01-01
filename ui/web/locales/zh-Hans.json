@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "所选档位中没有有效频率。",
   "scannerStabLadderSaved": "稳频阶梯 {name} 已保存（{count} 个频率）。",
   "scannerStabLadderFailed": "保存稳频阶梯失败。",
-  "scannerStabLadderUnavailable": "此矿机不支持稳频功能。"
+  "scannerStabLadderUnavailable": "此矿机不支持稳频功能。",
+  "scannerAutoResume": "扫描完成后自动恢复当前配置",
+  "scannerAutoResumeHint": "因过温保护中止的扫描不会自动恢复。",
+  "scannerResumedProfile": "已恢复配置：{profile}",
+  "scannerResumeFailed": "自动恢复失败：{error}"
 }

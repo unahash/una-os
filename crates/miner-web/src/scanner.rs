@@ -53,6 +53,8 @@ struct StartScanRequest {
     boards: Vec<bool>,
     #[serde(default)]
     fan_percent: Option<u8>,
+    #[serde(default)]
+    auto_resume: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -354,8 +356,13 @@ impl Upstream {
             .try_lock()
             .map_err(|_| AgentError::Conflict)?;
         let csrf = self.agent.fetch_csrf_token(&auth)?;
-        let payload: Value =
+        let mut payload: Value =
             serde_json::from_slice(&request.body).map_err(|_| AgentError::Invalid)?;
+        if let Some(auto_resume) = parsed.auto_resume {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("auto_resume".to_owned(), json!(auto_resume));
+            }
+        }
         self.agent
             .post_json_passthrough_bad_request("/api/scanner/start", &auth, &csrf, &payload)
     }
@@ -1060,6 +1067,118 @@ mod tests {
             ),
         );
         assert_eq!(st, 404);
+
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn auto_resume_forwards_on_start_and_resume_status_passes_through() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            // 2 valid start requests (2 CSRF + 2 POST) + 1 status GET + 1 report GET = 6 requests
+            for _ in 0..6 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = read_request(&mut stream).unwrap().unwrap();
+                let (code, body) = match (req.method.as_str(), req.path.as_str()) {
+                    ("GET", "/api/status") => (200, json!({"request_token": "tok-resume"})),
+                    ("POST", "/api/scanner/start") => {
+                        let parsed: Value = serde_json::from_slice(&req.body).unwrap();
+                        (200, json!({"state": "running", "config": parsed}))
+                    }
+                    ("GET", "/api/scanner/status") => (
+                        200,
+                        json!({
+                            "state": "completed",
+                            "resumed_profile": "Eco 650",
+                            "resume_error": null
+                        }),
+                    ),
+                    ("GET", "/api/scanner/reports/scan-resume-1") => (
+                        200,
+                        json!({
+                            "id": "scan-resume-1",
+                            "state": "completed",
+                            "resumed_profile": null,
+                            "resume_error": "Profile missing"
+                        }),
+                    ),
+                    _ => (404, json!({"error": "not_found"})),
+                };
+                let _ = json_response(&mut stream, code, &body, false, None);
+            }
+        });
+
+        let proxy = ScannerProxy::with_upstream(
+            format!("http://{addr}"),
+            "antminer-z15e.local".to_owned(),
+            AllowedOrigin::Exact("http://miner.local".to_owned()),
+            None,
+        );
+
+        for expected in [false, true] {
+            let payload = json!({
+                "freq_min_mhz": 600,
+                "freq_max_mhz": 700,
+                "freq_step_mhz": 25,
+                "step_duration_secs": 30,
+                "max_temp_c": 80.0,
+                "boards": [true, true, true],
+                "fan_percent": null,
+                "auto_resume": expected
+            })
+            .to_string();
+            let (st, _, body) = send_http(
+                &proxy,
+                &format!(
+                    "POST /api/v1/scanner/start HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{payload}",
+                    payload.len()
+                ),
+            );
+            assert_eq!(st, 200);
+            let parsed: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["config"]["auto_resume"], expected);
+        }
+
+        // Non-boolean auto_resume is rejected with 400
+        let bad_payload = json!({
+            "freq_min_mhz": 600,
+            "freq_max_mhz": 700,
+            "freq_step_mhz": 25,
+            "step_duration_secs": 30,
+            "max_temp_c": 80.0,
+            "boards": [true],
+            "auto_resume": "yes"
+        })
+        .to_string();
+        let (st, _, _) = send_http(
+            &proxy,
+            &format!(
+                "POST /api/v1/scanner/start HTTP/1.1\r\nHost: miner.local\r\nOrigin: http://miner.local\r\nContent-Type: application/json\r\nAuthorization: {AUTH}\r\nContent-Length: {}\r\n\r\n{bad_payload}",
+                bad_payload.len()
+            ),
+        );
+        assert_eq!(st, 400);
+
+        // Status passes through resumed_profile
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!("GET /api/v1/scanner/status HTTP/1.1\r\nHost: miner.local\r\nAuthorization: {AUTH}\r\n\r\n"),
+        );
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["resumed_profile"], "Eco 650");
+        assert!(parsed["resume_error"].is_null());
+
+        // Report passes through resume_error
+        let (st, _, body) = send_http(
+            &proxy,
+            &format!("GET /api/v1/scanner/reports/scan-resume-1 HTTP/1.1\r\nHost: miner.local\r\nAuthorization: {AUTH}\r\n\r\n"),
+        );
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert!(parsed["resumed_profile"].is_null());
+        assert_eq!(parsed["resume_error"], "Profile missing");
 
         handle.join().unwrap();
     }

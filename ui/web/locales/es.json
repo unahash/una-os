@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "No hay frecuencias válidas en los pasos seleccionados.",
   "scannerStabLadderSaved": "Escalera de estabilización {name} guardada ({count} frec.).",
   "scannerStabLadderFailed": "No se pudo guardar la escalera de estabilización.",
-  "scannerStabLadderUnavailable": "La estabilización no está disponible en este minero."
+  "scannerStabLadderUnavailable": "La estabilización no está disponible en este minero.",
+  "scannerAutoResume": "Reanudar automáticamente el perfil activo al finalizar el escaneo",
+  "scannerAutoResumeHint": "Las detenciones por corte térmico nunca se reanudan automáticamente.",
+  "scannerResumedProfile": "Perfil reanudado: {profile}",
+  "scannerResumeFailed": "Error al reanudar automáticamente: {error}"
 }

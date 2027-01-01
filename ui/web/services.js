@@ -805,6 +805,7 @@
       });
       if (modulesEl.textContent !== nextText) modulesEl.textContent = nextText;
     }
+    if (typeof syncHeaderDeviceIdentity === 'function') syncHeaderDeviceIdentity();
   }
 
   function appendItemShortcut(container, item, closeDialog = false) {

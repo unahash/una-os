@@ -228,6 +228,10 @@ function seedScannerConfig(caps, cfg) {
       vStep.value = String(cfg?.voltage_step_mv ?? 10);
     }
   }
+  const autoResume = $('scanner-auto-resume');
+  if (autoResume && !scannerConfigSeeded) {
+    autoResume.checked = cfg?.auto_resume !== false;
+  }
   scannerConfigSeeded = true;
   updateScannerEstimate();
 }
@@ -282,7 +286,8 @@ function readScannerConfigPayload() {
     step_duration_secs: stepDuration,
     max_temp_c: maxTemp,
     boards,
-    fan_percent: fanPercent
+    fan_percent: fanPercent,
+    auto_resume: Boolean($('scanner-auto-resume')?.checked ?? true)
   };
 }
 
@@ -1643,6 +1648,25 @@ function renderScannerStepsTable(tbodyId, steps, bestPerf, bestEff = null, expan
   renderScannerBulkBar(scope, steps, bestPerf, bestEff, messageId);
 }
 
+function renderScannerResumeStatus(wrapId, pillId, errorId, data) {
+  const wrap = $(wrapId);
+  const pill = $(pillId);
+  const err = $(errorId);
+  const resumed = typeof data?.resumed_profile === 'string' ? data.resumed_profile.trim() : '';
+  const resumeErr = typeof data?.resume_error === 'string' ? data.resume_error.trim() : '';
+  if (pill) {
+    pill.hidden = !resumed;
+    if (resumed) pill.textContent = t('scannerResumedProfile', { profile: resumed });
+  }
+  if (err) {
+    err.hidden = !resumeErr;
+    if (resumeErr) err.textContent = t('scannerResumeFailed', { error: resumeErr });
+  }
+  if (wrap) {
+    wrap.hidden = !resumed && !resumeErr;
+  }
+}
+
 function renderScannerStatus() {
   const authCard = $('scanner-auth-card');
   const workspace = $('scanner-workspace');
@@ -1731,6 +1755,7 @@ function renderScannerStatus() {
     errBanner.hidden = !scannerStatus.error;
     errBanner.textContent = scannerStatus.error || '';
   }
+  renderScannerResumeStatus('scanner-resume-status', 'scanner-resumed-pill', 'scanner-resume-error', scannerStatus);
 
   const bestPerf = scannerStatus.best_performance ?? scannerStatus.best ?? null;
   const bestEff = scannerStatus.best_efficiency ?? null;
@@ -1857,6 +1882,7 @@ function renderScannerReportDetail() {
   if (rep.family) metaParts.push(String(rep.family).toUpperCase());
   if (rep.id) metaParts.push(rep.id);
   text('scanner-report-detail-meta', metaParts.join(' · '));
+  renderScannerResumeStatus('scanner-report-resume-status', 'scanner-report-resumed-pill', 'scanner-report-resume-error', rep);
   const bestPerf = rep.best_performance ?? rep.best ?? null;
   const bestEff = rep.best_efficiency ?? null;
   const applyBtn = $('scanner-report-apply-best');

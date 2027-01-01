@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "В выбранных шагах нет корректных частот.",
   "scannerStabLadderSaved": "Лестница стабилизации «{name}» сохранена ({count} частот).",
   "scannerStabLadderFailed": "Не удалось сохранить лестницу стабилизации.",
-  "scannerStabLadderUnavailable": "Стабилизация недоступна на этом майнере."
+  "scannerStabLadderUnavailable": "Стабилизация недоступна на этом майнере.",
+  "scannerAutoResume": "Автоматически запускать активный профиль после завершения теста",
+  "scannerAutoResumeHint": "После аварийной остановки по перегреву автозапуск не выполняется.",
+  "scannerResumedProfile": "Возобновлён профиль: {profile}",
+  "scannerResumeFailed": "Не удалось возобновить профиль: {error}"
 }

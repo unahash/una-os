@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "Nenhuma frequência válida nos passos selecionados.",
   "scannerStabLadderSaved": "Escada de estabilização {name} salva ({count} freq.).",
   "scannerStabLadderFailed": "Falha ao salvar a escada de estabilização.",
-  "scannerStabLadderUnavailable": "A estabilização não está disponível neste minerador."
+  "scannerStabLadderUnavailable": "A estabilização não está disponível neste minerador.",
+  "scannerAutoResume": "Retomar automaticamente o perfil ativo após concluir a varredura",
+  "scannerAutoResumeHint": "Interrupções por corte térmico nunca retomam automaticamente.",
+  "scannerResumedProfile": "Perfil retomado: {profile}",
+  "scannerResumeFailed": "Falha ao retomar automaticamente: {error}"
 }

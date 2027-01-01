@@ -204,11 +204,6 @@ function renderDeviceViews() {
   $('system-empty').hidden = info;
   installedViews.system = info || device;
 
-  $('device-placeholder').hidden = device;
-  headerDevice.hidden = !device;
-  text('device-model', model || adapter || t('device'));
-  text('header-board-adapter', adapter || '—');
-  text('header-board-count', boards == null ? '—' : displayValue(boards));
   if (typeof renderBoardFansAndCooling === 'function') renderBoardFansAndCooling();
   if (typeof renderCoolingCard === 'function' && (main.dataset.view === 'cooling' || main.dataset.view === 'hardware')) {
     renderCoolingCard();
@@ -251,6 +246,50 @@ function setTextIfChanged(id, value) {
   if (el && el.textContent !== value) el.textContent = value;
 }
 
+function metricReadingText(id) {
+  const metric = deviceReadings.get(id);
+  if (!hasReading(metric)) return '';
+  return [displayValue(metric.value), metric.unit].filter(Boolean).join(' ').trim();
+}
+
+function resolvedDeviceModel() {
+  const metricModel = metricReadingText('device-model');
+  const authModel = typeof authStatus !== 'undefined' && typeof authStatus?.device_model === 'string'
+    ? authStatus.device_model.trim() : '';
+  const adapter = typeof boardModel !== 'undefined' && typeof boardModel?.adapter?.name === 'string'
+    ? boardModel.adapter.name.trim() : '';
+  if (metricModel && !/\bfamily\b/i.test(metricModel)) return metricModel;
+  if (authModel && !/\bfamily\b/i.test(authModel)) return authModel;
+  if (metricModel) return metricModel;
+  if (authModel) return authModel;
+  if (adapter && !/^una\s*os$/i.test(adapter)) return adapter;
+  return '';
+}
+
+function syncHeaderDeviceIdentity() {
+  const model = resolvedDeviceModel();
+  const adapter = typeof boardModel !== 'undefined' ? (boardModel?.adapter?.name || '') : '';
+  const boards = overviewCounts?.boards ?? topologyCounts?.boards;
+  const placeholder = $('device-placeholder');
+  if (placeholder) placeholder.hidden = Boolean(model);
+  if (headerDevice) headerDevice.hidden = !model;
+  setTextIfChanged('device-model', model || t('device'));
+  setTextIfChanged('header-board-adapter', adapter || '—');
+  setTextIfChanged('header-board-count', boards == null ? '—' : displayValue(boards));
+  const osVer = resolvedOsVersion();
+  const osLabel = osVer && osVer !== '—' ? `UNA OS ${osVer}` : 'UNA OS';
+  setTextIfChanged('header-os-version', osLabel);
+  const nextTitle = model ? `${model} · UNA OS` : t('pageTitle');
+  if (typeof document !== 'undefined' && document.title !== nextTitle) {
+    document.title = nextTitle;
+  }
+  const heroDevice = $('una-hero-device-model');
+  if (heroDevice) {
+    heroDevice.hidden = !model;
+    setTextIfChanged('una-hero-device-model', model);
+  }
+}
+
 function syncOsVersionBadges() {
   const osVer = resolvedOsVersion();
   const hasVer = osVer && osVer !== '—';
@@ -263,9 +302,12 @@ function syncOsVersionBadges() {
     if ($('una-hero-os-version') && !$('una-hero-os-version').textContent) setTextIfChanged('una-hero-os-version', '—');
     if ($('una-ov-os-ver') && !$('una-ov-os-ver').textContent) setTextIfChanged('una-ov-os-ver', '—');
   }
+  syncHeaderDeviceIdentity();
 }
 
 window.resolvedOsVersion = resolvedOsVersion;
+window.resolvedDeviceModel = resolvedDeviceModel;
+window.syncHeaderDeviceIdentity = syncHeaderDeviceIdentity;
 window.getLatestDeviceReadings = () => deviceReadings;
 window.getLastPoolStats = () => lastPoolStats;
 
@@ -1962,6 +2004,7 @@ async function loadAuthStatus(authenticate = false, messageTargetId = 'auth-sign
     authState = 'authenticated';
     authStatus = data;
     authPasswordUpdated = false;
+    syncHeaderDeviceIdentity();
     for (const id of ['auth-signin-message', 'op-auth-message', 'pools-auth-message', 'scanner-auth-message', 'stab-auth-message', 'users-auth-message', 'debug-auth-message']) {
       if ($(id)) text(id, '');
     }

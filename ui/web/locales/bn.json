@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "নির্বাচিত ধাপগুলোতে কোনো বৈধ ফ্রিকোয়েন্সি নেই।",
   "scannerStabLadderSaved": "স্থিতিশীলতা সিঁড়ি {name} সংরক্ষিত হয়েছে ({count}টি ফ্রিকোয়েন্সি)।",
   "scannerStabLadderFailed": "স্থিতিশীলতা সিঁড়ি সংরক্ষণ করতে ব্যর্থ হয়েছে।",
-  "scannerStabLadderUnavailable": "এই মাইনারে স্থিতিশীলতা উপলব্ধ নেই।"
+  "scannerStabLadderUnavailable": "এই মাইনারে স্থিতিশীলতা উপলব্ধ নেই।",
+  "scannerAutoResume": "স্ক্যান শেষ হলে সক্রিয় প্রোফাইল স্বয়ংক্রিয়ভাবে পুনরায় চালু করুন",
+  "scannerAutoResumeHint": "থার্মাল কাটঅফের কারণে বন্ধ হলে কখনো স্বয়ংক্রিয়ভাবে চালু হবে না।",
+  "scannerResumedProfile": "প্রোফাইল পুনরায় চালু হয়েছে: {profile}",
+  "scannerResumeFailed": "স্বয়ংক্রিয় পুনরায় চালু ব্যর্থ হয়েছে: {error}"
 }

@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "Aucune fréquence valide dans les paliers sélectionnés.",
   "scannerStabLadderSaved": "Échelle de stabilisation {name} enregistrée ({count} fréq.).",
   "scannerStabLadderFailed": "Impossible d’enregistrer l’échelle de stabilisation.",
-  "scannerStabLadderUnavailable": "La stabilisation n’est pas disponible sur ce mineur."
+  "scannerStabLadderUnavailable": "La stabilisation n’est pas disponible sur ce mineur.",
+  "scannerAutoResume": "Reprendre automatiquement le profil actif après l'analyse",
+  "scannerAutoResumeHint": "Les arrêts par protection thermique ne reprennent jamais automatiquement.",
+  "scannerResumedProfile": "Profil repris : {profile}",
+  "scannerResumeFailed": "Échec de la reprise automatique : {error}"
 }

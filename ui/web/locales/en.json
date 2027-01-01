@@ -1241,5 +1241,9 @@
   "scannerBulkNoFreqs": "No valid frequencies in selected steps.",
   "scannerStabLadderSaved": "Saved stabilization ladder {name} ({count} freqs).",
   "scannerStabLadderFailed": "Failed to save stabilization ladder.",
-  "scannerStabLadderUnavailable": "Stabilization is unavailable on this miner."
+  "scannerStabLadderUnavailable": "Stabilization is unavailable on this miner.",
+  "scannerAutoResume": "Auto-resume active profile after scan completes",
+  "scannerAutoResumeHint": "Thermal-cutoff aborts will never auto-resume.",
+  "scannerResumedProfile": "Resumed profile: {profile}",
+  "scannerResumeFailed": "Auto-resume failed: {error}"
 }
